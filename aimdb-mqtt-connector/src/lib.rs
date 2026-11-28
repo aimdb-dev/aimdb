@@ -18,7 +18,6 @@
 //!   no RTC
 //! - `critical-section-std-impl`: links a `critical-section` impl for std
 //!   binaries, which the session channels need
-//! - `tokio-runtime`: deprecated alias for `std`
 //! - `tracing` / `defmt`: logging destinations
 //!
 //! ## Std Usage

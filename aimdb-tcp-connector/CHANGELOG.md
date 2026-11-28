@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed (breaking)
+
+- **The deprecated `tokio-runtime` and `embassy-runtime` feature aliases
+  (#458).** Enable `std` instead of `tokio-runtime`, and `connector` instead
+  of `embassy-runtime`; the aliases enabled exactly those features.
+
 ## [0.2.0] - 2026-11-03
 
 ### Changed (breaking, wire)

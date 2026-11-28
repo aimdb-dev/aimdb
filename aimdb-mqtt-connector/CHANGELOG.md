@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed (breaking)
+
+- **The deprecated `tokio-runtime` feature alias (#458).** Enable `std`
+  instead; the alias enabled exactly that. `embassy-runtime` and
+  `critical-section-std-impl` are real features of this crate and stay.
+
 ## [0.8.0] - 2026-11-03
 
 ### Changed
