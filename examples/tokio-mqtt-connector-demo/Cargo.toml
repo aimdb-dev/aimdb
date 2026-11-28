@@ -8,7 +8,7 @@ publish = false
 
 [features]
 default = ["tokio-runtime", "tracing"]
-tokio-runtime = ["aimdb-mqtt-connector/tokio-runtime"]
+tokio-runtime = ["aimdb-mqtt-connector/std"]
 tracing = ["dep:tracing", "dep:tracing-subscriber"]
 
 [dependencies]
@@ -31,7 +31,7 @@ aimdb-data-contracts = { path = "../../aimdb-data-contracts", features = [
 
 # MQTT connector
 aimdb-mqtt-connector = { path = "../../aimdb-mqtt-connector", features = [
-    "tokio-runtime",
+    "std",
     "tracing",
 ] }
 

@@ -41,7 +41,7 @@ aimdb-serial-connector = { version = "0.2.0", path = "../aimdb-serial-connector"
     "std",
 ], optional = true }
 aimdb-tcp-connector = { version = "0.2.0", path = "../aimdb-tcp-connector", default-features = false, features = [
-    "tokio-runtime",
+    "std",
 ], optional = true }
 
 # Serialization
