@@ -19,7 +19,7 @@ AimDB is the data ingestion layer for distributed systems: typed contracts, safe
 
 <p align="center">
   <a href="https://aimdb.dev">Live demo</a> ·
-  <a href="https://aimdb.dev/docs/getting-started">Get started</a> ·
+  <a href="#quick-start">Get started</a> ·
   <a href="#use-it-from-your-language">Python, C++, TypeScript</a> ·
   <a href="https://github.com/aimdb-dev/aimdb/discussions">Discussions</a>
 </p>
@@ -183,7 +183,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 [`aimdb-weather-mesh`](https://github.com/aimdb-dev/aimdb-weather-mesh) is the fleet behind [aimdb.dev](https://aimdb.dev): stations on cloud APIs, a KNX bus, Python and C++ publish over MQTT, and a hub derives dew point per station and serves it over AimX. Its station templates are the starting point for your own.
 
-[Walkthrough in the docs](https://aimdb.dev/docs/getting-started)
+[Usage guide](docs/aimdb-usage-guide.md)
 
 ## Runs where your data is
 
@@ -206,7 +206,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 </p>
 
 - **The Rust type is the contract.** No IDL, no schema registry. CI cross-compiles the same contracts from Cortex-M to WASM. → [Data contracts](https://aimdb.dev/blog/data-contracts-deep-dive)
-- **Buffers decide how data moves.** SPMC Ring for streams, SingleLatest for state, Mailbox for commands. Zero allocations per message, [measured](aimdb-bench/data/baselines). → [Buffers](https://aimdb.dev/docs/getting-started)
+- **Buffers decide how data moves.** SPMC Ring for streams, SingleLatest for state, Mailbox for commands. Zero allocations per message, [measured](aimdb-bench/data/baselines). → [Buffers](aimdb-core/README.md#buffer-types)
 - **Optional persistence.** `.persist()` with a SQLite backend keeps history across restarts. → [`aimdb-persistence`](aimdb-persistence)
 
 ## Proven in the open
