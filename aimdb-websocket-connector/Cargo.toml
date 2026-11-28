@@ -27,11 +27,6 @@ client = [
     "dep:tokio-tungstenite",
 ]
 
-# Legacy alias — implies "server" for backwards compatibility.
-# Existing users that specify features = ["tokio-runtime"] continue to get
-# the server module without changing their Cargo.toml.
-tokio-runtime = ["server"]
-
 tracing = ["dep:tracing", "aimdb-core/tracing"]
 log = ["aimdb-core/log"]
 

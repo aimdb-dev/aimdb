@@ -19,10 +19,6 @@
 //! - `tracing`: Debug logging support (std)
 //! - `defmt`: Debug logging support (no_std)
 //!
-//! `tokio-runtime` and `embassy-runtime` are deprecated aliases for `std` and
-//! `connector` respectively, and `critical-section-std-impl` a deprecated
-//! no-op, kept for one release.
-//!
 //! ## Production Status
 //!
 //! **Current Version: 0.1.0 - Beta Quality**
@@ -96,8 +92,8 @@
 //!
 //! ## Embassy Usage (Embedded)
 //!
-//! Illustrative (not compiled: requires the `embassy-runtime` feature and a
-//! device network stack):
+//! Illustrative (not compiled: requires the `connector` feature, an Embassy
+//! adapter and a device network stack):
 //!
 //! ```rust,ignore
 //! use aimdb_core::AimDbBuilder;

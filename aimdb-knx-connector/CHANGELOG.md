@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed (breaking)
+
+- **The deprecated `tokio-runtime`, `embassy-runtime` and
+  `critical-section-std-impl` features (#458).** Enable `std` instead of
+  `tokio-runtime`, and `connector` instead of `embassy-runtime`; the aliases
+  enabled exactly those features. `critical-section-std-impl` was already a
+  no-op: drop it from your feature list.
+
 ## [0.6.0] - 2026-11-03
 
 ### Changed (breaking)

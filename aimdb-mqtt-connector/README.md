@@ -364,7 +364,6 @@ The connector automatically handles reconnection. Serialization errors will be l
 | `embassy-runtime` | `embedded` plus the Embassy transport and clock |
 | `embassy-tls` | `embedded-tls` plus the SNTP time source, for a board with no RTC |
 | `critical-section-std-impl` | links a `critical-section` impl, which a std binary needs |
-| `tokio-runtime` | deprecated alias for `std` |
 | `tracing` / `defmt` | logging destinations |
 
 ## Connection Management

@@ -30,17 +30,6 @@ connector = [
 # plus the back-compat DPT re-exports.
 std = ["connector", "aimdb-core/std", "knx-pico/std"]
 
-# Deprecated aliases. They name executors this crate never mentions, which
-# blocks a FreeRTOS/lwIP build from enabling the connector without claiming to
-# be Embassy. Kept so existing consumers keep working; remove after a release.
-tokio-runtime = ["std"]
-embassy-runtime = ["connector"]
-
-# Deprecated no-op. It selected `critical-section`'s std impl for the
-# channels the connector used to take; nothing here needs one any more. Kept
-# so existing consumers keep building; remove after a release.
-critical-section-std-impl = []
-
 # Design 050 §10.4/§10.5: the facade reaches both destinations through
 # `aimdb_core::__private`, so neither dependency is declared here any more.
 # The *features* stay: a `#[cfg]` in a `#[macro_export]`ed macro is resolved

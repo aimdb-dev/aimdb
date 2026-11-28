@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed (breaking)
 
+- **The legacy `tokio-runtime` feature alias (#458).** Enable `server`
+  instead (it is on by default); the alias enabled exactly that.
+
 - **The WebSocket-only `QueryHandler` (#428).** `QueryHandler`, `QueryFuture`
   and `WebSocketConnector::with_query_handler` are gone. `record.query` is always
   answered by the `QueryHandlerFn` in the database's Extensions, so WebSocket

@@ -28,13 +28,6 @@ connector = [
 # lifts `no_std` and forwards core's own `std`.
 std = ["connector", "aimdb-core/std"]
 
-# Deprecated aliases. They name executors this crate never mentions, which blocks
-# a FreeRTOS/lwIP build from enabling the connector without claiming to be
-# Embassy. Kept so existing consumers keep working; nothing in-tree uses them.
-# Remove after a release.
-tokio-runtime = ["std"]
-embassy-runtime = ["connector"]
-
 tracing = ["aimdb-core/tracing", "aimdb-embassy-adapter?/tracing"]
 log = ["aimdb-core/log", "aimdb-embassy-adapter?/log"]
 defmt = ["aimdb-core/defmt", "aimdb-embassy-adapter?/defmt"]

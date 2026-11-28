@@ -35,6 +35,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Typed record declarations infer payload types across the in-process API; keys now own schema metadata, including records without links.
 
+### Breaking — deprecated connector feature aliases removed (#458)
+
+- `aimdb-tcp-connector`, `aimdb-knx-connector`: `tokio-runtime` → `std`, `embassy-runtime` → `connector`; KNX's no-op `critical-section-std-impl` is gone.
+- `aimdb-mqtt-connector`: `tokio-runtime` → `std`. `embassy-runtime` and `critical-section-std-impl` are real features and stay.
+- `aimdb-websocket-connector`: `tokio-runtime` → `server` (default).
+- `tokio-runtime` / `embassy-runtime` on `aimdb-tokio-adapter` / `aimdb-embassy-adapter` are unaffected.
+
 ### Added — codec-independent value envelopes (design 062)
 
 - Opt-in inline headers and explicit static bindings identify each linked value

@@ -23,8 +23,6 @@ std = [
     "rumqttc",
     "uuid",
 ]
-# Deprecated alias for `std`, kept so existing manifests keep working.
-tokio-runtime = ["std"]
 # TLS backend for the tokio client (`mqtts://`). Pick one, or neither.
 #
 # Neither is a real choice rather than an oversight: a deployment that speaks
