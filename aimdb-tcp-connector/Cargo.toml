@@ -30,8 +30,8 @@ std = ["connector", "aimdb-core/std"]
 
 # Deprecated aliases. They name executors this crate never mentions, which blocks
 # a FreeRTOS/lwIP build from enabling the connector without claiming to be
-# Embassy. Kept so existing consumers and CI legs keep working; remove after a
-# release.
+# Embassy. Kept so existing consumers keep working; nothing in-tree uses them.
+# Remove after a release.
 tokio-runtime = ["std"]
 embassy-runtime = ["connector"]
 
@@ -39,16 +39,16 @@ tracing = ["aimdb-core/tracing", "aimdb-embassy-adapter?/tracing"]
 log = ["aimdb-core/log", "aimdb-embassy-adapter?/log"]
 defmt = ["aimdb-core/defmt", "aimdb-embassy-adapter?/defmt"]
 
-_test-tokio = ["tokio-runtime", "dep:aimdb-tokio-adapter", "aimdb-tokio-adapter/net"]
+_test-tokio = ["std", "dep:aimdb-tokio-adapter", "aimdb-tokio-adapter/net"]
 
 # Internal: the Embassy TCP half's runtime smoke (`tests/embassy_loopback.rs`)
 # stands up two real `embassy-net` stacks wired by an in-memory driver-channel
 # crossover, so it needs `medium-ip`/`proto-ipv4` and the host-only loopback
-# deps. Kept off `embassy-runtime` (production never pulls a network device or a
+# deps. Kept off `connector` (production never pulls a network device or a
 # critical-section impl) and out of `[dev-dependencies]` (they would compile into
 # the `_test-tokio` build too). Run with `--features _test-embassy-loopback`.
 _test-embassy-loopback = [
-    "embassy-runtime",
+    "connector",
     "dep:aimdb-embassy-adapter",
     "aimdb-embassy-adapter/connectors",
     "aimdb-embassy-adapter/net",

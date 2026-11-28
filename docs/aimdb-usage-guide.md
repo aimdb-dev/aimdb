@@ -102,11 +102,11 @@ aimdb-core = "3.0"
 aimdb-tokio-adapter = { version = "0.8", features = ["tokio-runtime"] }
 
 # Optional: KNX connector
-# aimdb-knx-connector = { version = "0.6", features = ["std", "critical-section-std-impl"] }
+# aimdb-knx-connector = { version = "0.6", features = ["std"] }
 # aimdb-tokio-adapter's "net" feature is also required — see the KNX section.
 
 # Optional: MQTT connector
-# aimdb-mqtt-connector = { version = "0.8", features = ["tokio-runtime"] }
+# aimdb-mqtt-connector = { version = "0.8", features = ["std"] }
 
 # Optional: Sync API wrapper (for blocking code)
 # aimdb-sync = "0.7"
@@ -331,9 +331,8 @@ The KNX connector provides KNX/IP tunneling support for building automation syst
 
 **Add to Cargo.toml:**
 ```toml
-# Host. `critical-section-std-impl` selects the impl the connector's channels
-# need to link — only a final binary may pick one.
-aimdb-knx-connector = { version = "0.6", features = ["std", "critical-section-std-impl"] }
+# Host. `std` is the runtime-neutral connector plus core's `std`.
+aimdb-knx-connector = { version = "0.6", features = ["std"] }
 aimdb-tokio-adapter = { version = "0.8", features = ["tokio-runtime", "net"] }
 
 # Embedded. `connector` is the same code on `no_std + alloc`; the HAL already
@@ -409,7 +408,7 @@ The MQTT connector enables pub/sub messaging with MQTT brokers.
 **Add to Cargo.toml:**
 ```toml
 # For Tokio
-aimdb-mqtt-connector = { version = "0.8", features = ["tokio-runtime"] }
+aimdb-mqtt-connector = { version = "0.8", features = ["std"] }
 
 # For Embassy
 aimdb-mqtt-connector = { version = "0.8", features = ["embassy-runtime"], default-features = false }
