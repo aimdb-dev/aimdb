@@ -129,7 +129,7 @@ pub async fn run_session<C, D>(
     // Event funnel: every per-subscription pump sends updates here; the main loop
     // is the sole writer to the connection. Bounded, so a slow client cannot grow
     // it without limit — pumps drop on overflow (events carry a monotonic `seq`).
-    let (mut event_tx, mut event_rx) = async_channel::bounded::<SubEvent>(EVENT_BUFFER);
+    let (event_tx, event_rx) = async_channel::bounded::<SubEvent>(EVENT_BUFFER);
     // Per-connection subscription pumps; the engine future is their sole owner.
     // Each resolves to its own sub id and generation, so the loop can prune the
     // matching `cancels` entry (a no-op if Unsubscribe already removed it).
@@ -233,15 +233,23 @@ pub async fn run_session<C, D>(
                                 // A new client on a connection that never closed
                                 // (a serial line): nothing of the old session
                                 // may reach it or outlive it. Dropping the pumps
-                                // releases their buffer subscribers; a fresh
-                                // funnel discards their queued events.
+                                // releases their buffer subscribers (and their
+                                // funnel senders); draining the funnel then
+                                // discards their queued events.
+                                //
+                                // The funnel is reused, not replaced: its slots
+                                // are allocated up front, and building a new one
+                                // while the old is alive doubled that on every
+                                // handshake — enough to exhaust a small
+                                // embedded heap (#473). For the same reason the
+                                // old session is dropped before the new opens.
                                 report(SessionEvent::HandshakeReset {
                                     ended_subscriptions: cancels.len(),
                                 });
-                                subs = FuturesUnordered::new();
+                                subs.clear();
                                 cancels.clear();
-                                (event_tx, event_rx) =
-                                    async_channel::bounded::<SubEvent>(EVENT_BUFFER);
+                                while event_rx.try_recv().is_ok() {}
+                                drop(core::mem::replace(&mut session, Box::new(RetiredSession)));
                                 session = dispatch.open(&ctx);
                             }
                             greeted = true;
@@ -382,6 +390,29 @@ pub async fn run_session<C, D>(
 
     // Dropping `subs` here cancels every live subscription pump.
     drop(subs);
+}
+
+/// Zero-sized stand-in that holds the session slot while a handshake reset
+/// swaps sessions, so the old one is dropped before the new one is opened.
+/// Never called: it is replaced immediately.
+struct RetiredSession;
+
+impl super::Session for RetiredSession {
+    fn call<'a>(
+        &'a mut self,
+        _method: &'a str,
+        _params: Payload,
+    ) -> BoxFut<'a, Result<Payload, RpcError>> {
+        Box::pin(async { Err(RpcError::Internal) })
+    }
+
+    fn write<'a>(
+        &'a mut self,
+        _topic: &'a str,
+        _payload: Payload,
+    ) -> BoxFut<'a, Result<(), RpcError>> {
+        Box::pin(async { Err(RpcError::Internal) })
+    }
 }
 
 /// Encode + send one subscription event. `false` only when the connection is
