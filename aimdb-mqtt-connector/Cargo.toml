@@ -189,8 +189,9 @@ critical-section = { version = "1.1", optional = true }
 [dev-dependencies]
 embedded-io-async = { workspace = true }
 # The `mqtts://` host smoke: a self-signed certificate and a real TLS server.
-# embedded-tls 0.19 requires RNGs implementing rand_core 0.6.
-rand = "0.10"
+# embedded-tls 0.19 requires RNGs implementing rand_core 0.6, which is rand 0.8:
+# keep this at 0.8 until embedded-tls moves on, whatever dependabot proposes.
+rand = "0.8"
 rcgen = "0.14"
 tokio-rustls = "0.26"
 tokio = { workspace = true, features = ["full"] }
