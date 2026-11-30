@@ -10,6 +10,8 @@ Each iteration constructs a payload, pushes it once and waits for every reader t
 
 A counting allocator wraps the board’s `embedded-alloc` heap. The firmware reports the total number of allocations in each measured batch and fails the run if it sees even one. Buffer setup, reader registration and warmup all happen before that count begins. This is tier B3 of the AimDB benchmark suite. The [host benchmarks](../../aimdb-bench) exercise the same buffer backend for allocations, latency and throughput.
 
+The allocation count also depends on the payload your application publishes. The [telemetry reading](../../aimdb-bench/src/payloads.rs) contains only numbers, so cloning it copies those fields without allocating. If your reading holds a batch of samples in an `Arc<[u16; 256]>`, calling `Arc::new` once per batch adds one heap allocation. All readers then share the same samples. Cloning the handle for another reader adds no heap allocation and copies no samples.
+
 ## Run it on a Nucleo-H563ZI
 
 Connect the board’s onboard ST-LINK probe over USB. With Rust and `probe-rs` installed, run these commands from the repository root. The example’s [Cargo configuration](.cargo/config.toml) selects the board target and probe runner.
