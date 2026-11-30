@@ -1,113 +1,40 @@
-# embassy-bench-stm32h5 — AimDB B3 on-target profiling
+# Embassy Rust on STM32: the cost of delivering one message to four readers
 
-The **B3** tier of the AimDB benchmark suite (design [038](../../docs/design/038-aimdb-bench-crate-design.md)
-§B3 / §Phase 4): the measurements that **cannot run on a host**. It reads the
-Cortex-M **DWT cycle counter** (`CYCCNT`) to report the real per-message cost, in
-CPU cycles, of the AimDB Embassy buffer `push` → `recv` consume path on an
-**STM32H563ZI** (Cortex-M33 @ 250 MHz), and re-validates the W8 zero-allocation
-claim against the real embedded allocator (`embedded-alloc`).
+A sensor publishes one reading. If four tasks need it, how much of the microcontroller’s CPU budget goes into delivering that reading? Does each delivery touch the heap? This benchmark exercises the buffers in AimDB’s Rust Embassy adapter directly on an STM32H563ZI. It compares one reader with four on the same telemetry ring, then measures the cost of passing a state update or a command to a single reader.
 
-The host-runnable tiers — **B0** (allocations), **B1** (latency), **B2**
-(throughput) — live in the [`aimdb-bench`](../../aimdb-bench) crate and exercise
-the same Embassy buffer backend on the host via `futures::executor::block_on`.
-This crate is the on-hardware complement, not a replacement.
+## Inside the measurement loop
 
-## What it measures
+The [benchmark firmware](src/main.rs) runs the Cortex-M33 at 250 MHz. For each case, it creates the buffer, registers its readers and runs 200 warmup messages. It then resets the allocation counter and reads the Cortex-M hardware cycle counter (`DWT CYCCNT`) before and after a batch of 512 messages.
 
-For each AimDB buffer profile it runs a tight, lockstep `push`→`recv` loop after
-a warmup and reports per message:
+Each iteration constructs a payload, pushes it once and waits for every reader to receive it before producing the next message. The four-reader case therefore measures one push and four sequential reads, with at most one message in flight. Cycles per message include payload construction. Measuring task wakeups under load would require a different experiment.
 
-| Profile     | Backend        | embassy-sync primitive |
-|-------------|----------------|------------------------|
-| Telemetry   | `SpmcRing`     | `PubSubChannel`        |
-| State       | `SingleLatest` | `Watch`                |
-| Command     | `Mailbox`      | `Channel<_, _, 1>`     |
-| Telemetry ×4| `SpmcRing` 1→4 | `PubSubChannel`        |
+A counting allocator wraps the board’s `embedded-alloc` heap. The firmware reports the total number of allocations in each measured batch and fails the run if it sees even one. Buffer setup, reader registration and warmup all happen before that count begins. This is tier B3 of the AimDB benchmark suite. The [host benchmarks](../../aimdb-bench) exercise the same buffer backend for allocations, latency and throughput.
 
-Each line reports **cycles/msg** (CYCCNT delta ÷ batch) and **allocs/msg**
-(global-allocator calls ÷ batch). The target is **0 allocs/msg** — the same W8
-goal the host B0 suite gates on.
+The allocation count also depends on the payload your application publishes. The [telemetry reading](../../aimdb-bench/src/payloads.rs) contains only numbers, so cloning it copies those fields without allocating. If your reading holds a batch of samples in an `Arc<[u16; 256]>`, calling `Arc::new` once per batch adds one heap allocation. All readers then share the same samples. Cloning the handle for another reader adds no heap allocation and copies no samples.
 
-## Hardware
+## Run it on a Nucleo-H563ZI
 
-- **Board:** ST Nucleo-H563ZI (STM32H563ZI, Cortex-M33).
-- **Probe:** the onboard ST-LINK (SWD + RTT). No extra wiring — defmt logs stream
-  over RTT on the same USB cable you flash with.
+Connect the board’s onboard ST-LINK probe over USB. With Rust and `probe-rs` installed, run these commands from the repository root. The example’s [Cargo configuration](.cargo/config.toml) selects the board target and probe runner.
 
-## Running
-
-From **this directory** (the local `.cargo/config.toml` selects the
-`thumbv8m.main-none-eabihf` target and the `probe-rs` runner):
-
-```bash
+```sh
+cd examples/embassy-bench-stm32h5
+rustup target add thumbv8m.main-none-eabihf
 cargo run --release
 ```
 
-`--release` matters: debug vs release cycle counts differ by an order of
-magnitude (design 038 §15.8). Always record the build profile with a baseline.
+The probe flashes the firmware and streams the results to your terminal over RTT on the same cable. Use a release build and keep the clock at 250 MHz when comparing with the baseline. CI also checks compilation for `thumbv7em-none-eabihf`; the board build uses `thumbv8m.main-none-eabihf`.
 
-### Flashing from outside the dev container
+If you build in a container and the probe is on the host, run `cargo build --release` in the example directory. From that same directory on the host, run [`./flash.sh`](flash.sh) with the build output available. The script warns if it falls back to a debug binary. If the probe prints `invalid location: defmt frame-index` alongside readable results, update the host’s `probe-rs` for source-line decoding. The recorded counts are unaffected.
 
-If `probe-rs` and the ST-LINK live on your host (not in the container), build in
-the container and flash from the host with [`flash.sh`](flash.sh):
+## Results on the STM32H563ZI
 
-```bash
-# In the dev container:
-cd examples/embassy-bench-stm32h5 && cargo build --release
+The [recorded release run](../../aimdb-bench/data/baselines/b3_cycles_stm32h5.json) on June 21, 2026 produced these counts. Each row averages 512 published messages. At 250 MHz, 250 cycles take one microsecond (µs).
 
-# On the host (where the ST-LINK is attached):
-cd examples/embassy-bench-stm32h5 && ./flash.sh
-```
+| Profile | AimDB buffer | Embassy primitive | Readers | Cycles per message | Time per message (µs) | Allocations in batch |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Telemetry | `SpmcRing` | `PubSubChannel` | 1 | 2,013 | 8.05 | 0 |
+| Telemetry | `SpmcRing` | `PubSubChannel` | 4 | 6,239 | 24.96 | 0 |
+| State | `SingleLatest` | `Watch` | 1 | 2,009 | 8.04 | 0 |
+| Command | `Mailbox` | `Channel` (one slot) | 1 | 1,661 | 6.64 | 0 |
 
-`flash.sh` prefers the `--release` binary and falls back to debug with a warning;
-it runs `probe-rs run --chip STM32H563ZITx`, so B3 results stream over RTT to
-your terminal.
-
-First capture on a Nucleo-H563ZI @ 250 MHz (release), recorded in
-[`aimdb-bench/data/baselines/b3_cycles_stm32h5.json`](../../aimdb-bench/data/baselines/b3_cycles_stm32h5.json):
-
-```
-=== AimDB B3 — Embassy buffer profiling on STM32H563ZI @ 250 MHz ===
-cycle_counter=true  warmup=200  batch=512
-[B3] Telemetry SpmcRing    : 2013 cycles/msg, 0 allocs/msg  (1030839 cycles total, batch=512)
-[B3] State     SingleLatest: 2009 cycles/msg, 0 allocs/msg  (1029028 cycles total, batch=512)
-[B3] Command   Mailbox     : 1661 cycles/msg, 0 allocs/msg  (850440 cycles total, batch=512)
-[B3] Telemetry SpmcRing(1->4): 6239 cycles/msg, 0 allocs/msg  (4 deliveries/msg, 3194799 cycles total, batch=512)
-=== B3 complete — target=0 allocs/msg (W8 zero-alloc consume path) ===
-```
-
-Command (single-slot `Channel`) is cheapest; the 1→4 fan-out is sub-linear
-(~1560 cycles/delivery) since the single `push` is amortized across four reads.
-Treat these as the regression reference; re-run 2–3× and update the baseline JSON
-if a stable average drifts.
-
-## Notes & caveats
-
-- **Measurement window** excludes warmup. The one-time reader `Box`/lazy
-  `SpmcRing` subscriber registration happens during warmup, so the measured
-  window reflects steady-state per-message cost only.
-- **Payload construction is inside the timed loop**, identical to the host B1/B2
-  suites, so the figure is the end-to-end per-message consume cost (not the
-  buffer call alone).
-- **Clock governor / frequency:** DWT cycle counts assume the 250 MHz PLL1
-  config in `main.rs`. Record the baseline at a fixed clock (design 038 §15.6).
-- **CI compile check** uses `thumbv7em-none-eabihf` (the workspace's installed
-  embedded triple, see the `examples` Make target), matching the other H563
-  demos; the flashable artifact is the `thumbv8m.main-none-eabihf` build above.
-
-## Troubleshooting
-
-**`└─ <mod path> @ <invalid location: defmt frame-index: N>`** after each log line.
-The `[B3] …` messages themselves decode fine; only the file:line annotations are
-missing. The firmware is correct — it emits the same defmt 1.0 metadata
-(`_defmt_version_ = 4`, `.defmt` + `.symtab` present) as every other embassy
-example here, in both debug and release. The cause is host-side: the
-`defmt-decoder` bundled in your `probe-rs` decodes defmt-1.0 message payloads but
-not its location table. It affects any defmt-1.0 binary in this repo, not just
-this one — flash another example (e.g. `embassy-serial-connector-demo`) to
-confirm the same annotations appear.
-
-Fix: update `probe-rs` to a current release (its decoder is updated in lockstep
-with defmt) — `probe-rs --version`, then reinstall via your usual method (e.g.
-`cargo install probe-rs-tools --locked`). It is purely cosmetic for B3: the
-cycle/alloc numbers are unaffected.
+One publish and all four telemetry reads together took about 25 µs on average (6,239 cycles). All four batches completed with zero heap allocations after warmup. These figures come from one board run. Repeat it two or three times before updating the regression baseline.
