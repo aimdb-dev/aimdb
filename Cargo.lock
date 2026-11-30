@@ -158,7 +158,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "hashbrown 0.17.2",
- "heapless 0.9.4",
+ "heapless",
  "log",
  "portable-atomic",
  "serde",
@@ -212,7 +212,7 @@ dependencies = [
  "embassy-time-driver",
  "embedded-io-async 0.7.0",
  "futures",
- "heapless 0.9.4",
+ "heapless",
  "rand 0.10.1",
  "tracing",
  "tracing-test",
@@ -227,7 +227,7 @@ dependencies = [
  "aimdb-tokio-adapter",
  "defmt 1.2.0",
  "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
- "heapless 0.9.4",
+ "heapless",
  "tokio",
  "tokio-test",
 ]
@@ -239,7 +239,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f7879d031796bd86006fa0861de981e13a560f2f9ceb0e987f96cfd29d25a496"
 dependencies = [
  "defmt 1.2.0",
- "heapless 0.9.4",
+ "heapless",
 ]
 
 [[package]]
@@ -268,12 +268,12 @@ dependencies = [
 
 [[package]]
 name = "aimdb-mountain-mqtt"
-version = "0.5.1"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0069824828d8b3102324245a42618e65bab9c63fd2917ed52fa49e016d89cecf"
+checksum = "799b03d87d92dc5bf6da16ec6125552d42e6de1ce73e23f53a9d592d729476af"
 dependencies = [
  "defmt 1.2.0",
- "heapless 0.8.0",
+ "heapless",
 ]
 
 [[package]]
@@ -297,7 +297,7 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "embedded-tls",
  "futures",
- "heapless 0.9.4",
+ "heapless",
  "rand 0.10.1",
  "rcgen",
  "rolling-contracts-changed",
@@ -381,7 +381,7 @@ dependencies = [
  "embassy-net-driver-channel",
  "embassy-time-driver",
  "futures",
- "heapless 0.9.4",
+ "heapless",
  "serde",
  "serde_json",
  "tokio",
@@ -1070,7 +1070,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd93fd2c1b27acd030440c9dbd9d14c1122aad622374fe05a670b67a4bc034be"
 dependencies = [
- "heapless 0.9.4",
+ "heapless",
  "thiserror 2.0.21",
 ]
 
@@ -1560,7 +1560,7 @@ checksum = "a69dedd701da44b0536442edf09c81a64b0ab97a7a4a5e3d1971f00027cbc63d"
 dependencies = [
  "const-oid 0.10.2",
  "der_derive",
- "heapless 0.9.4",
+ "heapless",
  "time",
 ]
 
@@ -1841,7 +1841,7 @@ dependencies = [
  "embedded-hal-async",
  "embedded-io-async 0.7.0",
  "embedded-storage",
- "heapless 0.9.4",
+ "heapless",
  "knx-connector-demo-common",
  "micromath",
  "panic-probe",
@@ -1875,7 +1875,7 @@ dependencies = [
  "embedded-hal-async",
  "embedded-io-async 0.7.0",
  "embedded-storage",
- "heapless 0.9.4",
+ "heapless",
  "micromath",
  "mqtt-connector-demo-common",
  "panic-probe",
@@ -1897,7 +1897,7 @@ dependencies = [
  "embassy-time",
  "embedded-io-async 0.7.0",
  "embedded-nal-async",
- "heapless 0.9.4",
+ "heapless",
  "managed",
  "smoltcp",
 ]
@@ -1982,7 +1982,7 @@ dependencies = [
  "embedded-storage",
  "embedded-storage-async",
  "futures-util",
- "heapless 0.9.4",
+ "heapless",
  "nb 1.1.0",
  "proc-macro2",
  "quote",
@@ -2009,7 +2009,7 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "futures-core",
  "futures-sink",
- "heapless 0.9.4",
+ "heapless",
 ]
 
 [[package]]
@@ -2046,7 +2046,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "168297bf80aaf114b3c9ad589bf38b01b3009b9af7f97cd18086c5bbf96f5693"
 dependencies = [
  "embassy-executor-timer-queue",
- "heapless 0.9.4",
+ "heapless",
 ]
 
 [[package]]
@@ -2232,7 +2232,7 @@ dependencies = [
  "embedded-io 0.7.1",
  "embedded-io-async 0.7.0",
  "generic-array",
- "heapless 0.9.4",
+ "heapless",
  "hkdf",
  "hmac",
  "p256",
@@ -2686,16 +2686,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
 dependencies = [
  "hashbrown 0.17.2",
-]
-
-[[package]]
-name = "heapless"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bfb9eb618601c89945a70e254898da93b13be0388091d42117462b265bb3fad"
-dependencies = [
- "hash32",
- "stable_deref_trait",
 ]
 
 [[package]]
@@ -5256,7 +5246,7 @@ dependencies = [
  "byteorder",
  "cfg-if",
  "defmt 0.3.100",
- "heapless 0.9.4",
+ "heapless",
  "managed",
 ]
 
