@@ -157,8 +157,8 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "futures-util",
- "hashbrown 0.17.1",
- "heapless 0.9.4",
+ "hashbrown 0.17.2",
+ "heapless",
  "log",
  "portable-atomic",
  "serde",
@@ -212,7 +212,7 @@ dependencies = [
  "embassy-time-driver",
  "embedded-io-async 0.7.0",
  "futures",
- "heapless 0.9.4",
+ "heapless",
  "rand 0.10.1",
  "tracing",
  "tracing-test",
@@ -227,7 +227,7 @@ dependencies = [
  "aimdb-tokio-adapter",
  "defmt 1.2.0",
  "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
- "heapless 0.9.4",
+ "heapless",
  "tokio",
  "tokio-test",
 ]
@@ -239,7 +239,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f7879d031796bd86006fa0861de981e13a560f2f9ceb0e987f96cfd29d25a496"
 dependencies = [
  "defmt 1.2.0",
- "heapless 0.9.4",
+ "heapless",
 ]
 
 [[package]]
@@ -268,12 +268,12 @@ dependencies = [
 
 [[package]]
 name = "aimdb-mountain-mqtt"
-version = "0.5.1"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0069824828d8b3102324245a42618e65bab9c63fd2917ed52fa49e016d89cecf"
+checksum = "799b03d87d92dc5bf6da16ec6125552d42e6de1ce73e23f53a9d592d729476af"
 dependencies = [
  "defmt 1.2.0",
- "heapless 0.8.0",
+ "heapless",
 ]
 
 [[package]]
@@ -297,7 +297,7 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "embedded-tls",
  "futures",
- "heapless 0.8.0",
+ "heapless",
  "rand 0.8.8",
  "rcgen",
  "rolling-contracts-changed",
@@ -381,7 +381,7 @@ dependencies = [
  "embassy-net-driver-channel",
  "embassy-time-driver",
  "futures",
- "heapless 0.9.4",
+ "heapless",
  "serde",
  "serde_json",
  "tokio",
@@ -561,9 +561,9 @@ dependencies = [
 
 [[package]]
 name = "anyhow"
-version = "1.0.104"
+version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "arc-swap"
@@ -1008,9 +1008,9 @@ dependencies = [
 
 [[package]]
 name = "clap"
-version = "4.6.9"
+version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "844c5c0b65be192cb68d570cca1b21a6444431d24e39c084dc0336177015337c"
+checksum = "50066ca966813ca8957ee15361752f19424a8ff620dbe9c8993d9f99d99b04b3"
 dependencies = [
  "clap_builder",
  "clap_derive",
@@ -1018,9 +1018,9 @@ dependencies = [
 
 [[package]]
 name = "clap_builder"
-version = "4.6.7"
+version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec0797fb7aeb1406c84efac526901f7ec3ead2124f946b494e72879d4b54704d"
+checksum = "a0ed97c96ef4efb3cc84e09fa388df4463e7cc3224ec38d7b1d9e45749333590"
 dependencies = [
  "anstream",
  "anstyle",
@@ -1070,7 +1070,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd93fd2c1b27acd030440c9dbd9d14c1122aad622374fe05a670b67a4bc034be"
 dependencies = [
- "heapless 0.9.4",
+ "heapless",
  "thiserror 2.0.21",
 ]
 
@@ -1560,7 +1560,7 @@ checksum = "a69dedd701da44b0536442edf09c81a64b0ab97a7a4a5e3d1971f00027cbc63d"
 dependencies = [
  "const-oid 0.10.2",
  "der_derive",
- "heapless 0.9.4",
+ "heapless",
  "time",
 ]
 
@@ -1841,7 +1841,7 @@ dependencies = [
  "embedded-hal-async",
  "embedded-io-async 0.7.0",
  "embedded-storage",
- "heapless 0.9.4",
+ "heapless",
  "knx-connector-demo-common",
  "micromath",
  "panic-probe",
@@ -1875,7 +1875,7 @@ dependencies = [
  "embedded-hal-async",
  "embedded-io-async 0.7.0",
  "embedded-storage",
- "heapless 0.8.0",
+ "heapless",
  "micromath",
  "mqtt-connector-demo-common",
  "panic-probe",
@@ -1897,7 +1897,7 @@ dependencies = [
  "embassy-time",
  "embedded-io-async 0.7.0",
  "embedded-nal-async",
- "heapless 0.9.4",
+ "heapless",
  "managed",
  "smoltcp",
 ]
@@ -1982,7 +1982,7 @@ dependencies = [
  "embedded-storage",
  "embedded-storage-async",
  "futures-util",
- "heapless 0.9.4",
+ "heapless",
  "nb 1.1.0",
  "proc-macro2",
  "quote",
@@ -2009,7 +2009,7 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "futures-core",
  "futures-sink",
- "heapless 0.9.4",
+ "heapless",
 ]
 
 [[package]]
@@ -2046,7 +2046,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "168297bf80aaf114b3c9ad589bf38b01b3009b9af7f97cd18086c5bbf96f5693"
 dependencies = [
  "embassy-executor-timer-queue",
- "heapless 0.9.4",
+ "heapless",
 ]
 
 [[package]]
@@ -2232,7 +2232,7 @@ dependencies = [
  "embedded-io 0.7.1",
  "embedded-io-async 0.7.0",
  "generic-array",
- "heapless 0.9.4",
+ "heapless",
  "hkdf",
  "hmac",
  "p256",
@@ -2672,9 +2672,9 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
-version = "0.17.1"
+version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "foldhash 0.2.0",
 ]
@@ -2685,17 +2685,7 @@ version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
 dependencies = [
- "hashbrown 0.17.1",
-]
-
-[[package]]
-name = "heapless"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bfb9eb618601c89945a70e254898da93b13be0388091d42117462b265bb3fad"
-dependencies = [
- "hash32",
- "stable_deref_trait",
+ "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -3477,9 +3467,9 @@ checksum = "f52b00d39961fc5b2736ea853c9cc86238e165017a493d1d5c8eac6bdc4cc273"
 
 [[package]]
 name = "micromath"
-version = "2.1.0"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3c8dda44ff03a2f238717214da50f65d5a53b45cd213a7370424ffdb6fae815"
+checksum = "0b8215034f6bc076597465737e237afa33ca92c0f16c76647268a6953a4b7fcf"
 
 [[package]]
 name = "mime"
@@ -4120,9 +4110,9 @@ dependencies = [
 
 [[package]]
 name = "postcard"
-version = "1.1.3"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6764c3b5dd454e283a30e6dfe78e9b31096d9e32036b5d1eaac7a6119ccb9a24"
+checksum = "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca"
 dependencies = [
  "cobs 0.3.0",
  "embedded-io 0.4.0",
@@ -5256,7 +5246,7 @@ dependencies = [
  "byteorder",
  "cfg-if",
  "defmt 0.3.100",
- "heapless 0.9.4",
+ "heapless",
  "managed",
 ]
 
