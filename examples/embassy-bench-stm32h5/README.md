@@ -26,13 +26,13 @@ If you build in a container and the probe is on the host, run `cargo build --rel
 
 ## Results on the STM32H563ZI
 
-The [recorded release run](../../aimdb-bench/data/baselines/b3_cycles_stm32h5.json) on June 21, 2026 produced these counts. Each row covers 512 published messages.
+The [recorded release run](../../aimdb-bench/data/baselines/b3_cycles_stm32h5.json) on June 21, 2026 produced these counts. Each row averages 512 published messages. At 250 MHz, 250 cycles take one microsecond (µs).
 
-| Profile | AimDB buffer | Embassy primitive | Readers | Cycles per message | Allocations in batch |
-| --- | --- | --- | ---: | ---: | ---: |
-| Telemetry | `SpmcRing` | `PubSubChannel` | 1 | 2,013 | 0 |
-| Telemetry | `SpmcRing` | `PubSubChannel` | 4 | 6,239 | 0 |
-| State | `SingleLatest` | `Watch` | 1 | 2,009 | 0 |
-| Command | `Mailbox` | `Channel` (one slot) | 1 | 1,661 | 0 |
+| Profile | AimDB buffer | Embassy primitive | Readers | Cycles per message | Time per message (µs) | Allocations in batch |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Telemetry | `SpmcRing` | `PubSubChannel` | 1 | 2,013 | 8.05 | 0 |
+| Telemetry | `SpmcRing` | `PubSubChannel` | 4 | 6,239 | 24.96 | 0 |
+| State | `SingleLatest` | `Watch` | 1 | 2,009 | 8.04 | 0 |
+| Command | `Mailbox` | `Channel` (one slot) | 1 | 1,661 | 6.64 | 0 |
 
-Delivering one telemetry message to four readers took 6,239 cycles in total, about 1,560 cycles per delivery. The single reader took 2,013 cycles per delivery. All four batches completed with zero heap allocations after warmup. These figures come from one board run. Repeat it two or three times before updating the regression baseline.
+One publish and all four telemetry reads together took about 25 µs on average (6,239 cycles). All four batches completed with zero heap allocations after warmup. These figures come from one board run. Repeat it two or three times before updating the regression baseline.
