@@ -12,6 +12,7 @@ use alloc::{
     sync::Arc,
     vec::Vec,
 };
+use futures_util::future::{AbortHandle, Abortable};
 use hashbrown::HashMap;
 
 use crate::extensions::Extensions;
@@ -1105,11 +1106,25 @@ pub struct AimDb {
 /// only when **every** future has completed — typically never, since
 /// producer/consumer loops run for the application's lifetime.
 ///
-/// Cancellation is the application's responsibility — wrap `runner.run()`
-/// in `tokio::select!` with a shutdown signal, or use a `CancellationToken`
-/// inside each registered service.
+/// To stop a runner after handing it to an executor, use
+/// [`stoppable()`](Self::stoppable) and keep the returned stop handle.
 pub struct AimDbRunner {
     futures: Vec<BoxFuture>,
+}
+
+/// Requests cancellation of a running database's tasks.
+#[derive(Clone)]
+pub struct StopHandle(AbortHandle);
+
+impl StopHandle {
+    /// Wake the runner so it can drop all remaining tasks on its next poll.
+    ///
+    /// This can be called before the runner starts. Repeated calls have the
+    /// same effect as one call. Await the run future's completion to know when
+    /// all tasks have been dropped.
+    pub fn stop(&self) {
+        self.0.abort();
+    }
 }
 
 impl AimDbRunner {
@@ -1123,13 +1138,38 @@ impl AimDbRunner {
         self.futures.len()
     }
 
+    /// Returns a run future and a handle that can stop it on any executor.
+    ///
+    /// The future completes when all tasks finish or when it processes a stop
+    /// request. A stop request drops the tasks without waiting for their normal
+    /// completion. Dropping a stop handle leaves the runner running.
+    ///
+    /// ```no_run
+    /// # async fn example(runner: aimdb_core::builder::AimDbRunner) {
+    /// let (run, stop) = runner.stoppable();
+    /// let task = tokio::spawn(run);
+    /// stop.stop();
+    /// task.await.unwrap();
+    /// # }
+    /// ```
+    pub fn stoppable(
+        self,
+    ) -> (
+        impl core::future::Future<Output = ()> + Send + 'static,
+        StopHandle,
+    ) {
+        let (handle, registration) = AbortHandle::new_pair();
+        let run = async move {
+            let _ = Abortable::new(self.run(), registration).await;
+        };
+        (run, StopHandle(handle))
+    }
+
     /// Drives every collected future to completion.
     ///
-    /// Returns when all futures complete (normally: never, while producer and
-    /// consumer loops are alive). To cancel, wrap this call in `tokio::select!`
-    /// (or the analogous primitive on Embassy / WASM) with a shutdown signal —
-    /// when the `select!` arm fires, this future is dropped and every
-    /// `FuturesUnordered` entry is cancelled with it.
+    /// Returns when all futures complete. Dropping this future cancels every
+    /// task. Use [`stoppable()`](Self::stoppable) if the executor owns the
+    /// future and you need to cancel it through a handle.
     pub async fn run(self) {
         use futures_util::stream::{FuturesUnordered, StreamExt};
 
@@ -1139,6 +1179,52 @@ impl AimDbRunner {
 
         let mut set: FuturesUnordered<BoxFuture> = self.futures.into_iter().collect();
         while set.next().await.is_some() {}
+    }
+}
+
+#[cfg(test)]
+mod runner_tests {
+    use super::{AimDbRunner, Arc, Box};
+    use alloc::vec;
+    use core::{future::pending, time::Duration};
+    use futures_channel::oneshot;
+    use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn stopping_a_running_runner_wakes_it_and_drops_its_tasks() {
+        let state = Arc::new(());
+        let task_alive = Arc::downgrade(&state);
+        let (started, wait_for_start) = oneshot::channel();
+        let runner = AimDbRunner::new(vec![Box::pin(async move {
+            let _state = state;
+            let _ = started.send(());
+            pending::<()>().await;
+        })]);
+        let (run, stop) = runner.stoppable();
+        let task = tokio::spawn(run);
+
+        timeout(Duration::from_secs(5), wait_for_start)
+            .await
+            .expect("runner did not start")
+            .expect("runner dropped its task");
+        assert!(task_alive.upgrade().is_some());
+        stop.clone().stop();
+        stop.stop();
+        timeout(Duration::from_secs(5), task)
+            .await
+            .expect("runner did not stop")
+            .expect("runner panicked");
+        assert!(task_alive.upgrade().is_none());
+    }
+
+    #[tokio::test]
+    async fn stopping_before_the_first_poll_prevents_tasks_from_starting() {
+        let runner = AimDbRunner::new(vec![Box::pin(async {
+            panic!("a stopped task was polled");
+        })]);
+        let (run, stop) = runner.stoppable();
+        stop.stop();
+        run.await;
     }
 }
 
