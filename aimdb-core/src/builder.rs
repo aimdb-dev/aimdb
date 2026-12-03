@@ -203,6 +203,14 @@ impl AimDbInner {
             .map(|(i, e)| {
                 let id = RecordId::new(i as u32);
                 let mut metadata = e.record.collect_metadata(e.type_id, e.key, id);
+                // build() snapshots the graph in RecordId order before moving the
+                // source, transform and tap callbacks into the runner.
+                let node = &self.dependency_graph.nodes[id.index()];
+                debug_assert_eq!(node.key, e.key.as_str());
+                metadata.producer_count =
+                    usize::from(matches!(node.origin, crate::graph::RecordOrigin::Source));
+                metadata.consumer_count = node.tap_count;
+                metadata.origin = node.origin.clone();
                 metadata.inbound_keys = e.key_table.as_ref().map(|table| {
                     let captures = e.record.inbound_connectors().iter();
                     crate::remote::InboundKeysInfo {

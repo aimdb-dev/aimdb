@@ -318,6 +318,36 @@ async fn graph_node_carries_schema_and_outbound_links() {
     }
 }
 
+#[cfg(feature = "remote")]
+#[tokio::test]
+async fn list_records_keeps_registered_stages_after_build() {
+    use crate::graph::RecordOrigin;
+
+    let source = crate::Name::<TestRecord>::new("source");
+    let derived = crate::Name::<TestRecord>::new("derived");
+    let mut builder = crate::AimDbBuilder::new().runtime(Arc::new(MockRuntime));
+    // Register the transform first so topological and registration order differ.
+    builder.configure(derived, |reg| {
+        reg.buffer_raw(Box::new(MockBuffer))
+            .transform(source, |b| b.map(|v| Some(v.clone())));
+    });
+    builder.configure(source, |reg| {
+        reg.buffer_raw(Box::new(MockBuffer))
+            .source(|_, _| async {})
+            .tap(|_, _| async {})
+            .tap(|_, _| async {});
+    });
+    let (db, _runner) = builder.build().await.unwrap();
+
+    let records = db.list_records();
+    let source = records.iter().find(|r| r.record_key == "source").unwrap();
+    assert!(matches!(source.origin, RecordOrigin::Source));
+    assert_eq!((source.producer_count, source.consumer_count), (1, 2));
+    let derived = records.iter().find(|r| r.record_key == "derived").unwrap();
+    assert!(matches!(&derived.origin, RecordOrigin::Transform { input } if input == "source"));
+    assert_eq!((derived.producer_count, derived.consumer_count), (0, 0));
+}
+
 /// #332: two different schemas on one record fail `build()`.
 #[tokio::test]
 async fn conflicting_schemas_fail_build() {
