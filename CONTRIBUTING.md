@@ -215,17 +215,23 @@ Use clear, descriptive commit messages:
 add async stream handler for data sync
 
 Implements bidirectional streaming between embedded and cloud layers
+```
 
 ## Project Structure
 
+See the [workspace manifest](Cargo.toml) for the full list of members.
+
 ```
-aimdb-core/              # Core database engine
-aimdb-executor/          # Runtime trait abstractions
-aimdb-tokio-adapter/     # Tokio runtime adapter  
-aimdb-embassy-adapter/   # Embassy runtime adapter (embedded)
-aimdb-mqtt-connector/    # MQTT protocol connector
-tools/aimdb-cli/         # Command-line interface (skeleton)
-examples/                # Demo applications
+aimdb-core/              # Database engine and RuntimeOps trait
+aimdb-data-contracts/    # Types and traits for record contracts
+aimdb-*-adapter/         # Tokio, Embassy, and WebAssembly runtime adapters
+aimdb-*-connector/       # Protocol and transport connectors
+aimdb-client/            # AimX protocol client
+aimdb-sync/              # Synchronous API
+aimdb-persistence*/      # Persistence API and SQLite backend
+tools/aimdb-cli/         # Command-line interface
+tools/aimdb-mcp/         # MCP server
+examples/                # Quickstarts and demo applications
 ```
 
 ## Next Development Areas
