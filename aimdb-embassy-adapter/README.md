@@ -46,8 +46,10 @@ for operational events such as subscriber slot exhaustion.
 | --- | --- |
 | `alloc` | Default feature for heap-backed readers |
 | `embassy-runtime` | Embassy executor, time, and synchronization |
+| `embassy-executor` | Embassy executor support only |
 | `embassy-sync` | Embassy buffer implementations |
 | `embassy-time` | Clock, timer, and `RuntimeOps` support |
+| `embassy-net-support` | Embassy network stack only, without connector transports |
 | `net` | Network transports for connectors |
 | `connectors`, `connector-io` | Connector support and I/O such as UART |
 | `observability` | Buffer metrics and stage profiling |
