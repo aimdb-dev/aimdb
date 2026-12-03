@@ -12,6 +12,8 @@
 //!    AimDB instance (buffers, records, typed storage).
 //! 3. **Operation** — `get` / `set` / `subscribe` interact with the live
 //!    database. Contract enforcement (Rust serde) happens at the WASM boundary.
+//! 4. **Cleanup** — `db.free()` releases the database and requests cancellation
+//!    of its runner's tasks.
 
 extern crate alloc;
 
@@ -30,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 use aimdb_core::buffer::BufferCfg;
-use aimdb_core::builder::{AimDb, AimDbBuilder};
+use aimdb_core::builder::{AimDb, AimDbBuilder, AimDbRunner, StopHandle};
 use aimdb_core::record_id::StringKey;
 use aimdb_core::session::aimx::AimxCodec;
 use aimdb_core::{EnvelopeCodec, Inbound, Outbound, Payload};
@@ -113,6 +115,8 @@ pub struct WasmDb {
     configs: Option<Vec<RecordConfig>>,
     /// Live database handle. `None` before `build()`.
     db: Option<AimDb>,
+    /// Stops the spawned runner when JavaScript frees this instance.
+    runner_stop: Option<StopHandle>,
     /// Maps record key → schema type name (always populated).
     schema_map: BTreeMap<String, String>,
     /// Type-erased dispatch registry built via `.register::<T>()` calls.
@@ -125,6 +129,14 @@ impl Default for WasmDb {
     }
 }
 
+impl Drop for WasmDb {
+    fn drop(&mut self) {
+        if let Some(stop) = &self.runner_stop {
+            stop.stop();
+        }
+    }
+}
+
 #[wasm_bindgen]
 impl WasmDb {
     /// Create a new (unconfigured) AimDB WASM instance.
@@ -133,6 +145,7 @@ impl WasmDb {
         WasmDb {
             configs: Some(Vec::new()),
             db: None,
+            runner_stop: None,
             schema_map: BTreeMap::new(),
             registry: SchemaRegistry::new(),
         }
@@ -200,14 +213,7 @@ impl WasmDb {
             .await
             .map_err(|e| JsError::new(&format!("Build failed: {e:?}")))?;
 
-        // Drive the runner on the JS microtask queue. The runner future is
-        // !Send (it owns wasm-only state), but `wasm_bindgen_futures::spawn_local`
-        // doesn't require Send — WASM is single-threaded.
-        wasm_bindgen_futures::spawn_local(async move {
-            runner.run().await;
-        });
-
-        self.db = Some(db);
+        self.start(db, runner);
         Ok(())
     }
 
@@ -522,6 +528,14 @@ fn discover_impl(url: String) -> js_sys::Promise {
 // ─── Private helpers ──────────────────────────────────────────────────────
 
 impl WasmDb {
+    /// Drive the runner on the JS microtask queue until the instance is freed.
+    fn start(&mut self, db: AimDb, runner: AimDbRunner) {
+        let (run, stop) = runner.stoppable();
+        self.db = Some(db);
+        self.runner_stop = Some(stop);
+        wasm_bindgen_futures::spawn_local(run);
+    }
+
     /// Resolve a record key to the live DB handle and its type-erased ops.
     fn resolve(&self, record_key: &str) -> Result<(&AimDb, &SchemaOps), JsError> {
         let db = self
@@ -678,4 +692,39 @@ where
     Ok(unsub.into_js_value())
 }
 
-// ─── Sync future polling ──────────────────────────────────────────────────
+// ─── Tests ─────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::{AimDbBuilder, Arc, JsValue, WasmAdapter, WasmDb};
+    use core::future::pending;
+    use futures_channel::oneshot;
+    use wasm_bindgen_futures::JsFuture;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    async fn dropping_wasm_db_stops_its_runner() {
+        let state = Arc::new(());
+        let task_alive = Arc::downgrade(&state);
+        let (started, wait_for_start) = oneshot::channel();
+        let mut builder = AimDbBuilder::new().runtime(Arc::new(WasmAdapter));
+        builder.on_start(move |_| async move {
+            let _state = state;
+            let _ = started.send(());
+            pending::<()>().await;
+        });
+        let (db, runner) = builder.build().await.unwrap();
+        let mut wasm_db = WasmDb::new();
+        wasm_db.start(db, runner);
+
+        wait_for_start.await.unwrap();
+        assert!(task_alive.upgrade().is_some());
+        drop(wasm_db);
+
+        // Let the runner process the stop request on the JS microtask queue.
+        JsFuture::from(js_sys::Promise::resolve(&JsValue::UNDEFINED))
+            .await
+            .unwrap();
+        assert!(task_alive.upgrade().is_none());
+    }
+}
