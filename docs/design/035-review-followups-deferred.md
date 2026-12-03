@@ -1,6 +1,6 @@
 # 035 — Review Follow-ups: Deferred Items & Embassy Hardware Validation
 
-**Status:** Draft
+**Status:** Follow-up decisions and partial KNX hardware validation are recorded in [design 036](036-followup-refactoring.md).
 **Predecessor:** [034 — Technical Debt & Architecture Review](034-technical-debt-review.md); code review of the #131/#135 refactor (commit `9152b82` + fix round)
 **Scope:** The five findings the review fix round deliberately did *not* change, why, and what it takes to resolve each. Includes the hardware validation plan for the one item that was blocked on it (hardware is now available: Nucleo-H563ZI + KNX/IP gateway).
 

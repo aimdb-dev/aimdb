@@ -1,7 +1,7 @@
 # `.transform()` — Reactive Derived Records
 
 **Version:** 1.1
-**Status:** 🚧 In Progress
+**Status:** Implemented in [#72](https://github.com/aimdb-dev/aimdb/pull/72). Embedded support followed in [design 027](027-no-std-transform-api.md).
 **Last Updated:** February 9, 2026
 **Milestone:** M9 — Reactive Transforms
 **Depends On:** [004-M2-api-refactor-source-tap-link](004-M2-api-refactor-source-tap-link.md), [008-M3-remote-access](008-M3-remote-access.md)

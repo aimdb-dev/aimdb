@@ -1,7 +1,7 @@
 # Persistence Backend
 
 **Version:** 1.1  
-**Status:** 📋 Proposed  
+**Status:** Implemented with the SQLite backend in [#75](https://github.com/aimdb-dev/aimdb/pull/75).\
 **Last Updated:** February 19, 2026  
 **Milestone:** M10 — Persistence & Long-Term History  
 **Depends On:** [019-M8-record-history-api](019-M8-record-history-api.md)

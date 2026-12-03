@@ -1,6 +1,6 @@
 # 044 — Embassy MQTT client: TLS
 
-**Status:** 🚧 Implemented on `feat/embassy-mqtt-tls-connector` (hardware verification pending)
+**Status:** Implemented in [#175](https://github.com/aimdb-dev/aimdb/pull/175). Hardware verification pending.
 
 **Scope:** the `embassy-tls` feature of
 [`aimdb-mqtt-connector`](../../aimdb-mqtt-connector) — TLS, broker

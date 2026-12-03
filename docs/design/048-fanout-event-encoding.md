@@ -11,10 +11,9 @@ benchmark-driven analysis: it measures the per-broadcast encode cost and records
 the decision to keep the fast path as hygiene rather than a hot-path fix.
 
 **Related:** design [047](047-retire-ws-protocol-converge-on-aimx.md)
-(the convergence this measures) and design 046 (CBOR self-describing remote
-access — record representation; a separate in-flight doc on PR #195, not yet in
-this branch; shares the `aimdb-bench` harness and the byte-heavy-as-JSON
-observation).
+(the convergence this measures) and [design 046](046-cbor-remote-access.md)
+(CBOR for remote access). Both benchmark investigations used the `aimdb-bench`
+harness and examined the cost of encoding byte-heavy records as JSON.
 
 **Measured on:** `feat/retire-aimdb-ws-protocol`. Encoding microbench:
 `aimdb-bench/src/fanout_encode.rs`, `benches/b0_alloc_fanout_encode.rs`,

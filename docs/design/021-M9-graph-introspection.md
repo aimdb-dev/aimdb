@@ -1,7 +1,7 @@
 # AimX Graph Introspection — Data Lineage & Dependency Visualization
 
 **Version:** 1.0
-**Status:** 📋 Proposed
+**Status:** Implemented in [#72](https://github.com/aimdb-dev/aimdb/pull/72).
 **Last Updated:** February 8, 2026
 **Milestone:** M9 — Reactive Transforms
 **Depends On:** [008-M3-remote-access](008-M3-remote-access.md), [020-M9-transform-api](020-M9-transform-api.md)

@@ -1,7 +1,7 @@
 # Remove `latest_snapshot` — Buffer-Native Reads and Real Reader Slots
 
 **Version:** 0.2 (proposal)  
-**Status:** 🔵 Proposed  
+**Status:** Implemented in [#119](https://github.com/aimdb-dev/aimdb/pull/119).\
 **Depends on:** [M14 — Remove `R` from typed handles](029-M14-remove-r-from-typed-handles.md)  
 **Last Updated:** May 27, 2026  
 **Milestone:** M15 — Snapshot elimination

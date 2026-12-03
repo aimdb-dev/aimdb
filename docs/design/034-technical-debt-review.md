@@ -1,6 +1,6 @@
 # 034 — Technical Debt & Architecture Review
 
-**Status:** Draft
+**Status:** Historical review. [Design 036](036-followup-refactoring.md) tracks the follow-ups, and [design 038](038-technical-debt-and-simplification-review.md) reviews the resulting architecture.
 **Scope:** Whole workspace (aimdb-core, adapters, connectors, tools, examples, build infrastructure)
 **Goal:** Identify where the codebase carries technical debt or architectural weight that does not pay for itself, and lay out a path to a leaner codebase **without changing functionality**.
 
