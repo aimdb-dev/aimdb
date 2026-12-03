@@ -1,6 +1,6 @@
 # 036 — Follow-up Refactoring: Remaining Work from the 034/035 Review Cycle
 
-**Status:** Draft
+**Status:** Partially implemented. W1, W2 and W4–W6 landed, W3 records partial hardware validation, and W7 was skipped.
 **Predecessors:** [034 — Technical Debt & Architecture Review](034-technical-debt-review.md), [035 — Review Follow-ups: Deferred Items](035-review-followups-deferred.md)
 **Baseline:** the de-genericized tree on PR [#140](https://github.com/aimdb-dev/aimdb/pull/140) (#131 R-removal + #135 sans-io KNX + the 035 fix round). Everything below assumes that baseline; nothing here should start before #140 merges.
 **Scope:** Consolidate every item that 034 left "unfiled by intent" and every 035 item that is still live into one actionable list, with per-item state (verified 2026-06-11), approach, and acceptance criteria. After this doc, 034 §5 and 035 §4 are historical records; this is the single live follow-up list.

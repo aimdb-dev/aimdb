@@ -1,7 +1,7 @@
 # AimX v1.1: Record History API
 
 **Version:** 2.0  
-**Status:** 📋 Proposed  
+**Status:** Implemented in [#72](https://github.com/aimdb-dev/aimdb/pull/72).\
 **Last Updated:** February 6, 2026  
 **Milestone:** M8 — History & Time-Series Access  
 **Depends On:** [008-M3-remote-access](008-M3-remote-access.md), [009-M4-mcp-integration](009-M4-mcp-integration.md)

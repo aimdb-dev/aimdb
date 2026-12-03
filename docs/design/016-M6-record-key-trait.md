@@ -1,6 +1,6 @@
 # Design: Trait-Based Record Keys
 
-**Status**: Proposed  
+**Status:** Implemented in [#66](https://github.com/aimdb-dev/aimdb/pull/66).\
 **Author**: Architecture Discussion  
 **Date**: 2024-12-23
 
