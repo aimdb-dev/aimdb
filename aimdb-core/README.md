@@ -186,8 +186,9 @@ let mut builder = AimDbBuilder::new().runtime(runtime);
 Everything else — records, keys, producers, consumers, transforms — stays identical across platforms.
 
 Core uses [`aimdb_core::RuntimeOps`](src/executor.rs) for the runtime name,
-clock creation, sleep, and logging. The builder accepts the adapter as an
-`Arc<dyn RuntimeOps>`.
+clock creation, sleep, and logging. The builder takes the adapter as an
+`Arc` of the concrete type, such as `Arc::new(TokioAdapter::new()?)`, and
+stores it internally as an `Arc<dyn RuntimeOps>`.
 
 Portable code receives the concrete `RuntimeContext` with two accessors:
 - `ctx.time()` → `Time` with `.sleep(Duration)` / `.sleep_millis()` / `.sleep_secs()`, `.now()` (a `Stamp`), and `.unix_time()`

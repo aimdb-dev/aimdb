@@ -36,7 +36,9 @@ It provides the runtime name, creates the per-instance clock, sleeps through
 `ctx.time().sleep_secs(1).await` between writes.
 
 The logger for `ctx.log()` forwards to the application's `log` backend when
-one is configured and falls back to standard output and error otherwise. The
+one is configured. When no backend is configured, or the backend's level is
+`Off`, it falls back to printing info and warn messages to standard output and
+error messages to standard error; debug messages are dropped. The
 adapter's `tracing` and `log` Cargo features enable the corresponding
 destinations for adapter operational events. The application installs the
 backend and controls its filtering.
