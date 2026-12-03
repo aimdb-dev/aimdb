@@ -3,6 +3,9 @@
 
 .PHONY: ros2-interop help build test clean clean-embedded fmt fmt-check clippy doc all check test-embedded test-wasm wasm wasm-test wasm-test-deps examples deny audit security publish publish-check readme-check check-no-sim check-no-globals check-toolchain-pin bench-gate
 .DEFAULT_GOAL := help
+.PHONY: check-feature-matrix
+
+include mk/feature-matrix.mk
 
 # Separate target dir for embedded checks so an interrupted example build
 # (cargo build --target thumbv7em-none-eabihf) cannot leave corrupted .rmeta
@@ -81,43 +84,46 @@ help:
 	@printf "    all           Build everything\n"
 
 ## Core commands
+check-feature-matrix:
+	python3 tools/check_feature_matrix.py
+
 build:
 	@printf "$(GREEN)Building AimDB (all valid combinations)...$(NC)\n"
 	@printf "$(YELLOW)  → Building aimdb-build-info (no_std, build helper)$(NC)\n"
 	cargo build --package aimdb-build-info
-	cargo build --package aimdb-build-info --features build
+	cargo build --package aimdb-build-info $(call cargo-features,aimdb-build-info.build)
 	@printf "$(YELLOW)  → Building aimdb-cdr (alloc, no_std)$(NC)\n"
 	cargo build --package aimdb-cdr
 	cargo build --package aimdb-cdr --no-default-features
 	@printf "$(YELLOW)  → Building aimdb-zenoh-connector (std, embedded)$(NC)\n"
-	cargo build --package aimdb-zenoh-connector --features "std"
-	cargo build --package aimdb-zenoh-connector --no-default-features --features "embedded"
+	cargo build --package aimdb-zenoh-connector $(call cargo-features,aimdb-zenoh-connector.std)
+	cargo build --package aimdb-zenoh-connector $(call cargo-features,aimdb-zenoh-connector.nodefault.embedded)
 	@printf "$(YELLOW)  → Building aimdb-data-contracts (std)$(NC)\n"
-	cargo build --package aimdb-data-contracts --features "std,simulatable,migratable,observable,linkable-json,linkable-postcard,linkable-cdr,ros2"
+	cargo build --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.std+simulatable+migratable+observable+linkable-json+linkable-postcard+linkable-cdr+ros2)
 	@printf "$(YELLOW)  → Building aimdb-data-contracts (no_std)$(NC)\n"
-	cargo build --package aimdb-data-contracts --no-default-features --features alloc
+	cargo build --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc)
 	@printf "$(YELLOW)  → Building aimdb-data-contracts (no_std + format-neutral linkable)$(NC)\n"
-	cargo build --package aimdb-data-contracts --no-default-features --features alloc,linkable
+	cargo build --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable)
 	@printf "$(YELLOW)  → Building aimdb-data-contracts (no_std + linkable-postcard)$(NC)\n"
-	cargo build --package aimdb-data-contracts --no-default-features --features alloc,linkable-postcard
+	cargo build --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable-postcard)
 	@printf "$(YELLOW)  → Building aimdb-data-contracts (no_std + linkable-json + migratable)$(NC)\n"
-	cargo build --package aimdb-data-contracts --no-default-features --features alloc,linkable-json,migratable
+	cargo build --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable-json+migratable)
 	@printf "$(YELLOW)  → Building aimdb-core (no_std + alloc)$(NC)\n"
-	cargo build --package aimdb-core --no-default-features --features alloc
+	cargo build --package aimdb-core $(call cargo-features,aimdb-core.nodefault.alloc)
 	@printf "$(YELLOW)  → Building aimdb-core (std platform)$(NC)\n"
-	cargo build --package aimdb-core --features "std,tracing,observability"
+	cargo build --package aimdb-core $(call cargo-features,aimdb-core.std+tracing+observability)
 	@printf "$(YELLOW)  → Building aimdb-core (no_std + alloc + observability)$(NC)\n"
-	cargo build --package aimdb-core --no-default-features --features "alloc,observability"
+	cargo build --package aimdb-core $(call cargo-features,aimdb-core.nodefault.alloc+observability)
 	@printf "$(YELLOW)  → Building aimdb-core (no_std + alloc + connector-session contracts)$(NC)\n"
-	cargo build --package aimdb-core --no-default-features --features "alloc,connector-session"
+	cargo build --package aimdb-core $(call cargo-features,aimdb-core.nodefault.alloc+connector-session)
 	@printf "$(YELLOW)  → Building aimdb-core (std + connector-session engines)$(NC)\n"
-	cargo build --package aimdb-core --features "std,connector-session"
+	cargo build --package aimdb-core $(call cargo-features,aimdb-core.std+connector-session)
 	@printf "$(YELLOW)  → Building tokio adapter$(NC)\n"
-	cargo build --package aimdb-tokio-adapter --features "tokio-runtime,tracing,observability"
+	cargo build --package aimdb-tokio-adapter $(call cargo-features,aimdb-tokio-adapter.tokio-runtime+tracing+observability)
 	@printf "$(YELLOW)  → Building tokio adapter (runtime-neutral transports)$(NC)\n"
-	cargo build --package aimdb-tokio-adapter --features "net"
+	cargo build --package aimdb-tokio-adapter $(call cargo-features,aimdb-tokio-adapter.net)
 	@printf "$(YELLOW)  → Building tokio adapter (embedded-io streams)$(NC)\n"
-	cargo build --package aimdb-tokio-adapter --features "embedded-io"
+	cargo build --package aimdb-tokio-adapter $(call cargo-features,aimdb-tokio-adapter.embedded-io)
 	@printf "$(YELLOW)  → Building sync wrapper$(NC)\n"
 	cargo build --package aimdb-sync
 	@printf "$(YELLOW)  → Building sync wrapper (no_std)$(NC)\n"
@@ -143,19 +149,19 @@ build:
 	@printf "$(YELLOW)  → Building persistence SQLite backend$(NC)\n"
 	cargo build --package aimdb-persistence-sqlite
 	@printf "$(YELLOW)  → Building KNX connector$(NC)\n"
-	cargo build --package aimdb-knx-connector --no-default-features --features "std"
+	cargo build --package aimdb-knx-connector $(call cargo-features,aimdb-knx-connector.nodefault.std)
 	@printf "$(YELLOW)  → Building WebSocket connector (server + client)$(NC)\n"
-	cargo build --package aimdb-websocket-connector --features "server,client"
+	cargo build --package aimdb-websocket-connector $(call cargo-features,aimdb-websocket-connector.server+client)
 	@printf "$(YELLOW)  → Building UDS connector$(NC)\n"
 	cargo build --package aimdb-uds-connector
 	@printf "$(YELLOW)  → Building serial connector (neutral: framer + sugar, no adapter)$(NC)\n"
-	cargo build --package aimdb-serial-connector --no-default-features --features "connector"
+	cargo build --package aimdb-serial-connector $(call cargo-features,aimdb-serial-connector.nodefault.connector)
 	@printf "$(YELLOW)  → Building serial connector (tokio)$(NC)\n"
-	cargo build --package aimdb-serial-connector --no-default-features --features "std"
+	cargo build --package aimdb-serial-connector $(call cargo-features,aimdb-serial-connector.nodefault.std)
 	@printf "$(YELLOW)  → Building TCP connector (tokio)$(NC)\n"
-	cargo build --package aimdb-tcp-connector --no-default-features --features "std"
+	cargo build --package aimdb-tcp-connector $(call cargo-features,aimdb-tcp-connector.nodefault.std)
 	@printf "$(YELLOW)  → Building WASM adapter$(NC)\n"
-	cargo build --package aimdb-wasm-adapter --target wasm32-unknown-unknown --features "wasm-runtime"
+	cargo build --package aimdb-wasm-adapter --target wasm32-unknown-unknown $(call cargo-features,aimdb-wasm-adapter.wasm-runtime)
 	@printf "$(YELLOW)  → Building benchmarking infrastructure (host-only, incl. benches)$(NC)\n"
 	cargo build --package aimdb-bench --benches
 
@@ -163,139 +169,142 @@ test: test-operational-events test-build-info-link
 	@printf "$(GREEN)Running all tests (valid combinations)...$(NC)\n"
 	@printf "$(YELLOW)  → Testing aimdb-build-info (no_std, build helper)$(NC)\n"
 	cargo test --package aimdb-build-info
-	cargo test --package aimdb-build-info --features build
+	cargo test --package aimdb-build-info $(call cargo-features,aimdb-build-info.build)
 	@printf "$(YELLOW)  → Testing aimdb-cdr (alloc, no_std)$(NC)\n"
 	cargo test --package aimdb-cdr
 	cargo test --package aimdb-cdr --no-default-features
 	@printf "$(YELLOW)  → Testing aimdb-data-contracts (std)$(NC)\n"
-	cargo test --package aimdb-data-contracts --features "std,simulatable,migratable,observable,linkable-json,linkable-postcard,linkable-cdr,ros2,lock"
+	cargo test --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.std+simulatable+migratable+observable+linkable-json+linkable-postcard+linkable-cdr+ros2+lock)
 	@printf "$(YELLOW)  → Testing aimdb-data-contracts (no_std + alloc + format-neutral linkable)$(NC)\n"
-	cargo test --package aimdb-data-contracts --no-default-features --features alloc,linkable
+	cargo test --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable)
 	@printf "$(YELLOW)  → Testing aimdb-data-contracts (no_std + alloc + linkable-postcard)$(NC)\n"
-	cargo test --package aimdb-data-contracts --no-default-features --features alloc,linkable-postcard
+	cargo test --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable-postcard)
 	@printf "$(YELLOW)  → Testing aimdb-data-contracts (no_std + alloc + linkable-json + migratable)$(NC)\n"
-	cargo test --package aimdb-data-contracts --no-default-features --features alloc,linkable-json,migratable
+	cargo test --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable-json+migratable)
 	@printf "$(YELLOW)  → Testing aimdb-data-contracts (no_std + alloc + ros2)$(NC)\n"
-	cargo test --package aimdb-data-contracts --no-default-features --features alloc,ros2
+	cargo test --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+ros2)
 	@printf "$(YELLOW)  → Testing aimdb-data-contracts (no_std + alloc + linkable-cdr)$(NC)\n"
-	cargo test --package aimdb-data-contracts --no-default-features --features alloc,linkable-cdr
+	cargo test --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable-cdr)
 	@printf "$(YELLOW)  → Testing aimdb-core (no_std + alloc)$(NC)\n"
-	cargo test --package aimdb-core --no-default-features --features alloc
+	cargo test --package aimdb-core $(call cargo-features,aimdb-core.nodefault.alloc)
 	@printf "$(YELLOW)  → Testing aimdb-core (std platform)$(NC)\n"
-	cargo test --package aimdb-core --features "std,tracing"
+	cargo test --package aimdb-core $(call cargo-features,aimdb-core.std+tracing)
 	@printf "$(YELLOW)  → Testing aimdb-core (std + observability)$(NC)\n"
-	cargo test --package aimdb-core --features "std,tracing,observability"
+	cargo test --package aimdb-core $(call cargo-features,aimdb-core.std+tracing+observability)
 	@printf "$(YELLOW)  → Testing aimdb-core (no_std + alloc + observability)$(NC)\n"
-	cargo test --package aimdb-core --no-default-features --features "alloc,observability"
+	cargo test --package aimdb-core $(call cargo-features,aimdb-core.nodefault.alloc+observability)
 	@printf "$(YELLOW)  → Testing aimdb-core (log destination: gate, first-wins, target)$(NC)\n"
-	cargo test --package aimdb-core --features "std,log"
+	cargo test --package aimdb-core $(call cargo-features,aimdb-core.std+log)
 	@printf "$(YELLOW)  → Testing aimdb-core (both destinations: once each)$(NC)\n"
-	cargo test --package aimdb-core --features "std,log,tracing" --test log_facade_delivery
+	cargo test --package aimdb-core $(call cargo-features,aimdb-core.std+log+tracing) --test log_facade_delivery
 	@printf "$(YELLOW)  → Testing aimdb-core (no_std + alloc + remote)$(NC)\n"
-	cargo test --package aimdb-core --no-default-features --features "alloc,remote"
+	cargo test --package aimdb-core $(call cargo-features,aimdb-core.nodefault.alloc+remote)
 	@printf "$(YELLOW)  → Testing aimdb-core (start-order-seed)$(NC)\n"
-	cargo test --package aimdb-core --features "std,start-order-seed" --test start_order_seed
+	cargo test --package aimdb-core $(call cargo-features,aimdb-core.std+start-order-seed) --test start_order_seed
 	@printf "$(YELLOW)  → Testing aimdb-core remote module$(NC)\n"
-	cargo test --package aimdb-core --lib --features "std" remote::
+	cargo test --package aimdb-core --lib $(call cargo-features,aimdb-core.std) remote::
 	@printf "$(YELLOW)  → Testing aimdb-core connector-session (contracts object-safety)$(NC)\n"
-	cargo test --package aimdb-core --lib --features "std,connector-session" session::
+	cargo test --package aimdb-core --lib $(call cargo-features,aimdb-core.std+connector-session) session::
 	@printf "$(YELLOW)  → Testing aimdb-core connector-session engines (session_engine)$(NC)\n"
-	cargo test --package aimdb-core --features "std,connector-session" --test session_engine
+	cargo test --package aimdb-core $(call cargo-features,aimdb-core.std+connector-session) --test session_engine
 	@printf "$(YELLOW)  → Testing aimdb-client (engine-based AimX client + UDS round-trip)$(NC)\n"
 	cargo test --package aimdb-client
 	@printf "$(YELLOW)  → Testing aimdb-client (endpoint resolver, serial transport arm)$(NC)\n"
-	cargo test --package aimdb-client --no-default-features --features "transport-serial"
+	cargo test --package aimdb-client $(call cargo-features,aimdb-client.nodefault.transport-serial)
 	@printf "$(YELLOW)  → Testing aimdb-client (endpoint resolver, TCP transport arm)$(NC)\n"
-	cargo test --package aimdb-client --no-default-features --features "transport-tcp"
+	cargo test --package aimdb-client $(call cargo-features,aimdb-client.nodefault.transport-tcp)
 	@printf "$(YELLOW)  → Testing tokio adapter$(NC)\n"
-	cargo test --package aimdb-tokio-adapter --features "tokio-runtime,tracing"
+	cargo test --package aimdb-tokio-adapter $(call cargo-features,aimdb-tokio-adapter.tokio-runtime+tracing)
 	@printf "$(YELLOW)  → Testing tokio adapter (with observability)$(NC)\n"
-	cargo test --package aimdb-tokio-adapter --features "tokio-runtime,tracing,observability"
+	cargo test --package aimdb-tokio-adapter $(call cargo-features,aimdb-tokio-adapter.tokio-runtime+tracing+observability)
 	@printf "$(YELLOW)  → Testing tokio adapter (runtime-neutral transports)$(NC)\n"
-	cargo test --package aimdb-tokio-adapter --features "net"
+	cargo test --package aimdb-tokio-adapter $(call cargo-features,aimdb-tokio-adapter.net)
 	@printf "$(YELLOW)  → Testing tokio adapter (embedded-io streams)$(NC)\n"
-	cargo test --package aimdb-tokio-adapter --features "embedded-io"
+	cargo test --package aimdb-tokio-adapter $(call cargo-features,aimdb-tokio-adapter.embedded-io)
 	@printf "$(YELLOW)  → Testing embassy adapter (host, no executor: buffers, join-queue, connector spine, doctests)$(NC)\n"
-	cargo test --package aimdb-embassy-adapter --no-default-features --features "alloc,embassy-sync,embassy-time,connectors"
+	cargo test --package aimdb-embassy-adapter $(call cargo-features,aimdb-embassy-adapter.nodefault.alloc+embassy-sync+embassy-time+connectors)
 	@printf "$(YELLOW)  → Testing embassy adapter (host: runtime-neutral transports, UART + UDP over two embassy-net stacks)$(NC)\n"
-	cargo test --package aimdb-embassy-adapter --no-default-features --features "alloc,net"
+	cargo test --package aimdb-embassy-adapter $(call cargo-features,aimdb-embassy-adapter.nodefault.alloc+net)
 	@printf "$(YELLOW)  → Testing embassy adapter (host: the neutral clock; --lib only, embassy-time's uptime timestamp collides with the test binaries')$(NC)\n"
-	cargo test --package aimdb-embassy-adapter --no-default-features --features "alloc,net,embassy-sync,embassy-time" --lib
+	cargo test --package aimdb-embassy-adapter $(call cargo-features,aimdb-embassy-adapter.nodefault.alloc+net+embassy-sync+embassy-time) --lib
 	@printf "$(YELLOW)  → Testing WASM adapter (host lib: buffer semantics + shared contract suite; browser layer runs via wasm-test)$(NC)\n"
 	cargo test --package aimdb-wasm-adapter --no-default-features --lib
 	@printf "$(YELLOW)  → Testing WASM adapter (host lib with observability)$(NC)\n"
-	cargo test --package aimdb-wasm-adapter --no-default-features --features observability --lib
+	cargo test --package aimdb-wasm-adapter $(call cargo-features,aimdb-wasm-adapter.nodefault.observability) --lib
 	@printf "$(YELLOW)  → Testing sync wrapper$(NC)\n"
 	cargo test --package aimdb-sync
 	@printf "$(YELLOW)  → Testing sync wrapper (no_std)$(NC)\n"
 	cargo test --package aimdb-sync --no-default-features
 	@printf "$(YELLOW)  → Testing sync wrapper (log destination; guards the mirrored feature)$(NC)\n"
-	cargo test --package aimdb-sync --features log --test log_facade
+	cargo test --package aimdb-sync $(call cargo-features,aimdb-sync.log) --test log_facade
 	@printf "$(YELLOW)  → Testing MQTT demo contracts (keys, aimdb.lock)$(NC)\n"
-	cargo test --package mqtt-connector-demo-common --features std
+	cargo test --package mqtt-connector-demo-common $(call cargo-features,mqtt-connector-demo-common.std)
 	@printf "$(YELLOW)  → Testing embedded-check-fixture (contracts against aimdb.lock, migration chain)$(NC)\n"
 	cargo test --package embedded-check-fixture
 	cargo test -p rolling-contracts-n -p rolling-contracts-n1 -p rolling-contracts-changed
 	@printf "$(YELLOW)  → Testing sync wrapper (data-contracts: set_value family)$(NC)\n"
-	cargo test --package aimdb-sync --features data-contracts
+	cargo test --package aimdb-sync $(call cargo-features,aimdb-sync.data-contracts)
 	@printf "$(YELLOW)  → Testing CLI tools$(NC)\n"
 	cargo test --package aimdb-cli
 	@printf "$(YELLOW)  → Testing CLI tools (YAML output)$(NC)\n"
-	cargo test --package aimdb-cli --features yaml
+	cargo test --package aimdb-cli $(call cargo-features,aimdb-cli.yaml)
 	@printf "$(YELLOW)  → Testing MCP server$(NC)\n"
 	cargo test --package aimdb-mcp
 	@printf "$(YELLOW)  → Testing MCP server (serial: one session for every tool)$(NC)\n"
-	cargo test --package aimdb-mcp --features "transport-serial" --test serial_session
+	cargo test --package aimdb-mcp $(call cargo-features,aimdb-mcp.transport-serial) --test serial_session
 	@printf "$(YELLOW)  → Testing persistence backend$(NC)\n"
 	cargo test --package aimdb-persistence
 	@printf "$(YELLOW)  → Testing persistence SQLite backend$(NC)\n"
 	cargo test --package aimdb-persistence-sqlite
 	@printf "$(YELLOW)  → Testing Zenoh connector (std)$(NC)\n"
-	cargo test --package aimdb-zenoh-connector --features "std"
+	cargo test --package aimdb-zenoh-connector $(call cargo-features,aimdb-zenoh-connector.std)
 	@printf "$(YELLOW)  → Testing Zenoh connector (embedded, no_std+alloc)$(NC)\n"
-	cargo test --package aimdb-zenoh-connector --no-default-features --features "embedded"
+	cargo test --package aimdb-zenoh-connector $(call cargo-features,aimdb-zenoh-connector.nodefault.embedded)
 	@printf "$(YELLOW)  → Testing MQTT connector (tokio, no TLS backend)$(NC)\n"
-	cargo test --package aimdb-mqtt-connector --features "std"
+	cargo test --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.std)
 	@printf "$(YELLOW)  → Testing MQTT connector (tokio + native-tls)$(NC)\n"
-	cargo test --package aimdb-mqtt-connector --features "std,tokio-native-tls"
+	cargo test --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.std+tokio-native-tls)
 	@printf "$(YELLOW)  → Testing MQTT connector (tokio + rustls)$(NC)\n"
-	cargo test --package aimdb-mqtt-connector --features "std,tokio-rustls"
+	cargo test --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.std+tokio-rustls)
 	@printf "$(YELLOW)  → Testing KNX connector$(NC)\n"
-	cargo test --package aimdb-knx-connector --no-default-features --features "std"
+	cargo test --package aimdb-knx-connector $(call cargo-features,aimdb-knx-connector.nodefault.std)
 	@printf "$(YELLOW)  → Testing WebSocket connector (server + client: unit, real-socket e2e, AimDB round-trip)$(NC)\n"
-	cargo test --package aimdb-websocket-connector --features "server,client"
+	cargo test --package aimdb-websocket-connector $(call cargo-features,aimdb-websocket-connector.server+client)
 	@printf "$(YELLOW)  → Testing WebSocket connector client-only build$(NC)\n"
-	cargo test --package aimdb-websocket-connector --no-default-features --features "client" --lib
+	cargo test --package aimdb-websocket-connector $(call cargo-features,aimdb-websocket-connector.nodefault.client) --lib
 	@printf "$(YELLOW)  → Testing UDS connector$(NC)\n"
 	cargo test --package aimdb-uds-connector
 	@printf "$(YELLOW)  → Testing serial connector (tokio: COBS framing + AimX round-trip over a duplex)$(NC)\n"
-	cargo test --package aimdb-serial-connector --no-default-features --features "std"
+	cargo test --package aimdb-serial-connector $(call cargo-features,aimdb-serial-connector.nodefault.std)
 	@printf "$(YELLOW)  → Testing serial connector (embassy: COBS framing + client-engine smoke on the EmbassyAdapter clock)$(NC)\n"
-	cargo test --package aimdb-serial-connector --no-default-features --features "_test-embassy"
+	cargo test --package aimdb-serial-connector $(call cargo-features,aimdb-serial-connector.nodefault._test-embassy)
 	@printf "$(YELLOW)  → Testing TCP connector (tokio: length-prefix framing + AimX loopback)$(NC)\n"
-	cargo test --package aimdb-tcp-connector --no-default-features --features "_test-tokio"
+	cargo test --package aimdb-tcp-connector $(call cargo-features,aimdb-tcp-connector.nodefault._test-tokio)
 	@printf "$(YELLOW)  → Testing TCP connector (embassy: socket recycle + concurrent slots + redial over an embassy-net loopback)$(NC)\n"
-	cargo test --package aimdb-tcp-connector --no-default-features --features "_test-embassy-loopback" --test embassy_loopback
+	cargo test --package aimdb-tcp-connector $(call cargo-features,aimdb-tcp-connector.nodefault._test-embassy-loopback) --test embassy_loopback
 	@printf "$(YELLOW)  → Testing TCP connector (accept pool over two embassy-net stacks)$(NC)\n"
-	cargo test --package aimdb-tcp-connector --no-default-features --features "_test-embassy-loopback" --test accept_pool
+	cargo test --package aimdb-tcp-connector $(call cargo-features,aimdb-tcp-connector.nodefault._test-embassy-loopback) --test accept_pool
 	@printf "$(YELLOW)  → Testing MQTT connector (broker session loop against a fake broker)$(NC)\n"
-	cargo test --package aimdb-mqtt-connector --no-default-features --features "_test-embassy-broker" --test embassy_broker
+	cargo test --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-embassy-broker) --test embassy_broker
 	@printf "$(YELLOW)  → Testing MQTT connector (embedded backend over TokioNet, reconnect)$(NC)\n"
-	cargo test --package aimdb-mqtt-connector --no-default-features --features "_test-tokio-broker" --test tokio_broker
+	cargo test --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-tokio-broker) --test tokio_broker
 	@printf "$(YELLOW)  → Testing MQTT connector (both backends, one broker, one process)$(NC)\n"
-	cargo test --package aimdb-mqtt-connector --no-default-features --features "_test-backend-parity" --test backend_parity
+	cargo test --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-backend-parity) --test backend_parity
 	@printf "$(YELLOW)  → Testing MQTT connector (allocations per round trip, both backends)$(NC)\n"
-	cargo test --package aimdb-mqtt-connector --no-default-features --features "_test-backend-parity" --test alloc_round_trip
+	cargo test --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-backend-parity) --test alloc_round_trip
 	@printf "$(YELLOW)  → Testing MQTT connector (mqtts:// against a pinned self-signed root)$(NC)\n"
-	cargo test --package aimdb-mqtt-connector --no-default-features --features "_test-tls-broker" --test tls_broker
+	cargo test --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-tls-broker) --test tls_broker
 	@printf "$(YELLOW)  → Testing MQTT connector (event-driven session: wake cadence, partial packets, QoS 1)$(NC)\n"
-	cargo test --package aimdb-mqtt-connector --no-default-features --features "_test-tokio-broker" --test session_loop
+	cargo test --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-tokio-broker) --test session_loop
 	@printf "$(YELLOW)  → Testing MQTT connector (embedded packet-size limits against a fake broker)$(NC)\n"
-	cargo test --package aimdb-mqtt-connector --no-default-features --features "_test-tokio-broker" --test write_ring_proofs
+	cargo test --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-tokio-broker) --test write_ring_proofs
 	@printf "$(YELLOW)  → Testing MQTT connector (the same criteria over mqtts://)$(NC)\n"
-	cargo test --package aimdb-mqtt-connector --no-default-features --features "_test-tls-broker" --test tls_session
+	cargo test --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-tls-broker) --test tls_session
 	@printf "$(YELLOW)  → Testing MQTT connector (no_std unit tests: framing, deadlines, TLS duplex)$(NC)\n"
-	cargo test --package aimdb-mqtt-connector --no-default-features --features "embedded-tls,critical-section-std-impl" --lib
+	cargo test --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault.embedded-tls+critical-section-std-impl) --lib
+	@printf "$(YELLOW)  → Checking compatibility and logging features$(NC)\n"
+	cargo check -p aimdb-core -p aimdb-client -p aimdb-data-contracts -p aimdb-tokio-adapter $(call cargo-features,host.compatibility)
+	cargo check -p aimdb-serial-connector -p aimdb-tcp-connector -p aimdb-uds-connector $(call cargo-features,host.connector-logging)
 
 fmt:
 	@printf "$(GREEN)Formatting code (workspace members only)...$(NC)\n"
@@ -328,54 +337,54 @@ clippy: clippy-operational-events
 	cargo clippy --package aimdb-derive --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-build-info (no_std, build helper)$(NC)\n"
 	cargo clippy --package aimdb-build-info --all-targets -- -D warnings
-	cargo clippy --package aimdb-build-info --features build --all-targets -- -D warnings
+	cargo clippy --package aimdb-build-info $(call cargo-features,aimdb-build-info.build) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-cdr (alloc, no_std)$(NC)\n"
 	cargo clippy --package aimdb-cdr --all-targets -- -D warnings
 	cargo clippy --package aimdb-cdr --no-default-features --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-data-contracts (std)$(NC)\n"
-	cargo clippy --package aimdb-data-contracts --features "std,simulatable,migratable,observable,linkable-json,linkable-postcard,linkable-cdr,ros2,lock" --all-targets -- -D warnings
+	cargo clippy --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.std+simulatable+migratable+observable+linkable-json+linkable-postcard+linkable-cdr+ros2+lock) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-data-contracts (no_std + alloc)$(NC)\n"
-	cargo clippy --package aimdb-data-contracts --no-default-features --features alloc -- -D warnings
+	cargo clippy --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-data-contracts (no_std + alloc + format-neutral linkable)$(NC)\n"
-	cargo clippy --package aimdb-data-contracts --no-default-features --features alloc,linkable --all-targets -- -D warnings
+	cargo clippy --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-data-contracts (no_std + alloc + linkable-postcard)$(NC)\n"
-	cargo clippy --package aimdb-data-contracts --no-default-features --features alloc,linkable-postcard --all-targets -- -D warnings
+	cargo clippy --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable-postcard) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-data-contracts (no_std + alloc + linkable-json + migratable)$(NC)\n"
-	cargo clippy --package aimdb-data-contracts --no-default-features --features alloc,linkable-json,migratable --all-targets -- -D warnings
+	cargo clippy --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable-json+migratable) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-data-contracts (no_std + alloc + ros2)$(NC)\n"
-	cargo clippy --package aimdb-data-contracts --no-default-features --features alloc,ros2 --all-targets -- -D warnings
+	cargo clippy --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+ros2) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-data-contracts (no_std + alloc + linkable-cdr)$(NC)\n"
-	cargo clippy --package aimdb-data-contracts --no-default-features --features alloc,linkable-cdr --all-targets -- -D warnings
+	cargo clippy --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable-cdr) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-core (no_std + alloc)$(NC)\n"
-	cargo clippy --package aimdb-core --no-default-features --features alloc --all-targets -- -D warnings
-	cargo clippy --package aimdb-core --no-default-features --features "alloc,start-order-seed" --all-targets -- -D warnings
+	cargo clippy --package aimdb-core $(call cargo-features,aimdb-core.nodefault.alloc) --all-targets -- -D warnings
+	cargo clippy --package aimdb-core $(call cargo-features,aimdb-core.nodefault.alloc+start-order-seed) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-core (no_std + alloc + remote)$(NC)\n"
-	cargo clippy --package aimdb-core --no-default-features --features "alloc,remote" --all-targets -- -D warnings
+	cargo clippy --package aimdb-core $(call cargo-features,aimdb-core.nodefault.alloc+remote) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-core (std)$(NC)\n"
-	cargo clippy --package aimdb-core --features "std,tracing,observability" --all-targets -- -D warnings
+	cargo clippy --package aimdb-core $(call cargo-features,aimdb-core.std+tracing+observability) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-core (connector-session contracts, no_std + alloc and std)$(NC)\n"
-	cargo clippy --package aimdb-core --no-default-features --features "alloc,connector-session" --all-targets -- -D warnings
-	cargo clippy --package aimdb-core --features "std,connector-session" --all-targets -- -D warnings
+	cargo clippy --package aimdb-core $(call cargo-features,aimdb-core.nodefault.alloc+connector-session) --all-targets -- -D warnings
+	cargo clippy --package aimdb-core $(call cargo-features,aimdb-core.std+connector-session) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-core (log destination, alone and beside tracing)$(NC)\n"
-	cargo clippy --package aimdb-core --features "std,log" --all-targets -- -D warnings
-	cargo clippy --package aimdb-core --features "std,log,tracing" --all-targets -- -D warnings
+	cargo clippy --package aimdb-core $(call cargo-features,aimdb-core.std+log) --all-targets -- -D warnings
+	cargo clippy --package aimdb-core $(call cargo-features,aimdb-core.std+log+tracing) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on tokio adapter$(NC)\n"
-	cargo clippy --package aimdb-tokio-adapter --features "tokio-runtime,tracing,observability" --all-targets -- -D warnings
+	cargo clippy --package aimdb-tokio-adapter $(call cargo-features,aimdb-tokio-adapter.tokio-runtime+tracing+observability) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on tokio adapter (runtime-neutral transports)$(NC)\n"
-	cargo clippy --package aimdb-tokio-adapter --features "net" --all-targets -- -D warnings
+	cargo clippy --package aimdb-tokio-adapter $(call cargo-features,aimdb-tokio-adapter.net) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on tokio adapter (embedded-io streams)$(NC)\n"
-	cargo clippy --package aimdb-tokio-adapter --features "embedded-io" --all-targets -- -D warnings
+	cargo clippy --package aimdb-tokio-adapter $(call cargo-features,aimdb-tokio-adapter.embedded-io) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on embassy adapter$(NC)\n"
-	cargo clippy --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --features "embassy-runtime" -- -D warnings
+	cargo clippy --package aimdb-embassy-adapter --target thumbv7em-none-eabihf $(call cargo-features,aimdb-embassy-adapter.embassy-runtime) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on embassy adapter with network support$(NC)\n"
-	cargo clippy --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --features "embassy-runtime,embassy-net-support" -- -D warnings
+	cargo clippy --package aimdb-embassy-adapter --target thumbv7em-none-eabihf $(call cargo-features,aimdb-embassy-adapter.embassy-runtime+embassy-net-support) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on embassy adapter (runtime-neutral transports, target and host tests)$(NC)\n"
-	cargo clippy --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --no-default-features --features "alloc,net,embassy-runtime" -- -D warnings
-	cargo clippy --package aimdb-embassy-adapter --no-default-features --features "alloc,net" --all-targets -- -D warnings
-	cargo clippy --package aimdb-embassy-adapter --no-default-features --features "alloc,net,embassy-sync,embassy-time" --lib -- -D warnings
+	cargo clippy --package aimdb-embassy-adapter --target thumbv7em-none-eabihf $(call cargo-features,aimdb-embassy-adapter.nodefault.alloc+net+embassy-runtime) -- -D warnings
+	cargo clippy --package aimdb-embassy-adapter $(call cargo-features,aimdb-embassy-adapter.nodefault.alloc+net) --all-targets -- -D warnings
+	cargo clippy --package aimdb-embassy-adapter $(call cargo-features,aimdb-embassy-adapter.nodefault.alloc+net+embassy-sync+embassy-time) --lib -- -D warnings
 	@printf "$(YELLOW)  → Clippy on embedded-check-fixture (production and sim builds)$(NC)\n"
 	cargo clippy --package embedded-check-fixture --target thumbv7em-none-eabihf -- -D warnings
-	cargo clippy --package embedded-check-fixture --target thumbv7em-none-eabihf --features sim -- -D warnings
+	cargo clippy --package embedded-check-fixture --target thumbv7em-none-eabihf $(call cargo-features,embedded-check-fixture.sim) -- -D warnings
 	cargo clippy -p rolling-contracts-n -p rolling-contracts-n1 -p rolling-contracts-changed --all-targets -- -D warnings
 	cargo clippy --package embedded-check-fixture --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on sync wrapper$(NC)\n"
@@ -383,101 +392,101 @@ clippy: clippy-operational-events
 	@printf "$(YELLOW)  → Clippy on sync wrapper (no_std)$(NC)\n"
 	cargo clippy --package aimdb-sync --no-default-features --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on sync wrapper (data-contracts)$(NC)\n"
-	cargo clippy --package aimdb-sync --features data-contracts --all-targets -- -D warnings
+	cargo clippy --package aimdb-sync $(call cargo-features,aimdb-sync.data-contracts) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on sync wrapper (log destination)$(NC)\n"
-	cargo clippy --package aimdb-sync --features log --all-targets -- -D warnings
+	cargo clippy --package aimdb-sync $(call cargo-features,aimdb-sync.log) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on client library$(NC)\n"
 	cargo clippy --package aimdb-client --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on client library (serial transport arm)$(NC)\n"
-	cargo clippy --package aimdb-client --no-default-features --features "transport-serial" --all-targets -- -D warnings
+	cargo clippy --package aimdb-client $(call cargo-features,aimdb-client.nodefault.transport-serial) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on client library (TCP transport arm)$(NC)\n"
-	cargo clippy --package aimdb-client --no-default-features --features "transport-tcp" --all-targets -- -D warnings
+	cargo clippy --package aimdb-client $(call cargo-features,aimdb-client.nodefault.transport-tcp) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on CLI tools$(NC)\n"
 	cargo clippy --package aimdb-cli --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on CLI tools (serial transport)$(NC)\n"
-	cargo clippy --package aimdb-cli --features "transport-serial" --all-targets -- -D warnings
+	cargo clippy --package aimdb-cli $(call cargo-features,aimdb-cli.transport-serial) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on CLI tools (TCP transport)$(NC)\n"
-	cargo clippy --package aimdb-cli --features "transport-tcp" --all-targets -- -D warnings
+	cargo clippy --package aimdb-cli $(call cargo-features,aimdb-cli.transport-tcp) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on CLI tools (YAML output)$(NC)\n"
-	cargo clippy --package aimdb-cli --features yaml --all-targets -- -D warnings
+	cargo clippy --package aimdb-cli $(call cargo-features,aimdb-cli.yaml) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MCP server$(NC)\n"
 	cargo clippy --package aimdb-mcp --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MCP server (serial transport)$(NC)\n"
-	cargo clippy --package aimdb-mcp --features "transport-serial" --all-targets -- -D warnings
+	cargo clippy --package aimdb-mcp $(call cargo-features,aimdb-mcp.transport-serial) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on persistence backend$(NC)\n"
 	cargo clippy --package aimdb-persistence --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on persistence SQLite backend$(NC)\n"
 	cargo clippy --package aimdb-persistence-sqlite --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on KNX connector (std)$(NC)\n"
-	cargo clippy --package aimdb-knx-connector --no-default-features --features "std" --all-targets -- -D warnings
+	cargo clippy --package aimdb-knx-connector $(call cargo-features,aimdb-knx-connector.nodefault.std) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on KNX connector (neutral, no_std+alloc)$(NC)\n"
-	cargo clippy --package aimdb-knx-connector --target thumbv7em-none-eabihf --no-default-features --features "connector" -- -D warnings
+	cargo clippy --package aimdb-knx-connector --target thumbv7em-none-eabihf $(call cargo-features,aimdb-knx-connector.nodefault.connector) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on Zenoh connector (std)$(NC)\n"
-	cargo clippy --package aimdb-zenoh-connector --features "std" --all-targets -- -D warnings
-	cargo clippy --package aimdb-zenoh-connector --features "std,tracing,transport-tls,transport-quic,transport-ws,auth-usrpwd" -- -D warnings
+	cargo clippy --package aimdb-zenoh-connector $(call cargo-features,aimdb-zenoh-connector.std) --all-targets -- -D warnings
+	cargo clippy --package aimdb-zenoh-connector $(call cargo-features,aimdb-zenoh-connector.std+tracing+transport-tls+transport-quic+transport-ws+auth-usrpwd) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on Zenoh connector (embedded, no_std+alloc)$(NC)\n"
-	cargo clippy --package aimdb-zenoh-connector --no-default-features --features "embedded" --all-targets -- -D warnings
-	cargo clippy --package aimdb-zenoh-connector --target thumbv7em-none-eabihf --no-default-features --features "embedded" -- -D warnings
+	cargo clippy --package aimdb-zenoh-connector $(call cargo-features,aimdb-zenoh-connector.nodefault.embedded) --all-targets -- -D warnings
+	cargo clippy --package aimdb-zenoh-connector --target thumbv7em-none-eabihf $(call cargo-features,aimdb-zenoh-connector.nodefault.embedded) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (tokio, no TLS backend)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --features "std" --all-targets -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.std) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (tokio + native-tls)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --features "std,tokio-native-tls" --all-targets -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.std+tokio-native-tls) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (tokio + rustls)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --features "std,tokio-rustls" --all-targets -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.std+tokio-rustls) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (neutral, no_std+alloc)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --no-default-features --features "embedded" -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector --target thumbv7em-none-eabihf $(call cargo-features,aimdb-mqtt-connector.nodefault.embedded) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (Embassy bundle + defmt)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --no-default-features --features "embassy-runtime,defmt" -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector --target thumbv7em-none-eabihf $(call cargo-features,aimdb-mqtt-connector.nodefault.embassy-runtime+defmt) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (neutral + TLS)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --no-default-features --features "embedded-tls" -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector --target thumbv7em-none-eabihf $(call cargo-features,aimdb-mqtt-connector.nodefault.embedded-tls) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (Embassy + TLS + defmt)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --no-default-features --features "embassy-runtime,embassy-tls,defmt" -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector --target thumbv7em-none-eabihf $(call cargo-features,aimdb-mqtt-connector.nodefault.embassy-runtime+embassy-tls+defmt) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on KNX connector (neutral + defmt)$(NC)\n"
-	cargo clippy --package aimdb-knx-connector --target thumbv7em-none-eabihf --no-default-features --features "connector,defmt" -- -D warnings
+	cargo clippy --package aimdb-knx-connector --target thumbv7em-none-eabihf $(call cargo-features,aimdb-knx-connector.nodefault.connector+defmt) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on aimdb-core (no_std + defmt log destination)$(NC)\n"
-	cargo clippy --package aimdb-core --target thumbv7em-none-eabihf --no-default-features --features "alloc,connector-session,remote,defmt" -- -D warnings
+	cargo clippy --package aimdb-core --target thumbv7em-none-eabihf $(call cargo-features,aimdb-core.nodefault.alloc+connector-session+remote+defmt) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on Zenoh connector (embedded + defmt)$(NC)\n"
-	cargo clippy --package aimdb-zenoh-connector --target thumbv7em-none-eabihf --no-default-features --features "embedded,defmt" -- -D warnings
+	cargo clippy --package aimdb-zenoh-connector --target thumbv7em-none-eabihf $(call cargo-features,aimdb-zenoh-connector.nodefault.embedded+defmt) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on WebSocket connector$(NC)\n"
-	cargo clippy --package aimdb-websocket-connector --features "server,client" --all-targets -- -D warnings
+	cargo clippy --package aimdb-websocket-connector $(call cargo-features,aimdb-websocket-connector.server+client) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on UDS connector$(NC)\n"
 	cargo clippy --package aimdb-uds-connector --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on serial connector (tokio)$(NC)\n"
-	cargo clippy --package aimdb-serial-connector --no-default-features --features "std" --all-targets -- -D warnings
+	cargo clippy --package aimdb-serial-connector $(call cargo-features,aimdb-serial-connector.nodefault.std) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on serial connector (embassy)$(NC)\n"
-	cargo clippy --package aimdb-serial-connector --target thumbv7em-none-eabihf --no-default-features --features "_test-embassy" -- -D warnings
+	cargo clippy --package aimdb-serial-connector --target thumbv7em-none-eabihf $(call cargo-features,aimdb-serial-connector.nodefault._test-embassy) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on serial connector (embassy + defmt)$(NC)\n"
-	cargo clippy --package aimdb-serial-connector --target thumbv7em-none-eabihf --no-default-features --features "_test-embassy,defmt" -- -D warnings
+	cargo clippy --package aimdb-serial-connector --target thumbv7em-none-eabihf $(call cargo-features,aimdb-serial-connector.nodefault._test-embassy+defmt) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on TCP connector (tokio)$(NC)\n"
-	cargo clippy --package aimdb-tcp-connector --no-default-features --features "_test-tokio" --all-targets -- -D warnings
+	cargo clippy --package aimdb-tcp-connector $(call cargo-features,aimdb-tcp-connector.nodefault._test-tokio) --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on TCP connector (embassy)$(NC)\n"
-	cargo clippy --package aimdb-tcp-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "connector" -- -D warnings
+	cargo clippy --package aimdb-tcp-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-tcp-connector.nodefault.connector) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on TCP connector (embassy + defmt)$(NC)\n"
-	cargo clippy --package aimdb-tcp-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "connector,defmt" -- -D warnings
+	cargo clippy --package aimdb-tcp-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-tcp-connector.nodefault.connector+defmt) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on TCP connector (embassy-net loopback smoke, host)$(NC)\n"
-	cargo clippy --package aimdb-tcp-connector --no-default-features --features "_test-embassy-loopback" --test embassy_loopback -- -D warnings
+	cargo clippy --package aimdb-tcp-connector $(call cargo-features,aimdb-tcp-connector.nodefault._test-embassy-loopback) --test embassy_loopback -- -D warnings
 	@printf "$(YELLOW)  → Clippy on TCP connector (accept pool, host)$(NC)\n"
-	cargo clippy --package aimdb-tcp-connector --no-default-features --features "_test-embassy-loopback" --test accept_pool -- -D warnings
+	cargo clippy --package aimdb-tcp-connector $(call cargo-features,aimdb-tcp-connector.nodefault._test-embassy-loopback) --test accept_pool -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (broker session loop, host)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --no-default-features --features "_test-embassy-broker" --test embassy_broker -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-embassy-broker) --test embassy_broker -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (embedded backend over TokioNet)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --no-default-features --features "_test-tokio-broker" --test tokio_broker -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-tokio-broker) --test tokio_broker -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (backend parity)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --no-default-features --features "_test-backend-parity" --test backend_parity -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-backend-parity) --test backend_parity -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (allocations per round trip)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --no-default-features --features "_test-backend-parity" --test alloc_round_trip -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-backend-parity) --test alloc_round_trip -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (mqtts:// host smoke)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --no-default-features --features "_test-tls-broker" --test tls_broker -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-tls-broker) --test tls_broker -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (event-driven session criteria)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --no-default-features --features "_test-tokio-broker" --test session_loop -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-tokio-broker) --test session_loop -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (embedded packet-size limits)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --no-default-features --features "_test-tokio-broker" --test write_ring_proofs -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-tokio-broker) --test write_ring_proofs -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (the same criteria over mqtts://)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --no-default-features --features "_test-tls-broker" --test tls_session -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault._test-tls-broker) --test tls_session -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MQTT connector (no_std unit tests)$(NC)\n"
-	cargo clippy --package aimdb-mqtt-connector --no-default-features --features "embedded-tls,critical-section-std-impl" --lib --tests -- -D warnings
+	cargo clippy --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault.embedded-tls+critical-section-std-impl) --lib --tests -- -D warnings
 	@printf "$(YELLOW)  → Clippy on WASM adapter$(NC)\n"
-	cargo clippy --package aimdb-wasm-adapter --target wasm32-unknown-unknown --features "wasm-runtime" -- -D warnings
+	cargo clippy --package aimdb-wasm-adapter --target wasm32-unknown-unknown $(call cargo-features,aimdb-wasm-adapter.wasm-runtime) -- -D warnings
 	@printf "$(YELLOW)  → Clippy on benchmarking infrastructure (host-only, incl. benches)$(NC)\n"
 	cargo clippy --package aimdb-bench --all-targets -- -D warnings
 
@@ -490,45 +499,45 @@ doc:
 	@mkdir -p target/doc-final/cloud
 	@mkdir -p target/doc-final/embedded
 	@printf "$(YELLOW)  → Building cloud/edge documentation$(NC)\n"
-	cargo doc --package aimdb-data-contracts --features "std,simulatable,migratable,observable,linkable-json,linkable-postcard,linkable-cdr,ros2" --no-deps
-	cargo doc --package aimdb-core --features "std,tracing,observability" --no-deps
-	cargo doc --package aimdb-tokio-adapter --features "tokio-runtime,tracing,observability,net,embedded-io" --no-deps
+	cargo doc --package aimdb-data-contracts $(call cargo-features,aimdb-data-contracts.std+simulatable+migratable+observable+linkable-json+linkable-postcard+linkable-cdr+ros2) --no-deps
+	cargo doc --package aimdb-core $(call cargo-features,aimdb-core.std+tracing+observability) --no-deps
+	cargo doc --package aimdb-tokio-adapter $(call cargo-features,aimdb-tokio-adapter.tokio-runtime+tracing+observability+net+embedded-io) --no-deps
 	cargo doc --package aimdb-sync --no-deps
-	cargo doc --package aimdb-mqtt-connector --features "std" --no-deps
-	cargo doc --package aimdb-zenoh-connector --features "std" --no-deps
-	cargo doc --package aimdb-knx-connector --no-default-features --features "std" --no-deps
+	cargo doc --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.std) --no-deps
+	cargo doc --package aimdb-zenoh-connector $(call cargo-features,aimdb-zenoh-connector.std) --no-deps
+	cargo doc --package aimdb-knx-connector $(call cargo-features,aimdb-knx-connector.nodefault.std) --no-deps
 	cargo doc --package aimdb-cli --no-deps
 	cargo doc --package aimdb-mcp --no-deps
 	cargo doc --package aimdb-persistence --no-deps
 	cargo doc --package aimdb-persistence-sqlite --no-deps
-	cargo doc --package aimdb-websocket-connector --features "server" --no-deps
+	cargo doc --package aimdb-websocket-connector $(call cargo-features,aimdb-websocket-connector.server) --no-deps
 	cargo doc --package aimdb-uds-connector --no-deps
 	@# The serial and TCP connectors document a different item set per feature:
 	@# `std` adds the host-only port/socket helpers, `connector` is the neutral
 	@# half an MCU gets. Both legs run - a link from an ungated item to a gated
 	@# one only breaks in the leg that lacks it (see the embedded section below).
-	cargo doc --package aimdb-serial-connector --no-default-features --features "std" --no-deps
-	cargo doc --package aimdb-tcp-connector --no-default-features --features "std" --no-deps
-	cargo doc --package aimdb-client --features "transport-serial,transport-tcp" --no-deps
+	cargo doc --package aimdb-serial-connector $(call cargo-features,aimdb-serial-connector.nodefault.std) --no-deps
+	cargo doc --package aimdb-tcp-connector $(call cargo-features,aimdb-tcp-connector.nodefault.std) --no-deps
+	cargo doc --package aimdb-client $(call cargo-features,aimdb-client.transport-serial+transport-tcp) --no-deps
 	cargo doc --package aimdb-derive --no-deps
-	cargo doc --package aimdb-build-info --features build --no-deps
+	cargo doc --package aimdb-build-info $(call cargo-features,aimdb-build-info.build) --no-deps
 	cargo doc --package aimdb-cdr --no-deps
 	@cp -r target/doc/* target/doc-final/cloud/
 	@printf "$(YELLOW)  → Building embedded documentation$(NC)\n"
-	cargo doc --package aimdb-core --no-default-features --features alloc --no-deps
+	cargo doc --package aimdb-core $(call cargo-features,aimdb-core.nodefault.alloc) --no-deps
 	cargo doc --package aimdb-cdr --no-default-features --no-deps
-	cargo doc --package aimdb-embassy-adapter --features "embassy-runtime,net" --no-deps
-	cargo doc --package aimdb-mqtt-connector --no-default-features --features "embedded" --no-deps
-	cargo doc --package aimdb-mqtt-connector --no-default-features --features "embedded-tls" --no-deps
-	cargo doc --package aimdb-mqtt-connector --no-default-features --features "embassy-runtime" --no-deps
-	cargo doc --package aimdb-mqtt-connector --no-default-features --features "embassy-tls" --no-deps
-	cargo doc --package aimdb-zenoh-connector --no-default-features --features "embedded" --no-deps
-	cargo doc --package aimdb-knx-connector --no-default-features --features "connector" --no-deps
-	cargo doc --package aimdb-serial-connector --no-default-features --features "connector" --no-deps
-	cargo doc --package aimdb-tcp-connector --no-default-features --features "connector" --no-deps
+	cargo doc --package aimdb-embassy-adapter $(call cargo-features,aimdb-embassy-adapter.embassy-runtime+net) --no-deps
+	cargo doc --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault.embedded) --no-deps
+	cargo doc --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault.embedded-tls) --no-deps
+	cargo doc --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault.embassy-runtime) --no-deps
+	cargo doc --package aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.nodefault.embassy-tls) --no-deps
+	cargo doc --package aimdb-zenoh-connector $(call cargo-features,aimdb-zenoh-connector.nodefault.embedded) --no-deps
+	cargo doc --package aimdb-knx-connector $(call cargo-features,aimdb-knx-connector.nodefault.connector) --no-deps
+	cargo doc --package aimdb-serial-connector $(call cargo-features,aimdb-serial-connector.nodefault.connector) --no-deps
+	cargo doc --package aimdb-tcp-connector $(call cargo-features,aimdb-tcp-connector.nodefault.connector) --no-deps
 	@cp -r target/doc/* target/doc-final/embedded/
 	@printf "$(YELLOW)  → Building WASM/browser documentation$(NC)\n"
-	cargo doc --package aimdb-wasm-adapter --target wasm32-unknown-unknown --features "wasm-runtime" --no-deps
+	cargo doc --package aimdb-wasm-adapter --target wasm32-unknown-unknown $(call cargo-features,aimdb-wasm-adapter.wasm-runtime) --no-deps
 	@printf "$(YELLOW)  → Creating main index page$(NC)\n"
 	@cp docs/index.html target/doc-final/index.html
 	@printf "$(BLUE)Documentation generated at: file://$(PWD)/target/doc-final/index.html$(NC)\n"
@@ -547,7 +556,7 @@ clean-embedded:
 test-wasm:
 	@printf "$(BLUE)Testing WASM cross-compilation compatibility...$(NC)\n"
 	@printf "$(YELLOW)  → Checking aimdb-wasm-adapter on wasm32-unknown-unknown target$(NC)\n"
-	cargo check --package aimdb-wasm-adapter --target wasm32-unknown-unknown --features "wasm-runtime"
+	cargo check --package aimdb-wasm-adapter --target wasm32-unknown-unknown $(call cargo-features,aimdb-wasm-adapter.wasm-runtime)
 	@printf "$(GREEN)✓ WASM target compatibility verified!$(NC)\n"
 
 test-embedded:
@@ -558,50 +567,51 @@ test-embedded:
 	cargo check --package aimdb-cdr --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR)
 	cargo check --package aimdb-cdr --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features
 	@printf "$(YELLOW)  → Checking aimdb-data-contracts (no_std + alloc) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-data-contracts --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features alloc
+	cargo check --package aimdb-data-contracts --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-data-contracts.nodefault.alloc)
 	@printf "$(YELLOW)  → Checking aimdb-data-contracts (no_std + alloc + format-neutral linkable) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-data-contracts --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features alloc,linkable
+	cargo check --package aimdb-data-contracts --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable)
 	@printf "$(YELLOW)  → Checking aimdb-data-contracts (no_std + alloc + linkable-postcard) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-data-contracts --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features alloc,linkable-postcard
+	cargo check --package aimdb-data-contracts --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable-postcard)
 	@printf "$(YELLOW)  → Checking aimdb-data-contracts (no_std + alloc + linkable-json + migratable) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-data-contracts --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features alloc,linkable-json,migratable
+	cargo check --package aimdb-data-contracts --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable-json+migratable)
 	@printf "$(YELLOW)  → Checking aimdb-data-contracts (no_std + alloc + ros2) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-data-contracts --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features alloc,ros2
+	cargo check --package aimdb-data-contracts --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-data-contracts.nodefault.alloc+ros2)
 	@printf "$(YELLOW)  → Checking aimdb-data-contracts (no_std + alloc + linkable-cdr) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-data-contracts --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features alloc,linkable-cdr
+	cargo check --package aimdb-data-contracts --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-data-contracts.nodefault.alloc+linkable-cdr)
 	@printf "$(YELLOW)  → Checking embedded-check-fixture (Linkable contracts, migration chain, sources, links and a transform_join on Embassy) on thumbv7em-none-eabihf target$(NC)\n"
 	cargo check --package embedded-check-fixture --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR)
 	@printf "$(YELLOW)  → Checking embedded-check-fixture (sim build: .simulate() on Embassy) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package embedded-check-fixture --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --features sim
+	cargo check --package embedded-check-fixture --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,embedded-check-fixture.sim)
 	@printf "$(YELLOW)  → Checking aimdb-core (no_std minimal) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features alloc
+	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-core.nodefault.alloc)
 	@printf "$(YELLOW)  → Checking aimdb-core (no_std + alloc + remote) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "alloc,remote"
+	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-core.nodefault.alloc+remote)
 	@printf "$(YELLOW)  → Checking aimdb-core session engines (no_std + connector-session) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "alloc,connector-session"
+	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-core.nodefault.alloc+connector-session)
 	@printf "$(YELLOW)  → Checking aimdb-core AimX codec + dispatch (full no_std AimX server: connector-session + remote) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "alloc,connector-session,remote"
+	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-core.nodefault.alloc+connector-session+remote)
 	@printf "$(YELLOW)  → Checking aimdb-core (no_std/embassy) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features alloc
+	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-core.nodefault.alloc)
 	@printf "$(YELLOW)  → Checking aimdb-core (no_std + log destination) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "alloc,log"
+	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-core.nodefault.alloc+log)
 	@printf "$(YELLOW)  → Checking aimdb-core (no_std + defmt log destination) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "alloc,defmt"
+	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-core.nodefault.alloc+defmt)
 	@printf "$(YELLOW)  → Checking aimdb-core (full no_std AimX server + defmt log destination) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "alloc,connector-session,remote,defmt"
+	cargo check --package aimdb-core --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-core.nodefault.alloc+connector-session+remote+defmt)
 	@printf "$(YELLOW)  → Checking aimdb-embassy-adapter on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "embassy-runtime"
+	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-embassy-adapter.nodefault.embassy-runtime)
+	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-embassy-adapter.nodefault.embassy-runtime+defmt)
 	@printf "$(YELLOW)  → Checking aimdb-embassy-adapter with network support on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "embassy-runtime,embassy-net-support"
+	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-embassy-adapter.nodefault.embassy-runtime+embassy-net-support)
 	@printf "$(YELLOW)  → Checking aimdb-embassy-adapter with observability on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "embassy-runtime,observability"
+	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-embassy-adapter.nodefault.embassy-runtime+observability)
 	@printf "$(YELLOW)  → Checking aimdb-embassy-adapter connector spine (connector-io) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "embassy-runtime,connector-io"
+	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-embassy-adapter.nodefault.embassy-runtime+connector-io)
 	@printf "$(YELLOW)  → Checking aimdb-embassy-adapter runtime-neutral transports, with and without the clock, on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "alloc,net,embassy-runtime"
-	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "alloc,net"
+	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-embassy-adapter.nodefault.alloc+net+embassy-runtime)
+	cargo check --package aimdb-embassy-adapter --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-embassy-adapter.nodefault.alloc+net)
 	@printf "$(YELLOW)  → Checking aimdb-mqtt-connector (runtime-neutral embedded backend) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "embedded"
+	cargo check --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-mqtt-connector.nodefault.embedded)
 	@printf "$(YELLOW)  → Asserting no runtime crates in the embedded MQTT backend$(NC)\n"
 	@err=$$(mktemp); \
 	out=$$(cargo tree -p aimdb-mqtt-connector --target thumbv7em-none-eabihf --no-default-features --features "embedded" -e features,no-dev 2>$$err) || { \
@@ -627,9 +637,9 @@ test-embedded:
 	fi
 	@printf "$(BLUE)✓ mountain-mqtt is the codec alone$(NC)\n"
 	@printf "$(YELLOW)  → Checking aimdb-zenoh-connector (embedded backend) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-zenoh-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "embedded"
+	cargo check --package aimdb-zenoh-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-zenoh-connector.nodefault.embedded)
 	@printf "$(YELLOW)  → Checking aimdb-zenoh-connector (embedded backend + defmt) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-zenoh-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "embedded,defmt"
+	cargo check --package aimdb-zenoh-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-zenoh-connector.nodefault.embedded+defmt)
 	@printf "$(YELLOW)  → Asserting no std-only Zenoh crates in the embedded Zenoh backend$(NC)\n"
 	@err=$$(mktemp); \
 	out=$$(cargo tree -p aimdb-zenoh-connector --target thumbv7em-none-eabihf --no-default-features --features "embedded" -e features,no-dev 2>$$err) || { \
@@ -654,27 +664,27 @@ test-embedded:
 	fi
 	@printf "$(BLUE)✓ zenoh transport compression is off$(NC)\n"
 	@printf "$(YELLOW)  → Checking aimdb-mqtt-connector (Embassy bundle) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "embassy-runtime"
+	cargo check --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-mqtt-connector.nodefault.embassy-runtime)
 	@printf "$(YELLOW)  → Checking aimdb-mqtt-connector (Embassy + defmt) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "embassy-runtime,defmt"
+	cargo check --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-mqtt-connector.nodefault.embassy-runtime+defmt)
 	@printf "$(YELLOW)  → Checking aimdb-knx-connector (neutral, no_std+alloc) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-knx-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "connector"
+	cargo check --package aimdb-knx-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-knx-connector.nodefault.connector)
 	@printf "$(YELLOW)  → Checking aimdb-knx-connector (neutral + defmt) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-knx-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "connector,defmt"
+	cargo check --package aimdb-knx-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-knx-connector.nodefault.connector+defmt)
 	@printf "$(YELLOW)  → Checking aimdb-serial-connector (Embassy: full no_std AimX serial client+server) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-serial-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "_test-embassy"
+	cargo check --package aimdb-serial-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-serial-connector.nodefault._test-embassy)
 	@printf "$(YELLOW)  → Checking aimdb-serial-connector (Embassy + defmt) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-serial-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "_test-embassy,defmt"
+	cargo check --package aimdb-serial-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-serial-connector.nodefault._test-embassy+defmt)
 	@printf "$(YELLOW)  → Checking aimdb-tcp-connector (Embassy TCP client) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-tcp-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "connector"
+	cargo check --package aimdb-tcp-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-tcp-connector.nodefault.connector)
 	@printf "$(YELLOW)  → Checking aimdb-tcp-connector (Embassy TCP client + defmt) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-tcp-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "connector,defmt"
+	cargo check --package aimdb-tcp-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-tcp-connector.nodefault.connector+defmt)
 	@printf "$(YELLOW)  → Checking aimdb-sync (no_std) on thumbv7em-none-eabihf target$(NC)\n"
 	cargo check --package aimdb-sync --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features
 	@printf "$(YELLOW)  → Checking aimdb-mqtt-connector (runtime-neutral TLS) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "embedded-tls"
+	cargo check --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-mqtt-connector.nodefault.embedded-tls)
 	@printf "$(YELLOW)  → Checking aimdb-mqtt-connector (Embassy + TLS) on thumbv7em-none-eabihf target$(NC)\n"
-	cargo check --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) --no-default-features --features "embassy-runtime,embassy-tls"
+	cargo check --package aimdb-mqtt-connector --target thumbv7em-none-eabihf --target-dir $(EMBEDDED_CHECK_TARGET_DIR) $(call cargo-features,aimdb-mqtt-connector.nodefault.embassy-runtime+embassy-tls)
 
 ## Example projects
 examples:
@@ -870,7 +880,7 @@ bench-gate:
 DISTRO ?= lyrical
 ros2-interop:
 	@printf "$(GREEN)ROS 2 interop on $(DISTRO)...$(NC)\n"
-	cargo build --package aimdb-zenoh-connector --features "std" --examples
+	cargo build --package aimdb-zenoh-connector $(call cargo-features,aimdb-zenoh-connector.std) --examples
 	cargo build --package aimdb-cli
 	./aimdb-zenoh-connector/tests/interop/ros2_interop.sh $(DISTRO)
 
@@ -1068,24 +1078,24 @@ all: build test examples
 .PHONY: test-build-info-link
 test-build-info-link:
 	@printf "$(YELLOW)  → Testing aimdb-build-info in linked fixture binaries$(NC)\n"
-	cargo test --package aimdb-build-info --features build --test host_link --test freshness -- --ignored
+	cargo test --package aimdb-build-info $(call cargo-features,aimdb-build-info.build) --test host_link --test freshness -- --ignored
 
 .PHONY: test-operational-events
 test-operational-events:
-	cargo test -p aimdb-persistence -p aimdb-persistence-sqlite --features aimdb-persistence/tracing,aimdb-persistence/log,aimdb-persistence-sqlite/tracing,aimdb-persistence-sqlite/log
-	cargo test -p aimdb-websocket-connector --features server,client,tracing,log
-	cargo test -p aimdb-mqtt-connector --features std,tracing,log
-	cargo test -p aimdb-knx-connector --features std,tracing,log
-	cargo test -p aimdb-zenoh-connector --features std,tracing,log
-	cargo test -p aimdb-sync --features tracing,log
-	cargo test -p aimdb-embassy-adapter --no-default-features --features alloc,embassy-sync,embassy-time,log,tracing --lib
+	cargo test -p aimdb-persistence -p aimdb-persistence-sqlite $(call cargo-features,persistence.operational-events)
+	cargo test -p aimdb-websocket-connector $(call cargo-features,aimdb-websocket-connector.server+client+tracing+log)
+	cargo test -p aimdb-mqtt-connector $(call cargo-features,aimdb-mqtt-connector.std+tracing+log)
+	cargo test -p aimdb-knx-connector $(call cargo-features,aimdb-knx-connector.std+tracing+log)
+	cargo test -p aimdb-zenoh-connector $(call cargo-features,aimdb-zenoh-connector.std+tracing+log)
+	cargo test -p aimdb-sync $(call cargo-features,aimdb-sync.tracing+log)
+	cargo test -p aimdb-embassy-adapter $(call cargo-features,aimdb-embassy-adapter.nodefault.alloc+embassy-sync+embassy-time+log+tracing) --lib
 
 .PHONY: clippy-operational-events
 clippy-operational-events:
-	cargo clippy -p aimdb-persistence -p aimdb-persistence-sqlite --all-targets --features aimdb-persistence/tracing,aimdb-persistence/log,aimdb-persistence-sqlite/tracing,aimdb-persistence-sqlite/log -- -D warnings
-	cargo clippy -p aimdb-websocket-connector --all-targets --features server,client,tracing,log -- -D warnings
-	cargo clippy -p aimdb-mqtt-connector --all-targets --features std,tracing,log -- -D warnings
-	cargo clippy -p aimdb-knx-connector --all-targets --features std,tracing,log -- -D warnings
-	cargo clippy -p aimdb-zenoh-connector --all-targets --features std,tracing,log -- -D warnings
-	cargo clippy -p aimdb-sync --all-targets --features tracing,log -- -D warnings
-	cargo clippy -p aimdb-embassy-adapter --no-default-features --features alloc,embassy-sync,embassy-time,log,tracing --lib -- -D warnings
+	cargo clippy -p aimdb-persistence -p aimdb-persistence-sqlite --all-targets $(call cargo-features,persistence.operational-events) -- -D warnings
+	cargo clippy -p aimdb-websocket-connector --all-targets $(call cargo-features,aimdb-websocket-connector.server+client+tracing+log) -- -D warnings
+	cargo clippy -p aimdb-mqtt-connector --all-targets $(call cargo-features,aimdb-mqtt-connector.std+tracing+log) -- -D warnings
+	cargo clippy -p aimdb-knx-connector --all-targets $(call cargo-features,aimdb-knx-connector.std+tracing+log) -- -D warnings
+	cargo clippy -p aimdb-zenoh-connector --all-targets $(call cargo-features,aimdb-zenoh-connector.std+tracing+log) -- -D warnings
+	cargo clippy -p aimdb-sync --all-targets $(call cargo-features,aimdb-sync.tracing+log) -- -D warnings
+	cargo clippy -p aimdb-embassy-adapter $(call cargo-features,aimdb-embassy-adapter.nodefault.alloc+embassy-sync+embassy-time+log+tracing) --lib -- -D warnings

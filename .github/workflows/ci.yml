@@ -27,6 +27,9 @@ jobs:
       uses: actions-rust-lang/setup-rust-toolchain@v2
       with:
         rustflags: ""
+
+    - name: Check workspace feature coverage
+      run: make check-feature-matrix
     
     - name: Check formatting (workspace members only)
       run: make fmt-check

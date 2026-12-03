@@ -57,6 +57,14 @@ AimDB is an async, in-memory database designed for data synchronization across *
 - `make doc` - Generate and open documentation
 - `make clean` - Clean build artifacts
 
+The main build, test, lint, and documentation recipes refer to named Cargo
+feature sets in [mk/feature-matrix.mk](mk/feature-matrix.mk). Put shared feature
+combinations there and keep target triples and operation-specific flags in
+the Make recipe. Run `make check-feature-matrix` with Python 3 to verify that
+every named feature of the AimDB crates is enabled in a build, lint, test,
+or cross-compilation command. Cargo features of examples and fixtures belong
+to their own build recipes.
+
 ### Security and License Auditing
 
 AimDB uses `cargo deny` for dependency auditing:
