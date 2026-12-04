@@ -59,6 +59,7 @@ help:
 	@printf "    test-embedded        Test embedded/MCU cross-compilation compatibility\n"
 	@printf "    test-build-info-link Build-info section in linked fixture binaries (slow)\n"
 	@printf "    test-wasm            Test WASM cross-compilation compatibility\n"
+	@printf "    feature-check        Compile every crate feature with cargo-hack (host, MCU, wasm)\n"
 	@printf "    readme-check         Verify the README quickstart matches its compiled example\n"
 	@printf "    ros2-interop         ros2:// against a ROS 2 distribution in Docker (DISTRO=lyrical)\n"
 	@printf "    bench-gate           Assert connector allocations and single-decode migration\n"
@@ -1089,3 +1090,5 @@ clippy-operational-events:
 	cargo clippy -p aimdb-zenoh-connector --all-targets --features std,tracing,log -- -D warnings
 	cargo clippy -p aimdb-sync --all-targets --features tracing,log -- -D warnings
 	cargo clippy -p aimdb-embassy-adapter --no-default-features --features alloc,embassy-sync,embassy-time,log,tracing --lib -- -D warnings
+
+include mk/feature-check.mk
