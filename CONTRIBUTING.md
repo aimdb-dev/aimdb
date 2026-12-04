@@ -56,6 +56,15 @@ AimDB is an async, in-memory database designed for data synchronization across *
 - `make clippy` - Run linter with strict settings
 - `make doc` - Generate and open documentation
 - `make clean` - Clean build artifacts
+- `make feature-check` - Compile every crate feature (needs `cargo install cargo-hack --locked`)
+
+`make feature-check` uses [cargo-hack](https://github.com/taiki-e/cargo-hack)
+to compile each feature of every library crate on its own: on the host, the
+no_std features on `thumbv7em-none-eabihf`, and the wasm adapter on
+`wasm32-unknown-unknown`. The serial and TCP connectors get every feature pair,
+because their `log`/`tracing`/`defmt` code sits behind `connector`. New
+features are covered automatically; only constraints (host-only features,
+conflicting features) go in [mk/feature-check.mk](mk/feature-check.mk).
 
 ### Security and License Auditing
 

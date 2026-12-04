@@ -16,6 +16,9 @@
 #[cfg(not(feature = "std"))]
 compile_error!("tokio-adapter requires the std feature");
 
+// Everything tokio-backed sits behind `tokio-runtime`; `std` alone only
+// selects the platform and compiles an empty crate.
+#[cfg(feature = "tokio-runtime")]
 pub mod buffer;
 #[cfg(feature = "tokio-runtime")]
 mod events;
@@ -27,6 +30,7 @@ pub mod net;
 
 pub mod runtime;
 
+#[cfg(feature = "tokio-runtime")]
 pub use buffer::TokioBuffer;
 
 #[cfg(feature = "tokio-runtime")]
@@ -38,6 +42,7 @@ pub use runtime::TokioAdapter;
 /// step that is genuinely adapter-specific — `source()` / `tap()` / `transform()` are
 /// inherent methods on the registrar. This trait adds `.buffer(cfg)` backed
 /// by [`TokioBuffer`].
+#[cfg(feature = "tokio-runtime")]
 pub trait TokioRecordRegistrarExt<T>
 where
     T: Send + Sync + Clone + core::fmt::Debug + 'static,
@@ -46,6 +51,7 @@ where
     fn buffer(&mut self, cfg: aimdb_core::buffer::BufferCfg) -> &mut Self;
 }
 
+#[cfg(feature = "tokio-runtime")]
 impl<T, S: aimdb_core::SchemaState> TokioRecordRegistrarExt<T>
     for aimdb_core::RecordRegistrar<'_, T, S>
 where

@@ -33,8 +33,9 @@ embedded-io = ["net", "dep:embedded-io-async"]
 # expand in this crate (`events.rs`), so each arm is selected by *this*
 # crate's features and `aimdb-core/{tracing,log}` alone would leave these call
 # sites unrouted.
-tracing = ["aimdb-core/tracing"]
-log = ["aimdb-core/log"]
+# Both imply `std`: the crate is std-only (see the compile_error! in lib.rs).
+tracing = ["std", "aimdb-core/tracing"]
+log = ["std", "aimdb-core/log"]
 
 # Observability features
 observability = ["aimdb-core/observability", "tokio-runtime"]

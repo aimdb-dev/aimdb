@@ -146,4 +146,8 @@ pub use server::client_manager::ClientManager;
 pub type WsClientConnector = client::WsClientConnectorBuilder;
 
 /// Canonical `record.query` result row (shared AimX vocabulary, from core).
+///
+/// Core's `remote` module comes in through `aimdb-core/std`, which only the
+/// `server` and `client` features turn on.
+#[cfg(any(feature = "server", feature = "client"))]
 pub use aimdb_core::remote::QueryRecord;

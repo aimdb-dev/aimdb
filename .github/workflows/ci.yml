@@ -77,6 +77,25 @@ jobs:
       run: make bench-gate
 
   # Embedded target testing
+  feature-coverage:
+    name: Feature Coverage (cargo-hack)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        rustflags: ""
+
+    - name: Install cargo-hack
+      uses: taiki-e/install-action@cargo-hack
+
+    # Every feature of every library crate on the host, the MCU target and
+    # wasm, plus every feature pair of the small connector crates.
+    - name: Compile each crate feature
+      run: make feature-check
+
   embedded-targets:
     name: Embedded Cross-compilation
     runs-on: ubuntu-latest
