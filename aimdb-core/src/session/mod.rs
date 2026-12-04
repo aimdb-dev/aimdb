@@ -266,6 +266,7 @@ pub enum CodecError {
 
 /// Dispatch-layer (application) failure for `call` / `subscribe` / `write`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[non_exhaustive]
 pub enum RpcError {
     /// No such method or topic.

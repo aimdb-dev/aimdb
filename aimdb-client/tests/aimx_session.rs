@@ -569,3 +569,48 @@ async fn arm_on_an_unknown_record_is_refused() {
         .expect("connect");
     assert!(aimdb_client::watch::arm(&conn, "missing").await.is_err());
 }
+
+/// A record type with a field named `value`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct Gauge {
+    id: u64,
+    value: u64,
+}
+
+/// A write's payload is the record value itself: a type with a `value` field
+/// arrives intact, and a refused write does not end the connection.
+#[tokio::test]
+async fn write_record_of_a_type_with_a_value_field() {
+    let key = aimdb_core::Name::<Gauge>::new("gauge");
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("aimdb.sock");
+    let mut policy = SecurityPolicy::read_write();
+    policy.allow_write_key("gauge");
+    let config = AimxConfig::uds_default()
+        .socket_path(sock.to_str().unwrap())
+        .security_policy(policy);
+    let mut builder = AimDbBuilder::new()
+        .runtime(Arc::new(TokioAdapter))
+        .with_connector(UdsServer::from_config(config));
+    builder.configure(key, |reg| {
+        reg.buffer(BufferCfg::SingleLatest).with_remote_access();
+    });
+    let (db, runner) = builder.build().await.expect("build db");
+    tokio::spawn(runner.run());
+
+    let conn = AimxConnection::connect(sock.to_str().unwrap())
+        .await
+        .expect("connect");
+
+    conn.write_record("gauge", json!({ "id": 1, "value": 7 }))
+        .expect("write");
+    // Refused (not a Gauge); the connection stays usable.
+    conn.write_record("gauge", json!({ "value": { "id": 2, "value": 8 } }))
+        .expect("write");
+    let after = conn.get_record("gauge").await.expect("get after writes");
+    assert_eq!(after.value, json!({ "id": 1, "value": 7 }));
+    assert_eq!(
+        db.latest(key).unwrap().map(|s| s.value),
+        Some(Gauge { id: 1, value: 7 })
+    );
+}

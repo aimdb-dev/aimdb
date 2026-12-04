@@ -39,6 +39,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (wire)
 
+- **A `write` frame's payload is the record value, never unwrapped.** The AimX
+  server took a top-level `value` field as a `{"value": …}` wrapper, so a record
+  type with a field named `value` lost every write that arrived unwrapped,
+  such as every outbound record link over UDS, serial or TCP
+  (`link_to("uds://…")`). The payload is now decoded as the record itself, as
+  design 047 specifies and the WebSocket connector already does. A client that still
+  wraps the value has its writes refused (`invalid_value`) unless the record's
+  own type matches the wrapper; `aimdb-client` stops wrapping in the same
+  release.
 - **`record.get` is a single, non-destructive read (#444).** It returns the
   buffer's own snapshot (`SingleLatest`, `Mailbox`) and never touches the
   connection's drain cursor, so only `record.drain` advances it. The fallback
@@ -107,6 +116,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A refused fire-and-forget write is logged.** The session server discarded
+  the error of a `write` it could not apply (no permission, unknown record, a
+  value that does not decode), so the writer had no way to learn of it. It now
+  reports `write to '<record>' refused: <error>` at warn level on
+  `aimdb_core::session::server`. `RpcError` gains a `defmt::Format` derive under
+  the `defmt` feature.
 - **`ClientConfig::sends_hello` sends the codec's hello (#443)** when it has
   one, instead of a `Ping`, so it starts a session on servers that serve one
   long connection. The hello goes out once per connection, ahead of every

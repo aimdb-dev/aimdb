@@ -48,6 +48,10 @@ fn observer() -> (capture::Observer, Seen) {
                 ("dial", 0)
             }
             SessionEvent::ReconnectExhausted { attempts } => ("exhausted", *attempts as u64),
+            SessionEvent::WriteRefused { topic, error } => {
+                assert_eq!((*topic, *error), ("refused", &RpcError::InvalidValue));
+                ("write", 0)
+            }
             _ => panic!("unexpected event: {event:?}"),
         };
         out.lock().unwrap().push(entry);
@@ -102,6 +106,14 @@ impl EnvelopeCodec for ScriptCodec {
             b'x' => Inbound::Subscribe {
                 id: 3,
                 topic: "snapshot".into(),
+            },
+            b'w' => Inbound::Write {
+                topic: "accepted".into(),
+                payload: Arc::from([]),
+            },
+            b'r' => Inbound::Write {
+                topic: "refused".into(),
+                payload: Arc::from([]),
             },
             _ => return Err(CodecError::Malformed),
         })
@@ -173,8 +185,14 @@ impl Session for ScriptSession {
             Vec::new()
         }
     }
-    fn write<'a>(&'a mut self, _: &'a str, _: Payload) -> BoxFut<'a, Result<(), RpcError>> {
-        Box::pin(async { Ok(()) })
+    fn write<'a>(&'a mut self, topic: &'a str, _: Payload) -> BoxFut<'a, Result<(), RpcError>> {
+        Box::pin(async move {
+            if topic == "refused" {
+                Err(RpcError::InvalidValue)
+            } else {
+                Ok(())
+            }
+        })
     }
 }
 
@@ -195,6 +213,23 @@ async fn server_emits_domain_events_at_the_existing_decisions() {
         *seen.lock().unwrap(),
         [("refused", 1), ("reset", 1), ("ended", 2), ("snapshot", 3)]
     );
+}
+
+/// A write has no reply, so a refused one must be reported, not discarded.
+#[tokio::test]
+async fn refused_write_is_reported_and_accepted_write_is_not() {
+    let (observer, seen) = observer();
+    capture::future(
+        observer,
+        run_session(
+            ScriptConnection::boxed(b"hwr"),
+            &ScriptCodec,
+            &ScriptDispatch { reject: false },
+            &SessionConfig::default(),
+        ),
+    )
+    .await;
+    assert_eq!(*seen.lock().unwrap(), [("write", 0)]);
 }
 
 #[tokio::test]

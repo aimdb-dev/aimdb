@@ -372,8 +372,14 @@ pub async fn run_session<C, D>(
                         cancels.remove(&sub);
                     }
                     Inbound::Write { topic, payload } => {
-                        // Fire-and-forget; single-writer-per-key stays intact.
-                        let _ = session.write(&topic, payload).await;
+                        // Fire-and-forget: the writer gets no reply, so a refused
+                        // write is reported here or nowhere.
+                        if let Err(error) = session.write(&topic, payload).await {
+                            report(SessionEvent::WriteRefused {
+                                topic: &topic,
+                                error: &error,
+                            });
+                        }
                     }
                     Inbound::Ping => {
                         out.clear();
