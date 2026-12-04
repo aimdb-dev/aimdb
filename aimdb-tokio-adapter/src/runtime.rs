@@ -3,6 +3,7 @@
 //! Implements [`RuntimeOps`] — the one trait a runtime adapter provides —
 //! on top of `std::time` and `tokio::time`.
 
+#[cfg(feature = "tokio-runtime")]
 use aimdb_core::{DbResult, InstanceClock, LogLevel, RuntimeOps, Stamp};
 
 #[cfg(feature = "tokio-runtime")]
