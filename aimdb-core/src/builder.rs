@@ -1270,7 +1270,7 @@ impl AimDb {
     ///
     /// Uses O(1) key-based lookup to find the correct record. Sync + fallible —
     /// the lookup can fail, and so can the write on a record that already has
-    /// a source, transform or inbound link (a second writer would race it);
+    /// a source or transform (a second writer would race it);
     /// the buffer push itself is infallible.
     ///
     /// For hot paths, prefer `db.producer(aimdb_core::Name::<T>::new(key))?` once and reuse the
@@ -1347,9 +1347,10 @@ impl AimDb {
     /// Creates a type-safe producer for a specific record by key
     ///
     /// Returns a `Producer<T>` bound to a specific record key. Fails with
-    /// [`DbError::InvalidOperation`] if the record already has a source,
-    /// transform or inbound link: those are its writer, and a second one would
-    /// race it. Several runtime producers on one passive record are allowed.
+    /// [`DbError::InvalidOperation`] if the record already has a source or
+    /// transform: that is its writer, and a second one would race it. Records
+    /// with an inbound link accept producers (a two-way mirror writes locally),
+    /// and several runtime producers on one record are allowed.
     ///
     /// # Arguments
     /// * `key` - The record key (e.g., "sensor.temperature")

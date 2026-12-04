@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `db.producer(key)` and `db.produce(key, …)` now fail with `InvalidOperation` on a record that already has a source, transform or inbound link, instead of adding a racing second writer (#530). Remote writes are refused on records with an inbound link too, and the check survives `build()`.
+- `db.producer(key)` and `db.produce(key, …)` now fail with `InvalidOperation` on a record that already has a source or transform, instead of adding a racing second writer (#530). The remote-write check against those writers now also holds after `build()`. Records with an inbound link still accept local writers (two-way mirrors).
 
 ### Breaking — typed record keys (design 063)
 

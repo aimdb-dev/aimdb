@@ -92,9 +92,9 @@ async fn input_source_and_link_conflict() {
 }
 
 /// A producer taken after `build()` is a second writer: refused on a record
-/// that already has a source or an inbound link (#530), allowed on a
-/// passive record. `build()` has already taken the source out of the record
-/// by then, so this also covers the writer kind surviving that.
+/// that already has a source (#530). `build()` has already taken the source
+/// out of the record by then, so this also covers the writer kind surviving
+/// that. Linked records (two-way mirrors) and passive records accept it.
 #[tokio::test]
 async fn runtime_producer_refused_on_record_with_build_time_writer() {
     let sourced = crate::Name::<TestRecord>::new("rec.sourced");
@@ -115,24 +115,24 @@ async fn runtime_producer_refused_on_record_with_build_time_writer() {
     });
     let (db, _runner) = builder.build().await.expect("builds");
 
-    for (key, name, writer) in [
-        (sourced, "rec.sourced", "source"),
-        (linked, "rec.linked", "inbound link"),
+    for err in [
+        db.producer(sourced).err().expect("producer refused"),
+        db.produce(sourced, TestRecord { value: 1 })
+            .expect_err("produce refused"),
     ] {
-        let expected = format!("record '{name}' already has a {writer} writing it");
-        for err in [
-            db.producer(key).err().expect("producer refused"),
-            db.produce(key, TestRecord { value: 1 })
-                .expect_err("produce refused"),
-        ] {
-            match err {
-                crate::DbError::InvalidOperation { reason, .. } => {
-                    assert!(reason.contains(&expected), "got: {reason}")
-                }
-                other => panic!("expected InvalidOperation, got {other:?}"),
-            }
+        match err {
+            crate::DbError::InvalidOperation { reason, .. } => assert!(
+                reason.contains("record 'rec.sourced' already has a source writing it"),
+                "got: {reason}"
+            ),
+            other => panic!("expected InvalidOperation, got {other:?}"),
         }
     }
+
+    // A record linked both ways writes locally next to its inbound link.
+    db.producer(linked).expect("linked record takes a producer");
+    db.produce(linked, TestRecord { value: 1 })
+        .expect("produce on a linked record");
 
     // Runtime writers are not exclusive among themselves.
     let _first = db
