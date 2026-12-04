@@ -30,7 +30,6 @@ use aimdb_core::connector::ConnectorUrl;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
@@ -42,6 +41,7 @@ use mountain_mqtt::client::ConnectionSettings;
 use mountain_mqtt::data::quality_of_service::QualityOfService;
 
 use crate::embedded::manager::Settings;
+use crate::embedded::session::BrokerSession;
 use crate::embedded::session_loop::{connect_packet, publish_frame_len, subscribe_len};
 use crate::embedded::write_ring::{encoded_len, fits_ring, CONTROL_RESERVE};
 use crate::publish_opts::PublishOpts;
@@ -113,18 +113,21 @@ where
             &topics,
         )?;
 
-        setup_manager(
-            &broker,
-            connection_settings,
+        Ok(setup_manager(
             dialer.clone(),
-            topics,
-            inbound,
-            outbound,
-            opts,
-            write_buffer,
-            settings,
-            db.runtime_ctx().clock().clone(),
-        )
+            BrokerSession {
+                host: broker.host,
+                port: broker.port,
+                topics,
+                connection_settings,
+                settings,
+                inbound,
+                outbound,
+                opts,
+                write_buffer,
+                clock: db.runtime_ctx().clock().clone(),
+            },
+        ))
     })
 }
 
@@ -171,17 +174,20 @@ where
         )?;
 
         setup_tls_manager(
-            &broker,
-            options,
-            connection_settings,
             backend.dialer.clone(),
-            topics,
-            inbound,
-            outbound,
-            opts,
-            backend.write_buffer,
-            settings,
-            db.runtime_ctx().clock().clone(),
+            options,
+            BrokerSession {
+                host: broker.host,
+                port: broker.port,
+                topics,
+                connection_settings,
+                settings,
+                inbound,
+                outbound,
+                opts,
+                write_buffer: backend.write_buffer,
+                clock: db.runtime_ctx().clock().clone(),
+            },
         )
     })
 }
@@ -367,19 +373,7 @@ fn static_connection_settings(
 
 /// Set up the plain-TCP broker session task, which drives both directions.
 /// Synchronous — no `.await` — so the caller's `build` future stays `Send`.
-#[allow(clippy::too_many_arguments)]
-fn setup_manager<D>(
-    broker: &BrokerUrl,
-    connection_settings: ConnectionSettings<'static>,
-    dialer: D,
-    topics: Vec<Subscription>,
-    inbound: aimdb_core::InboundDispatch,
-    outbound: aimdb_core::OutboundRoutes,
-    opts: Vec<PublishOpts>,
-    write_buffer: usize,
-    settings: Settings,
-    clock: Arc<dyn aimdb_core::InstanceClock>,
-) -> aimdb_core::DbResult<Vec<EmbassyBoxFuture>>
+fn setup_manager<D>(dialer: D, session: BrokerSession) -> Vec<EmbassyBoxFuture>
 where
     D: aimdb_core::session::StreamDialer
         + aimdb_core::session::Delay
@@ -388,10 +382,6 @@ where
         + Sync
         + 'static,
 {
-    // The dialer is both the transport and the clock the session runs on.
-    let host = broker.host.clone();
-    let port = broker.port;
-
     // SAFETY: every value the session holds is `Send` — `StreamDialer`
     // guarantees `Stream: Send`, `InboundDispatch` and `OutboundRoutes` are
     // `Send`, and the session's channel is `CriticalSectionRawMutex`. See
@@ -401,43 +391,21 @@ where
             async move {
                 report(MqttEvent::BackgroundStarting);
 
-                crate::embedded::session::run_sessions(
-                    dialer,
-                    host,
-                    port,
-                    topics,
-                    connection_settings,
-                    settings,
-                    inbound,
-                    outbound,
-                    opts,
-                    write_buffer,
-                    clock,
-                )
-                .await
+                crate::embedded::session::run_sessions(dialer, session).await
             }
         })
     });
 
-    Ok(alloc::vec![manager_task])
+    alloc::vec![manager_task]
 }
 
-/// Set up the TLS broker manager ([`run_tls`]) plus the SNTP time-source task.
+/// Set up the TLS broker manager plus the SNTP time-source task.
 /// Synchronous — no `.await` — so the caller's `build` future stays `Send`.
 #[cfg(feature = "embedded-tls")]
-#[allow(clippy::too_many_arguments)]
 fn setup_tls_manager<D>(
-    broker: &BrokerUrl,
-    options: TlsOptions,
-    connection_settings: ConnectionSettings<'static>,
     dialer: D,
-    topics: Vec<Subscription>,
-    inbound: aimdb_core::InboundDispatch,
-    outbound: aimdb_core::OutboundRoutes,
-    opts: Vec<PublishOpts>,
-    write_buffer: usize,
-    settings: Settings,
-    clock: Arc<dyn aimdb_core::InstanceClock>,
+    options: TlsOptions,
+    session: BrokerSession,
 ) -> aimdb_core::DbResult<Vec<EmbassyBoxFuture>>
 where
     D: aimdb_core::session::StreamDialer
@@ -447,7 +415,7 @@ where
         + Sync
         + 'static,
 {
-    match host_ip_literal(&broker.host) {
+    match host_ip_literal(&session.host) {
         Some(core::net::IpAddr::V6(_)) => {
             return Err(build_err(
                 "mqtts:// with an IPv6 literal can never pass certificate verification — use a hostname",
@@ -471,8 +439,6 @@ where
         ));
     }
 
-    let host = broker.host.clone();
-    let port = broker.port;
     #[cfg(feature = "embassy-tls")]
     let sntp = options.sntp;
 
@@ -488,22 +454,8 @@ where
 
                 #[allow(unreachable_code)]
                 {
-                    let _: () = crate::embedded::tls::run_tls(
-                        dialer,
-                        options,
-                        host,
-                        port,
-                        topics,
-                        connection_settings,
-                        settings,
-                        inbound,
-                        outbound,
-                        opts,
-                        write_buffer,
-                        delay,
-                        clock,
-                    )
-                    .await;
+                    let _: () =
+                        crate::embedded::tls::run_tls(dialer, options, session, delay).await;
                 }
             }
         })
@@ -526,6 +478,7 @@ where
 #[cfg(test)]
 mod event_tests {
     use super::*;
+    use alloc::sync::Arc;
     #[test]
     fn build_failure_reports_the_reason_without_a_destination() {
         let seen = Arc::new(core::sync::atomic::AtomicBool::new(false));

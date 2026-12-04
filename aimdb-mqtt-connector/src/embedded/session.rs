@@ -6,9 +6,19 @@
 //! runtime that can dial a
 //! [`StreamDialer`](aimdb_core::session::StreamDialer) can speak MQTT.
 
-use crate::events::{report, MqttEvent};
-
+use alloc::{string::String, sync::Arc, vec::Vec};
 use core::future::Future;
+
+use aimdb_core::{InboundDispatch, InstanceClock, OutboundRoutes};
+use mountain_mqtt::client::ConnectionSettings;
+use mountain_mqtt::data::quality_of_service::QualityOfService;
+
+use super::manager::Settings;
+use super::session_loop::{run_session, SessionContext};
+use super::write_ring::WriteRing;
+use crate::events::{report, MqttEvent};
+use crate::publish_opts::PublishOpts;
+use crate::subscribe_qos::Subscription;
 
 /// Asserts that a broker session future is `Send`.
 ///
@@ -43,38 +53,52 @@ impl<F: Future> Future for SendSession<F> {
     }
 }
 
+/// MQTT configuration and routes retained across broker reconnects.
+pub(super) struct BrokerSession {
+    pub(super) host: String,
+    pub(super) port: u16,
+    pub(super) topics: Vec<Subscription>,
+    pub(super) connection_settings: ConnectionSettings<'static>,
+    pub(super) settings: Settings,
+    pub(super) inbound: InboundDispatch,
+    pub(super) outbound: OutboundRoutes,
+    pub(super) opts: Vec<PublishOpts>,
+    pub(super) write_buffer: usize,
+    pub(super) clock: Arc<dyn InstanceClock>,
+}
+
+/// Convert the configured topics once, before the reconnect loop.
+pub(super) fn subscription_filters(topics: &[Subscription]) -> Vec<(&str, QualityOfService)> {
+    topics
+        .iter()
+        .map(|s| (s.filter.as_str(), super::mountain_qos(s.qos)))
+        .collect()
+}
+
 /// Dial, run one session, wait, repeat. Never returns.
 ///
 /// The dialer supplies both the stream and the clock. `topics` is re-subscribed
 /// on each connection, so inbound routing survives a reconnect.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_sessions<D>(
-    dialer: D,
-    host: alloc::string::String,
-    port: u16,
-    topics: alloc::vec::Vec<crate::subscribe_qos::Subscription>,
-    connection_settings: mountain_mqtt::client::ConnectionSettings<'static>,
-    settings: crate::embedded::manager::Settings,
-    inbound: aimdb_core::InboundDispatch,
-    mut outbound: aimdb_core::OutboundRoutes,
-    opts: alloc::vec::Vec<crate::publish_opts::PublishOpts>,
-    write_buffer: usize,
-    clock: alloc::sync::Arc<dyn aimdb_core::InstanceClock>,
-) -> !
+pub(super) async fn run_sessions<D>(dialer: D, session: BrokerSession) -> !
 where
     D: aimdb_core::session::StreamDialer + aimdb_core::session::Delay,
 {
     use aimdb_core::session::{ByteStream, Delay};
-    use mountain_mqtt::data::quality_of_service::QualityOfService;
-
-    use crate::embedded::session_loop::run_session;
-    use crate::embedded::write_ring::WriteRing;
+    let BrokerSession {
+        host,
+        port,
+        topics,
+        connection_settings,
+        settings,
+        inbound,
+        mut outbound,
+        opts,
+        write_buffer,
+        clock,
+    } = session;
 
     // Built once and borrowed for the loop; re-sent on every connection.
-    let subscribe_topics: alloc::vec::Vec<(&str, QualityOfService)> = topics
-        .iter()
-        .map(|s| (s.filter.as_str(), crate::embedded::mountain_qos(s.qos)))
-        .collect();
+    let subscribe_topics = subscription_filters(&topics);
 
     // Allocated once and reused by every session.
     let ring = WriteRing::new(write_buffer);
@@ -95,15 +119,17 @@ where
         let error = run_session(
             rx,
             tx,
-            &connection_settings,
-            &subscribe_topics,
-            &inbound,
-            &mut outbound,
-            &opts,
-            &ring,
-            &settings,
-            &dialer,
-            clock.as_ref(),
+            SessionContext {
+                connection_settings: &connection_settings,
+                subscribe_topics: &subscribe_topics,
+                dispatch: &inbound,
+                outbound: &mut outbound,
+                opts: &opts,
+                ring: &ring,
+                settings: &settings,
+                delay: &dialer,
+                clock: clock.as_ref(),
+            },
         )
         .await;
 

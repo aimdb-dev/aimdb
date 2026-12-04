@@ -64,6 +64,26 @@ const MAX_INBOUND_PACKET: usize = PACKET_BUFFER_SIZE - RX_CHUNK;
 /// One chunk of freshly read bytes, in flight from the read half to the loop.
 type Chunk = heapless::Vec<u8, RX_CHUNK>;
 
+/// Resources borrowed by one connection without moving the underlying buffers.
+pub(super) struct SessionContext<'a, D> {
+    pub(super) connection_settings: &'a ConnectionSettings<'static>,
+    pub(super) subscribe_topics: &'a [(&'a str, QualityOfService)],
+    pub(super) dispatch: &'a InboundDispatch,
+    pub(super) outbound: &'a mut OutboundRoutes,
+    pub(super) opts: &'a [PublishOpts],
+    pub(super) ring: &'a WriteRing,
+    pub(super) settings: &'a Settings,
+    pub(super) delay: &'a D,
+    pub(super) clock: &'a dyn InstanceClock,
+}
+
+/// Information refreshed by receive events and consumed by the session loop.
+struct BrokerStatus {
+    last_ack_ms: u64,
+    connected: bool,
+    max_packet_size: Option<usize>,
+}
+
 /// Drive one MQTT session over a split stream until an error ends it.
 ///
 /// Connects, subscribes `subscribe_topics`, then publishes what `outbound`
@@ -78,40 +98,17 @@ type Chunk = heapless::Vec<u8, RX_CHUNK>;
 /// written, so the one in flight when a session ends is lost. Everything still
 /// in the record buffers survives (what survives depends on each buffer's
 /// type).
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_session<R, W, D>(
-    rx: R,
-    tx: W,
-    connection_settings: &ConnectionSettings<'static>,
-    subscribe_topics: &[(&str, QualityOfService)],
-    dispatch: &InboundDispatch,
-    outbound: &mut OutboundRoutes,
-    opts: &[PublishOpts],
-    ring: &WriteRing,
-    settings: &Settings,
-    delay: &D,
-    clock: &dyn InstanceClock,
-) -> Error
+pub(super) async fn run_session<R, W, D>(rx: R, tx: W, context: SessionContext<'_, D>) -> Error
 where
     R: ByteRead,
     W: ByteWrite,
     D: Delay,
 {
     let inbound: Channel<CriticalSectionRawMutex, Chunk, 1> = Channel::new();
+    let ring = context.ring;
     ring.drain();
 
-    let session = client_loop(
-        &inbound,
-        ring,
-        connection_settings,
-        subscribe_topics,
-        dispatch,
-        outbound,
-        opts,
-        settings,
-        delay,
-        clock,
-    );
+    let session = client_loop(&inbound, context);
 
     match select3(read_into(rx, &inbound), ring.write_out(tx), session).await {
         Either3::First(error) => error,
@@ -149,19 +146,21 @@ fn receive_failed() -> Error {
 }
 
 /// Everything the session knows, in one future: state, framing, deadlines.
-#[allow(clippy::too_many_arguments)]
 async fn client_loop<D: Delay>(
     inbound: &Channel<CriticalSectionRawMutex, Chunk, 1>,
-    ring: &WriteRing,
-    connection_settings: &ConnectionSettings<'static>,
-    subscribe_topics: &[(&str, QualityOfService)],
-    dispatch: &InboundDispatch,
-    outbound: &mut OutboundRoutes,
-    opts: &[PublishOpts],
-    settings: &Settings,
-    delay: &D,
-    clock: &dyn InstanceClock,
+    context: SessionContext<'_, D>,
 ) -> Result<Infallible, Error> {
+    let SessionContext {
+        connection_settings,
+        subscribe_topics,
+        dispatch,
+        outbound,
+        opts,
+        ring,
+        settings,
+        delay,
+        clock,
+    } = context;
     let ping_interval = settings.ping_interval.as_millis() as u64;
     let max_silence = settings.connection_event_max_interval.as_millis() as u64;
     let response_timeout = settings.response_timeout.as_millis() as u64;
@@ -170,17 +169,18 @@ async fn client_loop<D: Delay>(
     let mut reader = PacketReader::<PACKET_BUFFER_SIZE>::new();
 
     let start = now_ms(clock);
-    let mut last_ack_ms = start;
+    let mut broker = BrokerStatus {
+        last_ack_ms: start,
+        connected: false,
+        // The CONNACK may advertise a maximum outbound packet size.
+        max_packet_size: None,
+    };
     let mut last_ping_ms = start;
     // Set while an acknowledgement is outstanding, so a broker that never
     // answers a CONNECT, SUBSCRIBE or QoS 1 PUBLISH is caught by
     // `response_timeout` rather than only by the liveness window.
     let mut waiting_since: Option<u64> = Some(start);
-    let mut connected = false;
     let mut next_topic = 0usize;
-    // The broker's Maximum Packet Size, from its CONNACK. Sending a larger
-    // packet is a protocol error that ends the session.
-    let mut broker_max: Option<usize> = None;
     // Latched on `Ready(None)`: every route is closed, or there were none.
     // Passing it through would resolve the arm on every iteration and the
     // session would never yield.
@@ -198,7 +198,7 @@ async fn client_loop<D: Delay>(
 
         // --- deadlines, checked before anything parks ----------------------
 
-        if now.saturating_sub(last_ack_ms) > max_silence {
+        if now.saturating_sub(broker.last_ack_ms) > max_silence {
             report(MqttEvent::BrokerUnresponsive);
             return Err(Error::MqttServerUnresponsive);
         }
@@ -209,7 +209,7 @@ async fn client_loop<D: Delay>(
             }
         }
 
-        if connected && now.saturating_sub(last_ping_ms) >= ping_interval {
+        if broker.connected && now.saturating_sub(last_ping_ms) >= ping_interval {
             last_ping_ms = now;
             let ping = state.send_ping().map_err(client_error)?;
             // The one packet worth dropping rather than waiting for. A ping
@@ -225,7 +225,8 @@ async fn client_loop<D: Delay>(
 
         // Subscriptions go out one at a time: `ClientStateNoQueue` tracks a
         // single outstanding request, so the next one waits for this SUBACK.
-        if connected && !state.waiting_for_responses() && next_topic < subscribe_topics.len() {
+        if broker.connected && !state.waiting_for_responses() && next_topic < subscribe_topics.len()
+        {
             let (topic, qos) = subscribe_topics[next_topic];
             let packet = state.subscribe_packet(topic, qos).map_err(client_error)?;
             ring.put(&packet, 0).await?;
@@ -248,7 +249,7 @@ async fn client_loop<D: Delay>(
         // poll, not once here: PUBACKs and pings can take ring space while the
         // arm is parked. A value leaves its record buffer only when the arm
         // resolves, so a losing arm takes nothing.
-        let publish_ready = connected
+        let publish_ready = broker.connected
             && !outbound_done
             && !state.waiting_for_responses()
             && next_topic >= subscribe_topics.len();
@@ -269,29 +270,20 @@ async fn client_loop<D: Delay>(
 
         let sleep_for = Duration::from_millis(next_deadline(
             now,
-            connected,
+            broker.connected,
             last_ping_ms + ping_interval,
-            last_ack_ms + max_silence,
+            broker.last_ack_ms + max_silence,
             waiting_since.map(|since| since + response_timeout),
         ));
 
         match select3(inbound.receive(), publish_arm, delay.sleep(sleep_for)).await {
             Either3::First(chunk) => {
                 reader.feed(&chunk).map_err(client_error)?;
-                drain_packets(
-                    &mut reader,
-                    &mut state,
-                    ring,
-                    dispatch,
-                    clock,
-                    &mut last_ack_ms,
-                    &mut connected,
-                    &mut broker_max,
-                )
-                .await?;
+                drain_packets(&mut reader, &mut state, ring, dispatch, clock, &mut broker).await?;
             }
             Either3::Second(id) => {
-                publish_staged(outbound, id, opts, &mut state, ring, broker_max).await?;
+                publish_staged(outbound, id, opts, &mut state, ring, broker.max_packet_size)
+                    .await?;
             }
             // The timer fired: the top of the loop re-evaluates every deadline.
             Either3::Third(()) => {}
@@ -307,16 +299,13 @@ async fn client_loop<D: Delay>(
 
 /// Parse every whole packet the reader now holds, dispatching publishes into
 /// their records.
-#[allow(clippy::too_many_arguments)]
 async fn drain_packets<const N: usize>(
     reader: &mut PacketReader<N>,
     state: &mut ClientStateNoQueue,
     ring: &WriteRing,
     dispatch: &InboundDispatch,
     clock: &dyn InstanceClock,
-    last_ack_ms: &mut u64,
-    connected: &mut bool,
-    broker_max: &mut Option<usize>,
+    broker: &mut BrokerStatus,
 ) -> Result<(), Error> {
     while let Some(total) = reader.framed_len().map_err(client_error)? {
         // A burst of QoS 1 publishes needs a PUBACK each, so room for one is
@@ -333,7 +322,7 @@ async fn drain_packets<const N: usize>(
                 reader.parse(total).map_err(client_error)?;
 
             if let PacketGeneric::Connack(connack) = &packet {
-                *broker_max = connack.properties().iter().find_map(|p| match p {
+                broker.max_packet_size = connack.properties().iter().find_map(|p| match p {
                     ConnackProperty::MaximumPacketSize(max) => Some(max.value() as usize),
                     _ => None,
                 });
@@ -359,12 +348,12 @@ async fn drain_packets<const N: usize>(
         reader.consume(total);
 
         // Every packet the state accepted proves the broker is alive.
-        *last_ack_ms = now_ms(clock);
+        broker.last_ack_ms = now_ms(clock);
 
         // The CONNACK is whatever moved the state to `Connected`; nothing else
         // does, so there is no need to inspect packet types for it.
-        if !*connected && matches!(state, ClientStateNoQueue::Connected(_)) {
-            *connected = true;
+        if !broker.connected && matches!(state, ClientStateNoQueue::Connected(_)) {
+            broker.connected = true;
         }
     }
     Ok(())
@@ -613,15 +602,17 @@ mod tests {
         let session = run_session(
             NullRead,
             NullWrite,
-            &connection_settings,
-            &[],
-            &dispatch,
-            &mut outbound,
-            &[],
-            &ring,
-            &settings,
-            &NullDelay,
-            &clock,
+            SessionContext {
+                connection_settings: &connection_settings,
+                subscribe_topics: &[],
+                dispatch: &dispatch,
+                outbound: &mut outbound,
+                opts: &[],
+                ring: &ring,
+                settings: &settings,
+                delay: &NullDelay,
+                clock: &clock,
+            },
         );
 
         let size = core::mem::size_of_val(&session);
