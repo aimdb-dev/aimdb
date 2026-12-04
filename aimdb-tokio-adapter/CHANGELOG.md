@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Builds without `tokio-runtime`.** `std`, `log` or `tracing` without
+  `tokio-runtime` failed to compile: `TokioBuffer` and
+  `TokioRecordRegistrarExt` used tokio without the feature gate. They are now
+  behind `tokio-runtime`, like `TokioAdapter`, and `log`/`tracing` turn on
+  `std`, which the crate always needs.
+
 ### Removed
 
 - The crate's `build.rs` (#419). It checked a `metrics` feature that does not
