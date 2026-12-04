@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- AimX client links over UDS, TCP and serial now deliver records with a top-level
+  `value` field. When upgrading a sending instance, remove any manual
+  `{"value": <record>}` wrapper from its link serializer. The connector adds it.
+
 ### Breaking — typed record keys (design 063)
 
 - Add TypedName, TypedKey and Name. Record registration, handles, direct reads/writes, transforms and joins infer payloads from declarations. Remove bare-string typed access and public schema setters.
