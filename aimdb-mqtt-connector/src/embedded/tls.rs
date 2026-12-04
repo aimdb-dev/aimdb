@@ -9,8 +9,7 @@
 
 use crate::events::{report, MqttEvent};
 
-use alloc::string::String;
-use alloc::sync::Arc;
+#[cfg(test)]
 use alloc::vec::Vec;
 use core::future::Future;
 use core::net::IpAddr;
@@ -24,11 +23,9 @@ use embedded_tls::{
     TlsContext, TlsError, TlsReader, TlsVerifier, TlsWriter,
 };
 
-use crate::embedded::manager::Settings;
-use crate::embedded::session_loop::run_session;
+use crate::embedded::session::{subscription_filters, BrokerSession};
+use crate::embedded::session_loop::{run_session, SessionContext};
 use crate::embedded::write_ring::WriteRing;
-use mountain_mqtt::client::ConnectionSettings;
-use mountain_mqtt::data::quality_of_service::QualityOfService;
 
 /// Room for the server's leaf certificate (DER) inside the verifier — 4 KB
 /// covers RSA-4096 leaves with headroom.
@@ -313,22 +310,12 @@ impl CryptoProvider for TrngProvider<'_> {
 }
 
 /// The TLS broker manager: dial → TLS handshake → MQTT session, reconnecting
-/// forever with the same [`Settings`] cadence as the plain path.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_tls<D>(
+/// forever with the same reconnect cadence as the plain path.
+pub(super) async fn run_tls<D>(
     dialer: D,
     options: TlsOptions,
-    host: String,
-    port: u16,
-    topics: Vec<crate::subscribe_qos::Subscription>,
-    connection_settings: ConnectionSettings<'static>,
-    settings: Settings,
-    inbound: aimdb_core::InboundDispatch,
-    mut outbound: aimdb_core::OutboundRoutes,
-    opts: Vec<crate::publish_opts::PublishOpts>,
-    write_buffer: usize,
+    session: BrokerSession,
     delay: D,
-    clock: Arc<dyn aimdb_core::InstanceClock>,
 ) -> !
 where
     D: aimdb_core::session::StreamDialer + aimdb_core::session::Delay,
@@ -340,13 +327,22 @@ where
         write_buf,
         ..
     } = options;
+    let BrokerSession {
+        host,
+        port,
+        topics,
+        connection_settings,
+        settings,
+        inbound,
+        mut outbound,
+        opts,
+        write_buffer,
+        clock,
+    } = session;
 
     // Re-subscribed by the session on every (re)connection, so inbound
     // routing survives reconnects. Built once — borrows `topics` for the loop.
-    let subscribe_topics: Vec<(&str, QualityOfService)> = topics
-        .iter()
-        .map(|s| (s.filter.as_str(), crate::embedded::mountain_qos(s.qos)))
-        .collect();
+    let subscribe_topics = subscription_filters(&topics);
 
     // Allocated once and reused by every session.
     let ring = WriteRing::new(write_buffer);
@@ -405,15 +401,17 @@ where
         let error = run_session(
             TlsRead(tls_rx),
             TlsWrite(tls_tx),
-            &connection_settings,
-            &subscribe_topics,
-            &inbound,
-            &mut outbound,
-            &opts,
-            &ring,
-            &settings,
-            &delay,
-            clock.as_ref(),
+            SessionContext {
+                connection_settings: &connection_settings,
+                subscribe_topics: &subscribe_topics,
+                dispatch: &inbound,
+                outbound: &mut outbound,
+                opts: &opts,
+                ring: &ring,
+                settings: &settings,
+                delay: &delay,
+                clock: clock.as_ref(),
+            },
         )
         .await;
 
