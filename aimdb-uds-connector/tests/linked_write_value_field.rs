@@ -85,10 +85,11 @@ async fn linked_record_with_a_value_field_arrives() {
             local.produce(GAUGE, Gauge { id: i, value: 7 }).unwrap();
             local.produce(AMOUNT, Amount { id: i, amount: 7 }).unwrap();
             tokio::time::sleep(Duration::from_millis(20)).await;
-            let gauge = server.latest(GAUGE).unwrap();
-            let amount = server.latest(AMOUNT).unwrap();
-            if gauge.is_some() && amount.is_some() {
-                return (gauge.unwrap().value, amount.unwrap().value);
+            if let (Some(gauge), Some(amount)) = (
+                server.latest(GAUGE).unwrap(),
+                server.latest(AMOUNT).unwrap(),
+            ) {
+                return (gauge.value, amount.value);
             }
         }
         unreachable!()
