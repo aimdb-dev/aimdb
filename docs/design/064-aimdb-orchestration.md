@@ -83,7 +83,7 @@ The entry counter continues from the restored value. Repeating a request after a
 - Completing the writes before handling another event orders the controller's work. Each record becomes visible independently. A crash can occur between the snapshot and command writes.
 - A reply must identify the request it answers, for example by work item and attempt. Equal timestamps can occur, so timestamp comparison alone cannot establish that a reply was written after state entry.
 - Writing a request establishes that the controller issued it. Evidence of completion comes from the device protocol. Restoring a phase snapshot alone cannot establish whether a physical action occurred.
-- An outbound link writes the serialized record unwrapped, and the AimX server takes a top-level `value` field as its `{"value": …}` wrapper. A linked record type with a field named `value` therefore loses every write, and the server discards the error. Until core fixes this, wrap linked payloads as `{"value": …}` or avoid that field name.
+- AimX client links over UDS, TCP and serial wrap the serialized record as `{"value": <record>}`. Link serializers emit the record itself, including any field named `value`. When upgrading a sender that added the prototype's wrapper in its serializer, remove that extra wrapper.
 - The controller writes through producer handles taken after `build()`, which the build-time writer check does not see: a record that already has a `.source()` still hands out a producer, and the build succeeds. Keep each command record's single writer visible in code review.
 
 ## Prototype evidence and scope
