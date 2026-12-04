@@ -56,6 +56,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   malformed-frame test of the envelope parser accompany it. See
   [the fixture](tools/rolling-upgrade-fixture/README.md).
 
+### Fixed — examples capture the first reading and shut down cleanly
+
+- The README quickstart subscribes during build, so it logs the first temperature.
+- `sync-api-demo` detaches its handle by default; `--no-default-features` still shows the shutdown warning.
+
 ### Fixed — `aimdb-mcp` tools share one session per endpoint (#451)
 
 - **No tool opens its own connection any more**, so over serial a tool call no
