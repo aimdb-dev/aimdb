@@ -91,6 +91,58 @@ async fn input_source_and_link_conflict() {
     );
 }
 
+/// A producer taken after `build()` is a second writer: refused on a record
+/// that already has a source or an inbound link (#530), allowed on a
+/// passive record. `build()` has already taken the source out of the record
+/// by then, so this also covers the writer kind surviving that.
+#[tokio::test]
+async fn runtime_producer_refused_on_record_with_build_time_writer() {
+    let sourced = crate::Name::<TestRecord>::new("rec.sourced");
+    let linked = crate::Name::<TestRecord>::new("rec.linked");
+    let passive = crate::Name::<TestRecord>::new("rec.passive");
+    let mut builder = crate::AimDbBuilder::new()
+        .runtime(Arc::new(MockRuntime))
+        .with_connector(NoopConnectorBuilder);
+    builder.configure(sourced, |reg| {
+        reg.buffer_raw(Box::new(MockBuffer)).input(Counter);
+    });
+    builder.configure(linked, |reg| {
+        reg.buffer_raw(Box::new(MockBuffer))
+            .input(InboundLink::new("mqtt://a").with_deserializer(de));
+    });
+    builder.configure(passive, |reg| {
+        reg.buffer_raw(Box::new(MockBuffer));
+    });
+    let (db, _runner) = builder.build().await.expect("builds");
+
+    for (key, name, writer) in [
+        (sourced, "rec.sourced", "source"),
+        (linked, "rec.linked", "inbound link"),
+    ] {
+        let expected = format!("record '{name}' already has a {writer} writing it");
+        for err in [
+            db.producer(key).err().expect("producer refused"),
+            db.produce(key, TestRecord { value: 1 })
+                .expect_err("produce refused"),
+        ] {
+            match err {
+                crate::DbError::InvalidOperation { reason, .. } => {
+                    assert!(reason.contains(&expected), "got: {reason}")
+                }
+                other => panic!("expected InvalidOperation, got {other:?}"),
+            }
+        }
+    }
+
+    // Runtime writers are not exclusive among themselves.
+    let _first = db
+        .producer(passive)
+        .expect("passive record takes a producer");
+    let _second = db.producer(passive).expect("and a second one");
+    db.produce(passive, TestRecord { value: 1 })
+        .expect("produce on a passive record");
+}
+
 // ====================================================================
 // build()-level validation tests
 // ====================================================================

@@ -183,6 +183,12 @@ pub struct TypedRecord<T: Send + 'static + Debug + Clone> {
     /// The instance clock, bound by `build()` before any writer exists.
     clock: Option<Arc<dyn crate::clock::InstanceClock>>,
 
+    /// The build-time writer (`.source()`, `.transform()` or an inbound
+    /// link), frozen when `build()` binds the clock. The spawn machinery
+    /// takes the source and transform out of the record, so after `build()`
+    /// this is the only trace of them; runtime writers are checked against it.
+    build_writer: Option<&'static str>,
+
     /// Buffer configuration cached for metadata / dependency-graph reporting.
     /// Set via `set_buffer_cfg()` after `set_buffer()`.
     buffer_cfg: Option<crate::buffer::BufferCfg>,
@@ -238,6 +244,7 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
             transform: Mutex::new(None),
             buffer: None,
             clock: None,
+            build_writer: None,
             buffer_cfg: None,
             outbound_connectors: Vec::new(),
             inbound_connectors: Vec::new(),
@@ -579,6 +586,52 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
         self.buffer.as_deref()
     }
 
+    /// The record's build-time writer kind — `"source"`, `"transform"` or
+    /// `"inbound link"` — if it has one.
+    ///
+    /// Before `build()` this is read from the registrations; afterwards from
+    /// the kind frozen at clock binding, since spawning takes the source and
+    /// transform out of the record. Build validation guarantees at most one.
+    pub(crate) fn build_writer_kind(&self) -> Option<&'static str> {
+        self.build_writer.or_else(|| {
+            if self.has_producer() {
+                Some("source")
+            } else if self.has_transform() {
+                Some("transform")
+            } else if !self.inbound_connectors.is_empty() {
+                Some("inbound link")
+            } else {
+                None
+            }
+        })
+    }
+
+    /// A write handle for a writer taken after `build()` — `db.producer()`
+    /// and `db.produce()`.
+    ///
+    /// Refused when the record already has a build-time writer: the two
+    /// would race on the buffer as last-writer-wins, the same conflict
+    /// `build()` rejects between `.source()`, `.transform()` and
+    /// `.link_from()`. Runtime writers are not exclusive among themselves.
+    pub(crate) fn runtime_writer_handle(
+        &self,
+        record_key: &str,
+    ) -> crate::DbResult<Arc<dyn crate::buffer::WriteHandle<T>>>
+    where
+        T: Send + Clone + 'static,
+    {
+        if let Some(writer) = self.build_writer_kind() {
+            return Err(crate::DbError::InvalidOperation {
+                operation: "produce".to_string(),
+                reason: alloc::format!(
+                    "record '{record_key}' already has a {writer} writing it; \
+                     a second writer would race it as last-writer-wins"
+                ),
+            });
+        }
+        self.writer_handle()
+    }
+
     /// Returns a fresh `Arc<dyn WriteHandle<T>>` bound to this record's buffer
     /// and the instance clock. Used at build time by the spawn machinery to
     /// pre-resolve `Producer<T>` handles.
@@ -664,16 +717,17 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
     fn remote_write_codec(&self, operation: &str) -> crate::DbResult<RecordCodec<T>> {
         use crate::DbError;
 
-        if self.has_producer() || self.has_transform() {
+        if let Some(writer) = self.build_writer_kind() {
             report(RemoteWriteEvent::Rejected {
                 operation,
                 record_type: core::any::type_name::<T>(),
             });
 
             return Err(DbError::permission_denied(alloc::format!(
-                "Cannot set record '{}' - has active producer or transform. \
+                "Cannot set record '{}' - it already has a {writer} writing it. \
                  Use internal application logic instead. \
-                 Remote access can only set configuration records without producers.",
+                 Remote access can only set records without a source, \
+                 transform or inbound link.",
                 core::any::type_name::<T>()
             )));
         }
@@ -963,6 +1017,9 @@ impl<T: Send + Sync + 'static + Debug + Clone> AnyRecord for TypedRecord<T> {
     }
 
     fn bind_clock(&mut self, clock: Arc<dyn crate::clock::InstanceClock>) {
+        // Binding happens after validation and before any source or
+        // transform is taken for spawning: the last moment all are visible.
+        self.build_writer = self.build_writer_kind();
         self.clock = Some(clock);
     }
 
