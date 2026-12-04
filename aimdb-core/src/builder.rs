@@ -1269,7 +1269,9 @@ impl AimDb {
     /// Produces a value to a specific record by key.
     ///
     /// Uses O(1) key-based lookup to find the correct record. Sync + fallible —
-    /// only the lookup can fail; the buffer push itself is infallible.
+    /// the lookup can fail, and so can the write on a record that already has
+    /// a source, transform or inbound link (a second writer would race it);
+    /// the buffer push itself is infallible.
     ///
     /// For hot paths, prefer `db.producer(aimdb_core::Name::<T>::new(key))?` once and reuse the
     /// returned handle.
@@ -1286,8 +1288,9 @@ impl AimDb {
     {
         // Single write path via WriteHandle. For hot paths,
         // prefer `db.producer(aimdb_core::Name::<T>::new(key))` once and reuse the returned handle.
+        let key = key.as_ref();
         let typed_rec = self.inner.get_typed_record_by_key_raw::<T>(key)?;
-        typed_rec.writer_handle()?.push(value);
+        typed_rec.runtime_writer_handle(key)?.push(value);
         Ok(())
     }
 
@@ -1343,7 +1346,10 @@ impl AimDb {
 
     /// Creates a type-safe producer for a specific record by key
     ///
-    /// Returns a `Producer<T>` bound to a specific record key.
+    /// Returns a `Producer<T>` bound to a specific record key. Fails with
+    /// [`DbError::InvalidOperation`] if the record already has a source,
+    /// transform or inbound link: those are its writer, and a second one would
+    /// race it. Several runtime producers on one passive record are allowed.
     ///
     /// # Arguments
     /// * `key` - The record key (e.g., "sensor.temperature")
@@ -1366,7 +1372,9 @@ impl AimDb {
         // handle to the record's buffer/snapshot/metadata directly
         let key_str: alloc::string::String = key.into();
         let typed_rec = self.inner.get_typed_record_by_key_raw::<T>(&key_str)?;
-        Ok(crate::typed_api::Producer::new(typed_rec.writer_handle()?))
+        Ok(crate::typed_api::Producer::new(
+            typed_rec.runtime_writer_handle(&key_str)?,
+        ))
     }
 
     /// Creates a type-safe consumer for a specific record by key
