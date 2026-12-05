@@ -9,16 +9,16 @@
 # This list and `[advisories].ignore` in ../deny.toml differ on purpose:
 #
 # - `cargo audit` reads this one and scans all of Cargo.lock, so it also sees
-#   crates behind non-default features. `cargo deny check` resolves default
-#   features only (see .github/workflows/security.yml), so it never reaches the
-#   `embedded-tls` (rsa, crypto-bigint) or rumqttc TLS (rustls-webpki 0.102.8)
-#   graphs of aimdb-mqtt-connector. Those entries are only here.
-# - `cargo audit` only warns on unmaintained crates, so one needs no entry here
-#   to pass. chrono (RUSTSEC-2026-0543) and humantime (-0542) are listed only
-#   in ../deny.toml.
+#   crates behind non-default features. cargo-deny runs twice in
+#   .github/workflows/security.yml: `cargo deny check` with default features,
+#   and once more with the Zenoh connector's std features. Neither run reaches
+#   the `embedded-tls` (rsa, crypto-bigint) or rumqttc TLS (rustls-webpki
+#   0.102.8) graphs of aimdb-mqtt-connector. Those entries are only here.
+# - `cargo audit` only warns on unmaintained crates, so none is listed here.
+#   Their ignore entries are in ../deny.toml.
 #
-# An advisory that applies to both tools must be added to, and removed from,
-# BOTH files.
+# A vulnerability advisory that applies to both tools must be added to, and
+# removed from, BOTH files.
 ignore = [
     "RUSTSEC-2023-0071", # rsa timing sidechannel via embedded-tls; no fixed upgrade available
 
@@ -35,8 +35,6 @@ ignore = [
     # the device. Drop this as soon as an embedded-tls release moves off
     # elliptic-curve 0.13.
     "RUSTSEC-2026-0387", # crypto-bigint: timing variability in constant-time ops
-    "RUSTSEC-2026-0110", # bare-metal deprecated via cortex-m (embedded-only transitive)
-    "RUSTSEC-2026-0173", # proc-macro-error2 unmaintained; the crate is no longer in Cargo.lock
 
     # rustls-webpki 0.102.8, pulled by rumqttc 0.25.1 (latest) when the
     # `tokio-rustls` backend is selected. rumqttc pins `rustls-webpki =
@@ -57,7 +55,6 @@ ignore = [
     "RUSTSEC-2026-0099", # rustls-webpki: name constraints vs wildcard names
     "RUSTSEC-2026-0104", # rustls-webpki: panic in CRL parsing
     "RUSTSEC-2026-0382", # rustls-webpki: distrusted emSign intermediates (path verification; the patched 0.103.16 does it)
-    "RUSTSEC-2025-0134", # rustls-pemfile unmaintained (transitive via rumqttc and zenoh-link-commons)
 
     # lz4_flex 0.10.0, a required dependency of zenoh-transport 1.10.1 (the
     # latest zenoh). zenoh pins `lz4_flex = "0.10.0"`; the fixed versions are
@@ -74,7 +71,4 @@ ignore = [
     # Tracked upstream: eclipse-zenoh/zenoh#2589, bump in #2499. Drop this when
     # a zenoh release takes it.
     "RUSTSEC-2026-0041", # lz4_flex: uninitialized memory in decompression
-    "RUSTSEC-2024-0436", # paste unmaintained (via zenoh-keyexpr/token-cell)
-    "RUSTSEC-2026-0441", # pin-utils unmaintained, via hyper 1.8.1 (axum, reqwest); no safe upgrade, hyper itself depends on it
-    "RUSTSEC-2024-0449", # unsafe-libyaml unmaintained (via serde_yaml from zenoh-config; the connector builds Config in code, never from YAML)
 ]
