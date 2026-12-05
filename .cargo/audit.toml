@@ -5,6 +5,20 @@
 # Advisories to ignore (transitive dependencies we can't fix in the current
 # embedded and CLI dependency graph). These are tracked upstream and have no
 # viable replacement in the workspace today.
+#
+# This list and `[advisories].ignore` in ../deny.toml differ on purpose:
+#
+# - `cargo audit` reads this one and scans all of Cargo.lock, so it also sees
+#   crates behind non-default features. `cargo deny check` resolves default
+#   features only (see .github/workflows/security.yml), so it never reaches the
+#   `embedded-tls` (rsa, crypto-bigint) or rumqttc TLS (rustls-webpki 0.102.8)
+#   graphs of aimdb-mqtt-connector. Those entries are only here.
+# - `cargo audit` only warns on unmaintained crates, so one needs no entry here
+#   to pass. chrono (RUSTSEC-2026-0543) and humantime (-0542) are listed only
+#   in ../deny.toml.
+#
+# An advisory that applies to both tools must be added to, and removed from,
+# BOTH files.
 ignore = [
     "RUSTSEC-2023-0071", # rsa timing sidechannel via embedded-tls; no fixed upgrade available
 
@@ -22,7 +36,7 @@ ignore = [
     # elliptic-curve 0.13.
     "RUSTSEC-2026-0387", # crypto-bigint: timing variability in constant-time ops
     "RUSTSEC-2026-0110", # bare-metal deprecated via cortex-m (embedded-only transitive)
-    "RUSTSEC-2026-0173", # proc-macro-error2 unmaintained (transitive via defmt/tabled_derive)
+    "RUSTSEC-2026-0173", # proc-macro-error2 unmaintained; the crate is no longer in Cargo.lock
 
     # rustls-webpki 0.102.8, pulled by rumqttc 0.25.1 (latest) when the
     # `tokio-rustls` backend is selected. rumqttc pins `rustls-webpki =

@@ -26,9 +26,26 @@ version = 2
 yanked = "warn"
 # These transitive advisories are accepted for the current workspace because the
 # upstream dependency chain has no viable replacement path at the moment.
+#
+# This list and `ignore` in .cargo/audit.toml differ on purpose:
+#
+# - `cargo deny` reads this one and sees only the graph of the features it
+#   resolves: the defaults for `cargo deny check`, plus a second run for the
+#   Zenoh connector's std graph (see .github/workflows/security.yml).
+#   `cargo audit` scans all of Cargo.lock. So aimdb-mqtt-connector's
+#   `embedded-tls` (rsa, crypto-bigint) and rumqttc TLS (rustls-webpki 0.102.8)
+#   advisories are listed only in .cargo/audit.toml.
+# - `cargo audit` only warns on unmaintained crates, while `cargo deny` can fail
+#   on them, so chrono (RUSTSEC-2026-0543) is listed only here. By default it
+#   fails only for a direct dependency of a workspace crate (chrono is one).
+#   Other unmaintained entries, including humantime (-0542, also only here), may
+#   be reported as `advisory-not-detected`.
+#
+# An advisory that applies to both tools must be added to, and removed from,
+# BOTH files.
 ignore = [
     "RUSTSEC-2026-0110", # bare-metal deprecated via cortex-m (embedded-only transitive)
-    "RUSTSEC-2026-0173", # TEMP: proc-macro-error2 unmaintained (transitive via defmt-macros/tabled_derive)
+    "RUSTSEC-2026-0173", # proc-macro-error2 unmaintained; the crate is no longer in Cargo.lock
     "RUSTSEC-2024-0436", # paste unmaintained: proc-macro only, via zenoh-keyexpr/token-cell (zenoh connector)
     "RUSTSEC-2025-0134", # rustls-pemfile unmaintained (transitive via rumqttc and zenoh-link-commons)
     "RUSTSEC-2024-0449", # unsafe-libyaml unmaintained, via serde_yaml from zenoh-config (zenoh connector never parses YAML config) and aimdb-cli's optional yaml feature
