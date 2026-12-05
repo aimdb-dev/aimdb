@@ -36,7 +36,12 @@ std = ["connector", "aimdb-core/std", "knx-pico/std"]
 # where it expands, so without them this crate would emit nothing.
 tracing = ["aimdb-core/tracing"]
 log = ["aimdb-core/log"]
-defmt = ["dep:defmt", "defmt/ip_in_core", "aimdb-core/defmt", "knx-pico/defmt"]
+# Not `knx-pico/defmt`: knx-pico's error types carry a `std` backtrace that is
+# not `defmt::Format`, so its `std` and `defmt` features cannot be combined.
+# The connector formats no knx-pico type with defmt; firmware that wants
+# `GroupAddress`/`KnxError` as `defmt::Format` enables it on its own
+# `aimdb-knx-pico` dependency.
+defmt = ["dep:defmt", "defmt/ip_in_core", "aimdb-core/defmt"]
 
 [dependencies]
 defmt = { workspace = true, optional = true }

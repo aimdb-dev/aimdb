@@ -55,8 +55,8 @@ feature-check-host:
 	$(HACK) --each-feature $(HACK_HOST_PACKAGES)
 	@printf "$(YELLOW)  → Connector crates: every pair of features$(NC)\n"
 	$(HACK) --feature-powerset --depth 2 $(HACK_PAIRWISE_PACKAGES)
-	@printf "$(YELLOW)  → aimdb-knx-connector: std and defmt conflict in knx-pico$(NC)\n"
-	$(HACK) --feature-powerset --depth 2 --mutually-exclusive-features std,defmt -p aimdb-knx-connector
+	@printf "$(YELLOW)  → aimdb-knx-connector: every pair of features$(NC)\n"
+	$(HACK) --feature-powerset --depth 2 -p aimdb-knx-connector
 	@printf "$(YELLOW)  → aimdb-tokio-adapter: std-only, so --no-default-features is a compile_error!$(NC)\n"
 	$(HACK) --each-feature --exclude-no-default-features -p aimdb-tokio-adapter
 

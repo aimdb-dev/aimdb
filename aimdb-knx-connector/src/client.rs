@@ -81,7 +81,15 @@ where
     }
 
     fn forward(&mut self, addr: GroupAddress, payload: Vec<u8>) {
-        log_debug!("KNX telegram: {} ({} bytes)", addr, payload.len());
+        // The parts, not `addr` itself: `GroupAddress` is `defmt::Format` only
+        // with `knx-pico/defmt`, which conflicts with `knx-pico/std`.
+        log_debug!(
+            "KNX telegram: {}/{}/{} ({} bytes)",
+            addr.main(),
+            addr.middle(),
+            addr.sub(),
+            payload.len()
+        );
         let mut storage = [0u8; GROUP_ADDRESS_LEN];
         let mut topic = TopicBuf::new(&mut storage);
         if write!(topic, "{addr}").is_ok() {

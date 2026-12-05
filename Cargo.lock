@@ -238,7 +238,6 @@ version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f7879d031796bd86006fa0861de981e13a560f2f9ceb0e987f96cfd29d25a496"
 dependencies = [
- "defmt 1.2.0",
  "heapless",
 ]
 
