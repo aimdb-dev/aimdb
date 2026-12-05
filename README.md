@@ -18,7 +18,7 @@ AimDB is the data ingestion layer for distributed systems: typed contracts, safe
 </p>
 
 <p align="center">
-  <a href="https://aimdb.dev">Live demo</a> ·
+  <a href="https://aimdb.dev/demo">Live demo</a> ·
   <a href="#quick-start">Get started</a> ·
   <a href="#use-it-from-your-language">Python, C++, TypeScript</a> ·
   <a href="https://github.com/aimdb-dev/aimdb/discussions">Discussions</a>
@@ -41,10 +41,11 @@ AimDB makes that layer explicit, typed and versioned.
 | **Stable** | Every record has a typed contract. Producers and consumers can't disagree about the shape of the data. | `SchemaType`, compile-time checks |
 | **Evolvable** | Old and new nodes run side by side. The hub upgrades v1 payloads to v2 on arrival and can downgrade for older peers. | `migration_chain!`, works `no_std` |
 | **Centrally managed** | One shared contracts crate defines every record, key and link. The same CLI or AI client inspects and manages any node, from the cloud hub to an MCU on a serial port. | `RecordKey`, `aimdb` CLI, MCP server |
+| **Testable before hardware** | Each contract can generate realistic data for itself, so you can build the hub and dashboard before a single board ships. Dev-only: CI proves release builds contain none of it. | `Simulatable`, `.simulate()` |
 
-[![AimDB live demo](assets/demo.gif)](https://aimdb.dev)
+[![AimDB live demo](assets/demo.gif)](https://aimdb.dev/demo)
 
-> **[See it running](https://aimdb.dev):** live weather stations streaming typed contracts across MCU, edge and cloud.
+> **[Try it in a minute](https://aimdb.dev/demo):** send a reading from your phone, watch the hub migrate it, then switch the simulated fleet off and see only your device.
 
 ## See it in three steps
 
