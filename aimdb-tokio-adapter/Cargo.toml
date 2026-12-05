@@ -52,7 +52,7 @@ aimdb-core = { version = "3.0.0", path = "../aimdb-core", default-features = fal
 # Tokio async runtime
 tokio = { workspace = true, optional = true, features = [
     "time",
-    "rt-multi-thread",
+    "rt",              # Handle::try_current() for the clock; never forces a scheduler flavor
     "sync",            # For broadcast, watch, Mutex
 ] }
 
@@ -73,7 +73,7 @@ log = { workspace = true, features = ["std"] }
 # For async testing
 tokio-test = { workspace = true }
 # `test-util` for paused time (`start_paused`) in the clock tests.
-tokio = { workspace = true, features = ["test-util", "macros"] }
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
 futures = { workspace = true }
 
 # For drain integration tests
