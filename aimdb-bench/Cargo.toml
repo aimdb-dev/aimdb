@@ -157,6 +157,9 @@ portable-atomic = { version = "1.9", default-features = false, features = [
 # Linked only into the embassy bench binaries; the lib rlib does not need it.
 critical-section = { version = "1.1", features = ["std"] }
 
+# `#[tokio::test]` in src/remote_json.rs.
+tokio = { workspace = true, features = ["macros", "rt"] }
+
 # defmt logger / panic-handler + embassy-time driver stubs for the host bench
 defmt = { workspace = true }
 embassy-time-driver = "0.2.2"
