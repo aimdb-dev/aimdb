@@ -135,5 +135,5 @@ serde_json = { workspace = true }
 heapless = "0.9.1"
 # For async testing (`sync` covers tokio::sync::mpsc in tests/session_engine.rs,
 # which previously leaked in from the optional [dependencies] entry)
-tokio = { workspace = true, features = ["macros", "rt", "time", "sync"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time", "sync"] }
 futures = { version = "0.3", default-features = false, features = ["alloc"] }
