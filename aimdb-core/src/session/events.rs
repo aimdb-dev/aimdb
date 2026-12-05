@@ -1,7 +1,7 @@
 //! Internal operational events. Payloads are borrowed only for synchronous reporting.
 //! Logging policy lives here; metrics and public observation remain separate decisions.
 
-use super::{AuthError, CodecError, FrameFault, TransportError};
+use super::{AuthError, CodecError, FrameFault, RpcError, TransportError};
 
 /// `tracing`/`log` targets: the module that raises each event, as before
 /// logging moved here, so per-module target filters keep matching.
@@ -33,6 +33,10 @@ pub(crate) enum SessionEvent<'a> {
         id: &'a str,
         topic: &'a str,
         error: &'a CodecError,
+    },
+    WriteRefused {
+        topic: &'a str,
+        error: &'a RpcError,
     },
     AcceptFailed {
         error: TransportError,
@@ -104,6 +108,14 @@ pub(crate) fn report(event: SessionEvent<'_>) {
                 target: target::SERVER,
                 "snapshot encode failed, skipping: sub={} topic={} err={:?}",
                 id,
+                topic,
+                error
+            )
+        }
+        SessionEvent::WriteRefused { topic, error } => {
+            log_warn!(
+                target: target::SERVER,
+                "write to '{}' refused: {:?}",
                 topic,
                 error
             )
