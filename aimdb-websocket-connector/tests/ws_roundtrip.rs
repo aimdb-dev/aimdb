@@ -7,6 +7,10 @@
 //!   server (`link_to("ws-client://cfg")` → `Write` → server `link_from("ws://cfg")`).
 //! - **server → client**: updating the server's `tele` record streams it back
 //!   (`link_to("ws://tele")` broadcast → client subscription → client `tele`).
+//!
+//! Needs both halves (`server` + `client`); compiles away otherwise.
+
+#![cfg(all(feature = "server", feature = "client"))]
 
 use std::net::SocketAddr;
 use std::sync::Arc;

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- **No longer forces Tokio's multi-thread scheduler.** The `tokio`
+  dependency now enables `rt` instead of `rt-multi-thread`: the adapter only
+  needs `Handle::try_current()`, `time` and `sync`, and runs on either runtime
+  flavor. Applications using `#[tokio::main]` without
+  `flavor = "current_thread"`, or `Runtime::new()`, that relied on the adapter
+  to supply `rt-multi-thread` must now enable it themselves, e.g.
+  `tokio = { version = "1", features = ["macros", "rt-multi-thread"] }` (or
+  `full`). Current-thread users no longer compile the multi-thread scheduler.
+
 ### Fixed
 
 - **Builds without `tokio-runtime`.** `std`, `log` or `tracing` without
