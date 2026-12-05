@@ -35,7 +35,7 @@ futures = "0.3"
 clap = { workspace = true, features = ["cargo"] }
 
 # Async runtime (must match AimDB runtime)
-tokio = { version = "1", features = [
+tokio = { workspace = true, features = [
     "net",
     "io-util",
     "rt-multi-thread",

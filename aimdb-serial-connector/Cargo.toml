@@ -94,7 +94,7 @@ defmt = { workspace = true, optional = true }
 # compile against a std `aimdb-core`.)
 embassy-time-driver = "0.2.2"
 defmt = { workspace = true }
-tokio = { version = "1", features = [
+tokio = { workspace = true, features = [
     "rt-multi-thread",
     "macros",
     "time",

@@ -38,7 +38,7 @@ aimdb-client = { version = "0.8.0", path = "../../aimdb-client", features = [
 ] }
 
 # Async runtime
-tokio = { version = "1.48", features = [
+tokio = { workspace = true, features = [
     "io-std",
     "macros",
     "rt-multi-thread",

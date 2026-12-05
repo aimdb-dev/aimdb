@@ -68,7 +68,7 @@ embassy-net-driver-channel = { version = "0.4.0", optional = true }
 critical-section = { version = "1.1", features = ["std"], optional = true }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util", "net"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "io-util", "net"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # The Embassy loopback smoke expands `host_test_stubs!()` (no-op defmt logger +

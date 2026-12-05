@@ -35,7 +35,7 @@ aimdb-core = { version = "3.0.0", path = "../aimdb-core", default-features = fal
 aimdb-data-contracts = { version = "0.3.0", path = "../aimdb-data-contracts", default-features = false }
 
 # Async runtime
-tokio = { version = "1", features = [
+tokio = { workspace = true, features = [
     "rt",
     "sync",
     "macros",
@@ -64,7 +64,7 @@ futures-util = { version = "0.3", default-features = false, features = [
 tracing = { workspace = true, features = ["std"], optional = true }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["full", "test-util"] }
+tokio = { workspace = true, features = ["full", "test-util"] }
 tokio-tungstenite = "0.29"
 aimdb-tokio-adapter = { path = "../aimdb-tokio-adapter" }
 # `tests/inline_envelope_refused.rs`: a versioned contract on a `ws-client://` link.
