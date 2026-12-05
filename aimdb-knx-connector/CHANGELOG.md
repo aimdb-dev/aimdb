@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`std` and `defmt` together.** Both features forward to `aimdb-knx-pico`,
+  whose error types failed to compile with both on (a `std` backtrace that is
+  not `defmt::Format`), which also broke `--all-features` and so the docs.rs
+  build. Requires `aimdb-knx-pico` 0.3.2, where they build together.
+
 ### Removed (breaking)
 
 - **The deprecated `tokio-runtime`, `embassy-runtime` and

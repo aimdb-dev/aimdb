@@ -45,7 +45,7 @@ aimdb-core = { version = "3.0.0", path = "../aimdb-core", default-features = fal
 # aimdb-dev fork: upstream 0.3.0 panics on an npdu_length=1 telegram. A patch
 # won't do — patches aren't published, so dependants resolve back to upstream.
 # Keyed `knx-pico` to keep imports and feature references unchanged.
-knx-pico = { package = "aimdb-knx-pico", version = "0.3.1", default-features = false }
+knx-pico = { package = "aimdb-knx-pico", version = "0.3.2", default-features = false }
 
 # Executor-independent, despite the name: it pulls no executor and builds on
 # std, so one select serves every runtime. Its `[dependencies]` is empty bar
