@@ -61,7 +61,7 @@ futures-util = { version = "0.3", default-features = false, features = [
 ] }
 
 # Observability
-tracing = { version = "0.1", optional = true }
+tracing = { workspace = true, features = ["std"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }

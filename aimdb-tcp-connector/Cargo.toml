@@ -78,7 +78,7 @@ futures = { workspace = true }
 defmt = { workspace = true }
 embassy-time-driver = "0.2.2"
 # `StaticConfigV4.dns_servers` is a heapless 0.9 `Vec` (embassy-net's version).
-heapless = "0.9"
+heapless = { workspace = true }
 
 [[example]]
 name = "tcp_demo"
