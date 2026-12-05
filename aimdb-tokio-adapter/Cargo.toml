@@ -67,7 +67,7 @@ tokio-util = { version = "0.7", optional = true, default-features = false }
 embedded-io-async = { workspace = true, optional = true, features = ["std"] }
 
 # `RuntimeOps::log` forwards to the `log` facade; the binary picks the backend.
-log = "0.4"
+log = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 # For async testing

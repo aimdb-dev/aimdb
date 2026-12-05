@@ -56,8 +56,8 @@ futures = { version = "0.3", default-features = false, features = ["alloc"] }
 aimdb-tokio-adapter = { version = "0.8.0", path = "../aimdb-tokio-adapter" }
 
 # Error handling
-anyhow = "1"
-thiserror = "2"
+anyhow = { workspace = true }
+thiserror = { workspace = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
