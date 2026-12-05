@@ -234,10 +234,11 @@ dependencies = [
 
 [[package]]
 name = "aimdb-knx-pico"
-version = "0.3.1"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7879d031796bd86006fa0861de981e13a560f2f9ceb0e987f96cfd29d25a496"
+checksum = "2af9ff9f83475d019d62615b9b243c40c57d730bb33abd56ba0c2c5f3b190a40"
 dependencies = [
+ "defmt 1.2.0",
  "heapless",
 ]
 

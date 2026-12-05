@@ -7,15 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed (breaking)
+### Fixed
 
-- **`defmt` no longer enables `knx-pico/defmt`.** knx-pico's error types
-  carry a `std` backtrace that is not `defmt::Format`, so `std` and `defmt`
-  together (and `--all-features`, which docs.rs uses) failed to compile in
-  knx-pico. The connector formats no knx-pico type with defmt any more. If your
-  firmware formats `GroupAddress` or `KnxError` with defmt, enable it on your
-  own dependency: `aimdb-knx-pico = { version = "0.3.1", default-features =
-  false, features = ["defmt"] }`.
+- **`std` and `defmt` together.** Both features forward to `aimdb-knx-pico`,
+  whose error types failed to compile with both on (a `std` backtrace that is
+  not `defmt::Format`), which also broke `--all-features` and so the docs.rs
+  build. Requires `aimdb-knx-pico` 0.3.2, where they build together.
 
 ### Removed (breaking)
 
