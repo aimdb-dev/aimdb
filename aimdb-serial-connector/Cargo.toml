@@ -101,7 +101,7 @@ tokio = { workspace = true, features = [
     "io-util",
 ] }
 futures = { workspace = true }
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive", "alloc"] }
 serde_json = { workspace = true }
 # The section encoder, for the instance.info bounds test.
 aimdb-build-info = { path = "../aimdb-build-info", features = ["build"] }

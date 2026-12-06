@@ -201,7 +201,7 @@ embassy-time-driver = "0.2.2"
 # The loopback harness must supply the defmt symbols smoltcp references.
 defmt = { workspace = true }
 tokio-test = "0.4"
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive", "alloc"] }
 aimdb-data-contracts = { path = "../aimdb-data-contracts", default-features = false, features = [
     "linkable-postcard",
     "migratable",

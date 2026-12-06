@@ -69,7 +69,7 @@ critical-section = { version = "1.1", features = ["std"], optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "io-util", "net"] }
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive", "alloc"] }
 serde_json = { workspace = true }
 # The Embassy loopback smoke expands `host_test_stubs!()` (no-op defmt logger +
 # host time driver) and drives the stack with `futures::executor::block_on`; the
