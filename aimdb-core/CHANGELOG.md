@@ -7,12 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- AimX client links over UDS, TCP and serial now deliver records with a top-level
-  `value` field. When upgrading a sending instance, remove any manual
-  `{"value": <record>}` wrapper from its link serializer. The connector adds it.
-
 ### Breaking — typed record keys (design 063)
 
 - Add TypedName, TypedKey and Name. Record registration, handles, direct reads/writes, transforms and joins infer payloads from declarations. Remove bare-string typed access and public schema setters.
@@ -45,6 +39,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (wire)
 
+- **A `write` frame's payload is the record value, never unwrapped (#529).**
+  The AimX server took a top-level `value` field as a `{"value": …}` wrapper,
+  so a record type with a field named `value` lost every write that arrived
+  unwrapped, such as every outbound record link over UDS, serial or TCP
+  (`link_to("uds://…")`). The payload is now decoded as the record itself, as
+  design 047 specifies and the WebSocket connector already does. Link
+  serializers emit the record itself, including any field named `value`; when
+  upgrading a sender that added a manual `{"value": <record>}` wrapper in its
+  serializer, remove it. A client that still wraps the value has its writes
+  refused (`invalid_value`) unless the record's own type matches the wrapper;
+  `aimdb-client` stops wrapping in the same release.
 - **`record.get` is a single, non-destructive read (#444).** It returns the
   buffer's own snapshot (`SingleLatest`, `Mailbox`) and never touches the
   connection's drain cursor, so only `record.drain` advances it. The fallback

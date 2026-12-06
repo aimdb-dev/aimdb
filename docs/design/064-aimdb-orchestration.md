@@ -385,11 +385,11 @@ repeats as harmless.
   snapshot alone cannot establish whether a physical action occurred.
 - A mode read is a snapshot. It gates; it never proves that a transition
   happened or that a peer has seen it (§2.4).
-- AimX client links over UDS, TCP and serial wrap the serialized record
-  as `{"value": <record>}` (#529, §6.1). Link serializers emit the record
-  itself, including any field named `value`. When upgrading a sender that
-  added the prototype's wrapper in its serializer, remove that extra
-  wrapper.
+- The AimX server takes a `write` payload as the record itself and never
+  unwraps it (#529, §6.1), so a linked type with a field named `value`
+  arrives unchanged. Link serializers emit the record itself. When
+  upgrading a sender that added the prototype's `{"value": …}` wrapper in
+  its serializer, remove it.
 - Until #530 is fixed (§6.1): producer handles taken after `build()`
   bypass the writer check, so a record with a `.source()` still hands out
   a producer.
@@ -408,7 +408,7 @@ orchestration. None of them encodes modes, phases or policy.
 | Writers checked after `build()` | none (fix) | `db.producer()`, `db.produce()` and remote writes on a record with a `.source()` or transform fail. | A second writer racing a source unnoticed | #530 (PR #533) |
 | Single writer | Registrar `.single_writer()` | Build fails if the record has more than one writer among `.source()`, transform output, inbound link and remote write access. `AimDb::producer` on such a record fails if any writer exists or a producer was already handed out. | "One writer" as a code-review rule | #550 (after #530) |
 | Conflicting declaration | none (build check) | Declaring a record twice with the same type and the same buffer configuration stays accepted. A different buffer configuration fails `build()`, as a different type already does (063 §5.5). | Declaration order silently deciding the buffer | #551 |
-| Linked `value` field | none (fix) | An outbound link wraps every payload as `{"value": …}`, so a type with a field named `value` arrives unchanged. | Wrapping or renaming fields by hand | #529 (PR #531) |
+| Linked `value` field | none (fix) | The AimX server takes a `write` payload as the record itself and never unwraps it (design 047), so a type with a field named `value` arrives unchanged. | Wrapping or renaming fields by hand | #529 (PR #522) |
 
 ### 6.2 Implemented in phase 1
 

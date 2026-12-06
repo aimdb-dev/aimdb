@@ -562,24 +562,6 @@ pub trait EnvelopeCodec: Send + Sync {
     /// (client writes a request). The dual of [`decode`](EnvelopeCodec::decode).
     fn encode_inbound(&self, msg: Inbound, out: &mut Vec<u8>) -> Result<(), CodecError>;
 
-    /// Encode a linked record for a remote record endpoint. By default the
-    /// serialized record is the write payload. AimX record endpoints expect a
-    /// `{"value": <record>}` payload.
-    fn encode_record_write(
-        &self,
-        topic: String,
-        record: Payload,
-        out: &mut Vec<u8>,
-    ) -> Result<(), CodecError> {
-        self.encode_inbound(
-            Inbound::Write {
-                topic,
-                payload: record,
-            },
-            out,
-        )
-    }
-
     /// Decode one frame into a logical [`Outbound`] message (client reads a
     /// reply/event). The dual of [`encode`](EnvelopeCodec::encode); the result
     /// borrows the frame (`Outbound`'s `sub`/`topic` are `&str` slices into it).
