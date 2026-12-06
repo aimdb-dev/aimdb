@@ -17,9 +17,9 @@ default = ["alloc"]
 alloc = ["serde/alloc"]
 
 [dependencies]
-serde = { version = "1.0", default-features = false }
+serde = { workspace = true }
 
 [dev-dependencies]
-serde = { version = "1.0", features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
 # Reference encoder: byte-for-byte oracle for the little-endian output.
 hiroz-cdr = "0.2"

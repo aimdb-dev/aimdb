@@ -34,8 +34,8 @@ tokio = { workspace = true, features = ["full"] }
 futures = "0.3"
 tracing = { workspace = true, features = ["std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["std"] }
 
 [build-dependencies]
 aimdb-build-info = { path = "../../aimdb-build-info", features = ["build"] }

@@ -45,8 +45,8 @@ aimdb-tcp-connector = { version = "0.2.0", path = "../aimdb-tcp-connector", defa
 ], optional = true }
 
 # Serialization
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["std"] }
 
 # Async runtime (must match AimDB runtime)
 tokio = { workspace = true, features = ["net", "io-util", "macros", "fs", "rt", "time"] }
