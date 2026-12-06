@@ -8,7 +8,7 @@ description = "Shared business logic for MQTT demos - runs on MCU, edge, and clo
 
 [features]
 default = []
-std = ["aimdb-core/std", "aimdb-data-contracts/std", "serde/std"]
+std = ["aimdb-core/std", "serde/std"]
 # Embassy-specific features (no_std)
 defmt = ["dep:defmt"]
 

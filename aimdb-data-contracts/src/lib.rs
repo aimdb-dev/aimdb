@@ -37,9 +37,11 @@
 //! impl Streamable for MyCustomSensor {}
 //! ```
 
-#![cfg_attr(not(feature = "std"), no_std)]
+#![no_std]
 
-#[cfg(feature = "std")]
+// No `std` feature: the crate is no_std by design. Only the test harness and
+// the dev-tier `lock` check (file I/O, env vars) link std.
+#[cfg(any(test, feature = "lock"))]
 extern crate std;
 
 extern crate alloc;

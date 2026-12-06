@@ -55,8 +55,14 @@
 //! although JSON and postcard write both the same. That can report a change
 //! that is not one, never miss one.
 
+// The crate is `no_std`; this dev-tier module links std (see lib.rs).
 use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -350,6 +356,7 @@ fn write_fields<'a>(
 mod tests {
     use super::*;
     use serde::Deserialize;
+    use std::boxed::Box;
     use std::collections::BTreeMap;
 
     fn shape<T: Serialize + DeserializeOwned>() -> Result<String, String> {

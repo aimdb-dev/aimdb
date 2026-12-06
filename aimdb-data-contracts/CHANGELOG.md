@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking — no `std` feature
+
+- **The `std` feature is removed; the crate is always `no_std`.** The default feature set is now `["alloc"]` (was `["std"]`). A crate that enables `aimdb-data-contracts/std` must drop it. If your contract types use std collections such as `HashMap`, turn on `std` in your own `serde` dependency. This crate no longer does it for you.
+- `RosNameError` implements `core::error::Error` in every build (before: only with `std`).
+- The JSON codec's `encode_payload_append` encodes through `serde_json::to_vec` everywhere. It still allocates no extra copy when the output buffer is empty, as with `encode_payload_owned`. Appending after existing bytes copies once.
+- `lock` now brings in std for itself and needs only `alloc`.
+
 ### Breaking — typed record keys (design 063)
 
 - Add Key<T>; contract identity comes from SchemaType. Link and observation helpers require the schema declared by the key: `publish`, `subscribe`, `linked_to`, `linked_from`, their `_with` forms and `observe` do not compile on a record declared with `Name<T>` or `payload = T`. `publish` / `subscribe` return `ContractOutboundLink` / `ContractInboundLink`. `LinkableRegistrarExt`, `LinkCodecRegistrarExt` and `ObservableRegistrarExt` take the registrar's schema state as a third parameter and return `&mut Self`.

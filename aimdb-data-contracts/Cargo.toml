@@ -12,9 +12,8 @@ keywords = ["aimdb", "iot", "edge", "schema", "contracts"]
 categories = ["embedded", "no-std"]
 
 [features]
-default = ["std"]
+default = ["alloc"]
 alloc = ["serde/alloc"]
-std = ["alloc", "serde/std", "serde_json?/std"]
 # Format-neutral connector contract plus registrar verbs. Concrete codecs live
 # at the application/codegen edge, so Postcard/custom builds stay JSON-free.
 linkable = ["alloc", "aimdb-core"]
@@ -42,7 +41,7 @@ settable = []
 # `aimdb.lock` check that `catalog!` generates for the crate's own tests:
 # traces each contract's wire shape through serde and compares its hash
 # with the committed lock. Never reaches a firmware build (resolver 2).
-lock = ["std", "dep:serde-reflection", "dep:sha2", "dep:toml"]
+lock = ["alloc", "dep:serde-reflection", "dep:sha2", "dep:toml"]
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
@@ -83,5 +82,5 @@ default-features = false
 # not optional ones.
 aimdb-core = { path = "../aimdb-core", default-features = false, features = ["alloc", "remote"] }
 futures = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["std"] }
 trybuild = "1.0"
