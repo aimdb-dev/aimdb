@@ -138,15 +138,16 @@ impl PayloadEncoder for crate::link_codecs::Json {
         value: &T,
         out: &mut Vec<u8>,
     ) -> Result<(), SerializeError> {
-        // `io::Write` for `Vec` needs std; no_std + alloc copies once.
-        #[cfg(feature = "std")]
-        return serde_json::to_writer(out, value).map_err(|_| SerializeError::InvalidData);
-        #[cfg(not(feature = "std"))]
-        {
-            let encoded = serde_json::to_vec(value).map_err(|_| SerializeError::InvalidData)?;
+        // `serde_json::to_writer` needs `io::Write` (std), so encode to a
+        // fresh `Vec`. Into an empty buffer, take that `Vec` as is; only
+        // appending to existing bytes costs a copy.
+        let encoded = serde_json::to_vec(value).map_err(|_| SerializeError::InvalidData)?;
+        if out.is_empty() {
+            *out = encoded;
+        } else {
             out.extend_from_slice(&encoded);
-            Ok(())
         }
+        Ok(())
     }
 
     fn encode_payload<T: serde::Serialize>(
