@@ -18,7 +18,7 @@ aimdb-data-contracts = { path = "../../aimdb-data-contracts", default-features =
     "linkable-json",
     "migratable",
 ] }
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive", "alloc"] }
 serde_json = { workspace = true }
 rand = { version = "0.10.1", default-features = false, optional = true }
 

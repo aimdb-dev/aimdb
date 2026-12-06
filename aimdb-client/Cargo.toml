@@ -45,21 +45,21 @@ aimdb-tcp-connector = { version = "0.2.0", path = "../aimdb-tcp-connector", defa
 ], optional = true }
 
 # Serialization
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["std"] }
 
 # Async runtime (must match AimDB runtime)
-tokio = { version = "1", features = ["net", "io-util", "macros", "fs", "time"] }
+tokio = { workspace = true, features = ["net", "io-util", "macros", "fs", "rt", "time"] }
 futures = { version = "0.3", default-features = false, features = ["alloc"] }
 # Supplies the `TimeOps` clock the engine-based client hands to `run_client`
 # (reconnect backoff / keepalive). This client always drives the engine on tokio.
 aimdb-tokio-adapter = { version = "0.8.0", path = "../aimdb-tokio-adapter" }
 
 # Error handling
-anyhow = "1"
-thiserror = "2"
+anyhow = { workspace = true }
+thiserror = { workspace = true }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 tokio-test = "0.4"
 tempfile = "3"

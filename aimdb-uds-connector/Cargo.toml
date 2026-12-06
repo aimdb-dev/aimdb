@@ -27,15 +27,15 @@ aimdb-core = { version = "3.0.0", path = "../aimdb-core", features = [
     "std",
     "connector-session",
 ] }
-tokio = { version = "1", features = ["net", "io-util"] }
+tokio = { workspace = true, features = ["net", "io-util"] }
 
 
 [dev-dependencies]
 aimdb-tokio-adapter = { path = "../aimdb-tokio-adapter" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 # For the crate-level doc example (a mirrored record needs a JSON shape)
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0" 
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["std"] }
 # `tests/linked_write_value_field.rs`: a socket path per test.
 tempfile = "3"
 # `tests/inline_envelope_refused.rs`: a versioned contract on a `uds://` link.

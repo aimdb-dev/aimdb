@@ -115,7 +115,7 @@ aimdb-embassy-adapter = { path = "../aimdb-embassy-adapter", default-features = 
 tokio = { workspace = true, optional = true }
 
 # JSON output for baseline snapshots
-serde = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["derive", "alloc"] }
 serde_json = { workspace = true, optional = true }
 
 # migration_chain! for the b0_alloc_migration bench — std-gated like
@@ -156,6 +156,9 @@ portable-atomic = { version = "1.9", default-features = false, features = [
 # `critical-section` host impl for embassy-sync's `CriticalSectionRawMutex`.
 # Linked only into the embassy bench binaries; the lib rlib does not need it.
 critical-section = { version = "1.1", features = ["std"] }
+
+# `#[tokio::test]` in src/remote_json.rs.
+tokio = { workspace = true, features = ["macros", "rt"] }
 
 # defmt logger / panic-handler + embassy-time driver stubs for the host bench
 defmt = { workspace = true }

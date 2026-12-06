@@ -23,8 +23,8 @@ aimdb-sync = { path = "../../aimdb-sync", features = ["tracing"] }
 tokio = { workspace = true, features = ["full"] }
 
 # For tracing
-tracing = { version = "0.1", default-features = false }
+tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Serialization
-serde = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive", "alloc"] }

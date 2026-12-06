@@ -18,9 +18,11 @@ mod shape;
 
 pub use shape::{helper, Helper};
 
+// The crate is `no_std`; this dev-tier module links std (see lib.rs).
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
+use std::{format, string::String, vec::Vec};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -279,6 +281,7 @@ pub(crate) fn quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::vec;
 
     fn traced(name: &'static str, version: u32, shape: &str) -> Traced {
         Traced {

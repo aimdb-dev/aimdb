@@ -16,8 +16,7 @@
 //!   `record.drain`'s lazy per-record cursors (`drain_readers`).
 //!
 //! Param shapes follow the client ([`aimdb_client::AimxConnection`]):
-//! `record.get`/`record.set` take `{name[, value]}`; a `write` frame's payload
-//! is the record value itself, unwrapped.
+//! `record.get`/`record.set` take `{name[, value]}`, `write` takes `{value}`.
 
 use crate::session::events::{report, SessionEvent};
 
@@ -161,12 +160,10 @@ impl Session for AimxSession {
     ) -> BoxFut<'a, Result<(), RpcError>> {
         Box::pin(async move {
             self.ensure_writable(topic)?;
-            // The payload is the record value, verbatim: `{"t":"write",
-            // "topic":T,"payload":V}` (design 047). It is never unwrapped: a
-            // record whose type has a `value` field would be mistaken for a
-            // wrapper and refused.
-            let value: Value =
-                serde_json::from_slice(&payload).map_err(|_| RpcError::InvalidValue)?;
+            // The v2 client wraps the value as `{"value": <v>}`; fall back to the
+            // whole payload if the wrapper is absent.
+            let v: Value = serde_json::from_slice(&payload).unwrap_or(Value::Null);
+            let value = v.get("value").cloned().unwrap_or(v);
             // Routes through the producer/arbiter path — single-writer-per-key
             // stays enforced inside `set_record_from_json`.
             self.db

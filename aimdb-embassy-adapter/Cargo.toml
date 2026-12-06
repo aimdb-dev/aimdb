@@ -96,7 +96,7 @@ embassy-net = { workspace = true, features = [
 embassy-net-driver-channel = "0.4.0"
 
 # For testing on embedded targets
-heapless = "0.9.1"
+heapless = { workspace = true }
 
 # Utilities for async testing
 futures = "0.3"

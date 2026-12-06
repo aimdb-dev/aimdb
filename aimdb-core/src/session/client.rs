@@ -151,6 +151,14 @@ pub struct ClientHandle {
     inline_envelopes: bool,
 }
 
+/// A topic consumes the caller's payload directly. A record endpoint expects
+/// the codec's record-write envelope.
+#[derive(Clone, Copy)]
+pub(super) enum WriteTarget {
+    Topic,
+    Record,
+}
+
 /// Commands the [`ClientHandle`] funnels to the engine. The caller allocates the
 /// correlation `id`; the engine owns the demux maps keyed by it.
 enum ClientCmd {
@@ -163,15 +171,14 @@ enum ClientCmd {
     /// The caller abandoned call `id` (its future was dropped). Frees the
     /// pending-call entry immediately, without waiting for a reply that may
     /// never come.
-    CancelCall {
-        id: u64,
-    },
+    CancelCall { id: u64 },
     Subscribe {
         id: u64,
         topic: String,
         events: Sender<Result<SubUpdate, RpcError>>,
     },
     Write {
+        target: WriteTarget,
         topic: String,
         payload: Payload,
     },
@@ -334,6 +341,7 @@ impl ClientHandle {
     /// Fire-and-forget write to a remote topic (no reply).
     pub fn write(&self, topic: impl Into<String>, payload: Payload) -> Result<(), RpcError> {
         self.enqueue(ClientCmd::Write {
+            target: WriteTarget::Topic,
             topic: topic.into(),
             payload,
         })
@@ -899,13 +907,21 @@ where
                             return Ended::Disconnected;
                         }
                     }
-                    ClientCmd::Write { topic, payload } => {
+                    ClientCmd::Write {
+                        target,
+                        topic,
+                        payload,
+                    } => {
                         out.clear();
-                        let sent = codec
-                            .encode_inbound(Inbound::Write { topic, payload }, &mut out)
-                            .is_ok()
-                            && conn.send(&out).await.is_ok();
-                        if !sent {
+                        let encoded = match target {
+                            WriteTarget::Topic => {
+                                codec.encode_inbound(Inbound::Write { topic, payload }, &mut out)
+                            }
+                            WriteTarget::Record => {
+                                codec.encode_record_write(topic, payload, &mut out)
+                            }
+                        };
+                        if encoded.is_err() || conn.send(&out).await.is_err() {
                             return Ended::Disconnected;
                         }
                     }
@@ -918,7 +934,12 @@ where
 /// Mirror records between a local [`AimDb`] and a remote peer over a running
 /// [`run_client`] engine — the connector-link half of the client capability.
 ///
-/// For the given connector `scheme` (e.g. `"aimx"`):
+/// This pump forwards the serializer's payload to a remote topic, as used by
+/// the WebSocket server's inbound routes. For AimX remote record writes over
+/// UDS, TCP or serial, [`SessionClientConnector`](super::SessionClientConnector)
+/// applies the codec's record-write envelope.
+///
+/// For the given connector `scheme`:
 /// - **outbound** routes ([`OutboundRoutes`](crate::OutboundRoutes)) stream
 ///   local record updates to the remote via [`ClientHandle::write`], all from
 ///   one task;
@@ -948,6 +969,16 @@ pub fn pump_client(
     inbound: crate::InboundDispatch,
     handle: &ClientHandle,
 ) -> crate::DbResult<Vec<BoxFut<'static, ()>>> {
+    pump_client_to(db, scheme, inbound, handle, WriteTarget::Topic)
+}
+
+pub(super) fn pump_client_to(
+    db: &AimDb,
+    scheme: &str,
+    inbound: crate::InboundDispatch,
+    handle: &ClientHandle,
+    target: WriteTarget,
+) -> crate::DbResult<Vec<BoxFut<'static, ()>>> {
     let mut pumps: Vec<BoxFut<'static, ()>> = Vec::new();
 
     // --- outbound: local record updates -> remote `write`, one task --------
@@ -968,7 +999,14 @@ pub fn pump_client(
                     crate::OutboundPayload::Borrowed(bytes) => Payload::from(bytes),
                     crate::OutboundPayload::Owned(bytes) => Payload::from(bytes),
                 };
-                if handle.write(msg.topic, payload).is_err() {
+                if handle
+                    .enqueue(ClientCmd::Write {
+                        target,
+                        topic: msg.topic.into(),
+                        payload,
+                    })
+                    .is_err()
+                {
                     break; // engine stopped — all handles dropped
                 }
             }

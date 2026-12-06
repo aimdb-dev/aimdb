@@ -74,10 +74,13 @@ categories = ["database-implementations", "embedded", "asynchronous"]
 
 [workspace.dependencies]
 # Core async runtime
-tokio = { version = "1.49", default-features = false, features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.49", default-features = false }
 
-# Serialization (no_std compatible by default)
-serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+# Serialization. Keep this entry featureless: inherited features can only be
+# added, never removed, so anything listed here (e.g. `alloc`) would be forced
+# on every crate, including the no-alloc builds of aimdb-cdr and
+# aimdb-data-contracts. Each crate enables `derive`/`alloc`/`std` itself.
+serde = { version = "1.0", default-features = false }
 
 # Error handling
 thiserror = "2.0.16"

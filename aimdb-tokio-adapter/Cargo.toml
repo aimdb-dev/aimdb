@@ -52,7 +52,7 @@ aimdb-core = { version = "3.0.0", path = "../aimdb-core", default-features = fal
 # Tokio async runtime
 tokio = { workspace = true, optional = true, features = [
     "time",
-    "rt-multi-thread",
+    "rt",              # Handle::try_current() for the clock; never forces a scheduler flavor
     "sync",            # For broadcast, watch, Mutex
 ] }
 
@@ -67,21 +67,21 @@ tokio-util = { version = "0.7", optional = true, default-features = false }
 embedded-io-async = { workspace = true, optional = true, features = ["std"] }
 
 # `RuntimeOps::log` forwards to the `log` facade; the binary picks the backend.
-log = "0.4"
+log = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 # For async testing
 tokio-test = { workspace = true }
 # `test-util` for paused time (`start_paused`) in the clock tests.
-tokio = { workspace = true, features = ["test-util", "macros"] }
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
 futures = { workspace = true }
 
 # For drain integration tests
 aimdb-client = { path = "../aimdb-client" }
 # Stands up the AimX UDS server (`UdsServer`) the drain tests connect to.
 aimdb-uds-connector = { path = "../aimdb-uds-connector" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["std"] }
 
 # `aimdb-core`'s log macros carry a `#[cfg(feature = "defmt")]` arm that
 # expands here; this crate never builds with defmt, so it only names it.

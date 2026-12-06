@@ -94,14 +94,14 @@ defmt = { workspace = true, optional = true }
 # compile against a std `aimdb-core`.)
 embassy-time-driver = "0.2.2"
 defmt = { workspace = true }
-tokio = { version = "1", features = [
+tokio = { workspace = true, features = [
     "rt-multi-thread",
     "macros",
     "time",
     "io-util",
 ] }
 futures = { workspace = true }
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive", "alloc"] }
 serde_json = { workspace = true }
 # The section encoder, for the instance.info bounds test.
 aimdb-build-info = { path = "../aimdb-build-info", features = ["build"] }

@@ -85,8 +85,7 @@ impl fmt::Display for RosNameError {
     }
 }
 
-#[cfg(feature = "std")]
-impl std::error::Error for RosNameError {}
+impl core::error::Error for RosNameError {}
 
 /// Name and hash checks for [`RosMessage`] implementations.
 pub mod ros2 {

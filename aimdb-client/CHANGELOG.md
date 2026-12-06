@@ -21,13 +21,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **`write_record` sends the value unwrapped (wire).** It sent
-  `{"value": <value>}`, which the server unwrapped by guessing; the guess lost
-  every write of a record type with a field named `value`. The payload is now
-  the value itself, like every other write. Against a server from before this
-  release, a type with a `value` field is still refused; use `set_record`
-  there.
-
 - **A rejected `set_record` value is `invalid_value` (#454).** A value the
   record's type cannot decode now fails with `ServerError { code:
   "invalid_value" }` instead of `internal: engine/transport failure`.

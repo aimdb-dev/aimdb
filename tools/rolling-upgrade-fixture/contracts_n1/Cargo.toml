@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 aimdb-core = { path = "../../../aimdb-core", default-features = false, features = ["alloc"] }
 aimdb-data-contracts = { path = "../../../aimdb-data-contracts", default-features = false, features = ["migratable", "linkable-postcard", "linkable-cdr"] }
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive", "alloc"] }
 
 [dev-dependencies]
 aimdb-data-contracts = { path = "../../../aimdb-data-contracts", features = ["lock"] }

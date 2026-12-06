@@ -35,7 +35,7 @@ aimdb-core = { version = "3.0.0", path = "../aimdb-core", default-features = fal
 aimdb-data-contracts = { version = "0.3.0", path = "../aimdb-data-contracts", default-features = false }
 
 # Async runtime
-tokio = { version = "1", features = [
+tokio = { workspace = true, features = [
     "rt",
     "sync",
     "macros",
@@ -48,8 +48,8 @@ axum = { version = "0.8", features = ["ws"], optional = true }
 tower-http = { version = "0.7", features = ["cors"], optional = true }
 
 # Serialization
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["std"] }
 
 # WebSocket client
 tokio-tungstenite = { version = "0.29", optional = true }
@@ -61,10 +61,10 @@ futures-util = { version = "0.3", default-features = false, features = [
 ] }
 
 # Observability
-tracing = { version = "0.1", optional = true }
+tracing = { workspace = true, features = ["std"], optional = true }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["full", "test-util"] }
+tokio = { workspace = true, features = ["full", "test-util"] }
 tokio-tungstenite = "0.29"
 aimdb-tokio-adapter = { path = "../aimdb-tokio-adapter" }
 # `tests/inline_envelope_refused.rs`: a versioned contract on a `ws-client://` link.
