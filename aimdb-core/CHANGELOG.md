@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `db.producer(key)` and `db.produce(key, …)` now fail with `InvalidOperation` on a record that already has a source or transform, instead of adding a racing second writer (#530). The remote-write check against those writers now also holds after `build()`. Records with an inbound link still accept local writers (two-way mirrors).
+
 ### Breaking — typed record keys (design 063)
 
 - Add TypedName, TypedKey and Name. Record registration, handles, direct reads/writes, transforms and joins infer payloads from declarations. Remove bare-string typed access and public schema setters.
