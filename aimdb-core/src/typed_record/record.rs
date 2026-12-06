@@ -554,11 +554,6 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
         self.buffer_cfg = Some(cfg);
     }
 
-    /// Returns the buffer configuration, if one was recorded.
-    pub(crate) fn buffer_cfg(&self) -> Option<&crate::buffer::BufferCfg> {
-        self.buffer_cfg.as_ref()
-    }
-
     /// Returns buffer type name and capacity (for dependency graph)
     pub fn buffer_info(&self) -> (String, Option<usize>) {
         if let Some(cfg) = &self.buffer_cfg {
