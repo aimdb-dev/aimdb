@@ -564,6 +564,11 @@ impl AimDbBuilder {
     ///
     /// Configures the record named by a typed key (063). The payload type is
     /// the key's contract, and the record's schema is set from it.
+    ///
+    /// A key may be configured more than once, e.g. by several crates
+    /// sharing a record; later calls add to the record. They must agree on
+    /// the type, schema and buffer configuration (a call may leave the
+    /// buffer out), or `build()` fails.
     pub fn configure<K: crate::record_id::TypedKey>(
         &mut self,
         key: K,
@@ -634,6 +639,9 @@ impl AimDbBuilder {
             ));
             return self;
         }
+        // A re-declaration may add taps, links etc. to a shared record, but
+        // not change its buffer: declaration order would silently pick one.
+        let prev_cfg = (!is_new_record && rec.has_buffer()).then(|| rec.buffer_cfg().cloned());
         let mut reg = RecordRegistrar {
             rec,
             connector_builders: &self.connector_builders,
@@ -648,6 +656,25 @@ impl AimDbBuilder {
             reg.rec.set_schema(name, version);
         }
         f(&mut reg);
+        if let Some(cfg) = prev_cfg {
+            let rec = &mut *reg.rec;
+            if rec.buffer_cfg() != cfg.as_ref() {
+                let describe = |cfg: Option<&crate::buffer::BufferCfg>| match cfg {
+                    Some(cfg) => alloc::format!("{cfg}"),
+                    None => "a buffer without configuration".to_string(),
+                };
+                rec.push_config_error(crate::ConfigError::new(
+                    record_key.as_str(),
+                    None,
+                    alloc::format!(
+                        "key already registered with a different buffer configuration: \
+                         {} first, then {}",
+                        describe(cfg.as_ref()),
+                        describe(rec.buffer_cfg()),
+                    ),
+                ));
+            }
+        }
 
         // Only store spawn function for new records to avoid duplicates
         if is_new_record {

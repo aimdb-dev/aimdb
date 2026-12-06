@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A record declared twice with different buffer configurations (kind or ring capacity) now fails `build()` with "key already registered with a different buffer configuration", naming both (#551). Before, the later declaration's buffer silently won. Declarations with the same buffer, or without one, are still accepted.
 - `db.producer(key)` and `db.produce(key, …)` now fail with `InvalidOperation` on a record that already has a source or transform, instead of adding a racing second writer (#530). The remote-write check against those writers now also holds after `build()`. Records with an inbound link still accept local writers (two-way mirrors).
 
 ### Breaking — typed record keys (design 063)
