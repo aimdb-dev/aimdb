@@ -52,16 +52,15 @@ touching any task, as long as `mode_of` keeps the mode contract.
 ```rust
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode { Preparing, Ready, Fault }        // application-defined
-
-#[derive(Clone, Debug)]
-pub struct ModeSnapshot { pub mode: Mode, pub epoch: u32 }
 ```
 
 - `sys.mode` is a `SingleLatest` record. A mode is state: a task that
   subscribes or starts late reads the current one.
 - It has one writer, the controller, enforced with `single_writer` (§6.1).
-- `epoch` increments on every mode change. It lets a command say which
-  mode it was issued under (§2.4).
+- The record holds the mode and nothing else. It carries no counter or
+  epoch: the controller's own replies and request identities already
+  absorb a stale mode read (§2.4). The controller's entry counter lives
+  in `ctl.phase`, not here.
 - The set of modes is application-defined. Core does not define one: a
   fixed set would force one lifecycle on every application.
 
@@ -104,19 +103,29 @@ from a subscription to the phase record lost it in 50 of 50 runs.
   controller (§3.3).
 
 The mode and a trigger are separate records, and there is no order
-across records. A task can read a stale mode:
+across records, so a task can read a stale mode. The two kinds of trigger
+are handled differently:
 
-- **Triggers from the controller.** The controller only issues a command
-  in a phase whose mode allows it, so the check is a safety net. To make
-  it exact, the command carries the `epoch` it was issued under. A task
-  whose latest epoch is newer rejects it; one whose latest epoch is older
-  has not yet seen the mode and reads `latest()` again. This also covers
-  linked deployments, where mode and commands may cross on separate links.
 - **Triggers from outside the controller** (a hardware trigger, a remote
-  `aimdb-client` write, another task). The check is best effort: a
-  trigger arriving while `Ready → Preparing` is in flight can be admitted.
-  An action that must never run in the wrong mode needs its own handshake
-  with the controller.
+  `aimdb-client` write, another task) are gated by `admit(current mode)`.
+  The check is best effort: a trigger arriving while `Ready → Preparing`
+  is in flight can be admitted. An action that must never run in the
+  wrong mode needs its own handshake with the controller.
+- **Commands from the controller** are correlated by request identity.
+  The controller issued them only in a phase that allows them, and it
+  handles every reply through its policy:
+  - Within one instance the controller writes the mode before the command
+    (§3.3), so a task that reads the command and then `latest()` sees at
+    least the mode the command was issued under.
+  - Across devices, mode and commands travel on separate topics and can
+    arrive in either order. A command that arrives before its mode is
+    rejected as `NotReady`; the controller sees "rejected as not ready
+    while I am `Ready`" and retries, like any other reply it can act on.
+  - A command executed after the mode changed produces a reply the
+    controller no longer waits for; it ignores it by request identity.
+    If a command must not run once the controller has moved on, the
+    controller writes an explicit abort command. It never relies on the
+    task inferring that from the mode.
 
 ## 3. Controller
 
@@ -132,7 +141,7 @@ without records or a runtime (§7.5).
 
 | Record | Meaning | Buffer |
 | --- | --- | --- |
-| Mode (`sys.mode`) | Current mode and its epoch | `SingleLatest`, single writer |
+| Mode (`sys.mode`) | Current mode | `SingleLatest`, single writer |
 | Phase (`ctl.phase`) | Current phase, its data, and an entry counter | `SingleLatest`, single writer |
 | Context and configuration (`ctl.context`, `dev.cfg`) | Current parameters, and the desired configuration of a device | `SingleLatest` |
 | Events (`work.item`, `dev.cfg.applied`, `job.result`) | Incoming work, configuration acknowledgements, and request results | Separate `SpmcRing` records |
@@ -147,7 +156,7 @@ The controller handles one input event or active-state timeout at a time.
 On every state entry, including a self-transition, it:
 
 1. increments the entry counter and writes the phase snapshot;
-2. writes the mode if `mode_of` changed, with a new epoch;
+2. writes the mode if `mode_of` changed;
 3. issues each command for that entry;
 4. arms one timer for the entry's timeout.
 
@@ -157,7 +166,8 @@ timer, which cancels the timeout. Context updates are read when
 evaluating an event and never cause a transition.
 
 The mode is written before the commands, so a co-located task that reads
-a command and then `latest()` sees at least the mode it was issued under.
+a command and then `latest()` sees at least the mode it was issued under
+(§2.4).
 
 For example, entering `Aborting(job_7)` writes the new snapshot to
 `ctl.phase` and writes `Abort(job_7)` directly to `job.abort`. If the
@@ -263,7 +273,7 @@ not change; where its handles come from does.
   replies). A linked value is stamped when it arrives in the local record,
   so local stamps stay ordered. The ring rules hold only after arrival;
   the transport decides what is lost, duplicated or reordered on the way,
-  which reply matching, epochs and timeouts absorb. A reply lost before
+  which reply matching and timeouts absorb. A reply lost before
   the link forwarded it is not reported as lag in the controller's ring:
   the inbound link logs the gap and continues, so the controller sees
   nothing until the step timeout. Size the device-side reply rings for
@@ -277,6 +287,33 @@ through the input's mapping and stops polling that input, and the
 controller treats it as a fault. Watch other instances explicitly (a
 heartbeat or connection-state record) if a step timeout is too slow a
 signal.
+
+**Across devices: durability is the connector's job.** Within one
+instance, `SingleLatest` behaves like DDS `RELIABLE` + `TRANSIENT_LOCAL` +
+`KEEP_LAST(1)`: a late subscriber reads the current value, and values it
+missed are merged into the newest. A link has to provide the same for
+state records, or a device that restarts or reconnects is left without
+the current mode, and `admit` rejects everything until the controller
+next changes it. Core does not add a buffer type for this; the connector
+maps record kinds to transport guarantees. With a DDS connector:
+
+| Records | QoS | Reason |
+| --- | --- | --- |
+| State: `sys.mode`, configurations | `RELIABLE`, `TRANSIENT_LOCAL`, `KEEP_LAST(1)` | A restarted or late device reads the current value from the writer |
+| Commands and replies | `RELIABLE`, `VOLATILE`, `KEEP_LAST(N)` sized like the ring | A restarted device must not receive old commands again (§5.2) |
+
+- **Liveliness.** While the writer is gone, the device's `sys.mode` keeps
+  the last value it received. The connector publishes the writer's
+  liveliness (DDS `NOT_ALIVE_NO_WRITERS`, liveliness changes) into a
+  record, and `admit` treats "writer gone" as not ready.
+- **Writer lifetime.** `TRANSIENT_LOCAL` keeps the value only while the
+  writer exists. After a controller restart, devices get the mode again
+  when the controller writes it on its first entry.
+- **Session links today.** The UDS / AimX session client subscribes its
+  inbound links once and does not subscribe again after a reconnect, and
+  its outbound links do not resend current values to a restarted peer
+  (issue #548). Until that is fixed, a linked deployment over UDS does
+  not survive a reconnect.
 
 ## 5. Decision points and restart
 
@@ -310,7 +347,7 @@ controller, its handles and its timing stay on the device.
 
 The latest phase value is a restore point. On restore, the controller
 enters the restored phase like any other, so it writes
-`mode_of(restored_phase)` with a new epoch. Restoring the phase does not
+`mode_of(restored_phase)`. Restoring the phase does not
 restore the physical world, so each phase that issues a request needs a
 restart policy:
 
@@ -321,7 +358,7 @@ restart policy:
 | Waiting for advice | Resume; ask again | Advice has no effect until accepted |
 | No command pending | Resume | Nothing to repeat |
 
-The entry counter and the epoch continue from the restored values.
+The entry counter continues from the restored value.
 Repeating a request after a restore is safe only if its consumer treats
 repeats as harmless.
 
@@ -377,13 +414,14 @@ build for `thumbv8m.main-none-eabihf` and `wasm32-unknown-unknown`.
 
 | Concern | Where it lives |
 | --- | --- |
-| The mode enum, `ModeSnapshot` and `mode_of` | The controller's crate |
+| The mode enum and `mode_of` | The controller's crate |
 | `admit`, rejection types, reject-or-queue choice | Each task or device crate |
 | Phases, events, `next`, `timeout`, restart policy | The controller's crate, as pure functions |
 | The entry loop (§3.3) built on `Inputs` and `Timer` | The controller's crate |
-| Request identity, attempts and epochs in command and reply types | The record contracts |
+| Request identity and attempts in command and reply types | The record contracts |
 | `register` / `register_peer` and placement | The controller's crate |
 | Heartbeat or connection-state records for other instances | The application, until phase 2 |
+| Durability and liveliness across devices (§4) | The connector, for example a DDS QoS mapping |
 | Decision requests, advice bounds and fallback | The controller's crate |
 
 ## 7. Reference shape after phase 1
@@ -396,7 +434,7 @@ the system is `Ready`.
 ### 7.1 Records
 
 ```rust
-pub const MODE:    Name<ModeSnapshot> = Name::new("sys.mode");
+pub const MODE:    Name<Mode>         = Name::new("sys.mode");
 pub const CAM_CFG: Name<CameraCfg>    = Name::new("cam.cfg");
 pub const CAM_ACK: Name<CfgApplied>   = Name::new("cam.cfg.applied");
 pub const TRIGGER: Name<AcqTrigger>   = Name::new("acq.trigger");
@@ -452,7 +490,7 @@ pub fn cfg_for(attempt: u8) -> CameraCfg {
 
 ```rust
 pub struct CtlHandles {
-    pub mode: Producer<ModeSnapshot>,
+    pub mode: Producer<Mode>,
     pub cfg: Producer<CameraCfg>,
     pub ack: Reader<CfgApplied>,
 }
@@ -465,13 +503,11 @@ pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
 
     let mut phase = Phase::Configuring { attempt: 0 };
     let mut last_mode = None;
-    let mut epoch = 0;
     loop {
         // Entry (§3.3): mode before commands, one timer per entry.
         let mode = mode_of(phase);
         if last_mode != Some(mode) {
-            epoch += 1;
-            h.mode.produce(ModeSnapshot { mode, epoch });
+            h.mode.produce(mode);
             last_mode = Some(mode);
         }
         if let Phase::Configuring { attempt } = phase {
@@ -501,12 +537,12 @@ should stop rather than re-enter `Fault`.)
 ```rust
 pub async fn acquisition(
     trigger: Consumer<AcqTrigger>,
-    mode: Consumer<ModeSnapshot>,
+    mode: Consumer<Mode>,
     results: Producer<AcqResult>,
 ) {
     let mut triggers = trigger.subscribe();
     while let Ok(t) = triggers.recv().await {
-        let result = match admit(mode.latest().map(|m| m.value.mode)) {
+        let result = match admit(mode.latest().map(|m| m.value)) {
             Ok(()) => acquire(&t.value).await,
             Err(reason) => AcqResult::Rejected { id: t.value.id, reason },
         };
@@ -600,7 +636,7 @@ cross-compiled for Cortex-M (`thumbv8m.main-none-eabihf`) and WASM
 Embassy (where the controller needs its own task), crash recovery,
 restore through `aimdb-persistence` (the prototype restored from another
 instance's latest value), links other than one UDS connection on one
-host, a real LLM as advisor (the prototype's advisor is scripted; an
+host, reconnects (the linked runs never reconnected; see #548), a real LLM as advisor (the prototype's advisor is scripted; an
 LLM's latency sets the decision timeout), and the mode record and
 mode-aware tasks of §2, which postdate the prototypes. No startup loss
 was seen over that link, but the prototype did not establish why: a link
