@@ -17,7 +17,7 @@ default = ["alloc"]
 alloc = ["serde/alloc"]
 
 [dependencies]
-serde = { workspace = true }
+serde = { version = "1.0", default-features = false }
 
 [dev-dependencies]
 serde = { workspace = true, features = ["derive"] }
