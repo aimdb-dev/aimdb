@@ -168,7 +168,7 @@ fn code_err(s: &str) -> RpcError {
     }
 }
 
-fn write_frame(out: &mut alloc::vec::Vec<u8>, frame: &impl Serialize) -> Result<(), CodecError> {
+fn write_frame(out: &mut alloc::vec::Vec<u8>, frame: &Frame<'_>) -> Result<(), CodecError> {
     // `serde_json::to_writer` is gated behind serde_json's `std` feature (the
     // workspace builds it on `alloc` only), so serialize via `to_vec` and splice.
     let bytes = serde_json::to_vec(frame).map_err(|_| CodecError::Malformed)?;
@@ -362,33 +362,6 @@ impl EnvelopeCodec for AimxCodec {
         }
     }
 
-    fn encode_record_write(
-        &self,
-        topic: alloc::string::String,
-        record: Payload,
-        out: &mut Vec<u8>,
-    ) -> Result<(), CodecError> {
-        #[derive(Serialize)]
-        struct Write<'a> {
-            t: &'static str,
-            topic: &'a str,
-            payload: RecordValue<'a>,
-        }
-        #[derive(Serialize)]
-        struct RecordValue<'a> {
-            value: &'a RawValue,
-        }
-
-        let frame = Write {
-            t: "write",
-            topic: &topic,
-            payload: RecordValue {
-                value: as_raw(&record)?,
-            },
-        };
-        write_frame(out, &frame)
-    }
-
     fn decode_outbound<'a>(&self, frame: &'a [u8]) -> Result<Outbound<'a>, CodecError> {
         let f: Frame<'a> = serde_json::from_slice(frame).map_err(|_| CodecError::Malformed)?;
         match f.t {
@@ -515,16 +488,6 @@ mod tests {
             }
             _ => panic!("expected Write"),
         }
-    }
-
-    #[test]
-    fn record_write_requires_one_json_value() {
-        let mut frame = Vec::new();
-        let err = AimxCodec
-            .encode_record_write("cfg".into(), payload(r#"7,"unit":"ms""#), &mut frame)
-            .unwrap_err();
-        assert_eq!(err, CodecError::Malformed);
-        assert!(frame.is_empty());
     }
 
     #[test]

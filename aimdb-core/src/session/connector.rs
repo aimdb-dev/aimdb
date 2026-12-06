@@ -7,7 +7,7 @@
 //! one never ripples into record/link code.
 //!
 //! - [`SessionClientConnector`] — the dialing half: on `build` it opens
-//!   [`run_client`] over the injected dialer/codec and drives record links for
+//!   [`run_client`] over the injected dialer/codec and drives [`pump_client`] for
 //!   every route under its **scheme**.
 //! - [`SessionServerConnector`] — the accepting half: it binds a [`Listener`]
 //!   (behind a factory, so bind errors surface synchronously from `build`) and
@@ -25,12 +25,11 @@ use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
 
-use super::client::{pump_client_to, WriteTarget};
 use crate::builder::AimDb;
 use crate::connector::ConnectorBuilder;
 use crate::session::{
-    run_client, serve, ClientConfig, Dialer, Dispatch, EnvelopeCodec, Listener, OneShot,
-    SessionConfig,
+    pump_client, run_client, serve, ClientConfig, Dialer, Dispatch, EnvelopeCodec, Listener,
+    OneShot, SessionConfig,
 };
 use crate::{DbError, DbResult};
 
@@ -106,8 +105,7 @@ where
             // `ClientHandle` clone, so the engine stays alive as long as any
             // mirror runs. `handle` drops here.
             let inbound = crate::InboundDispatch::new(db, &self.scheme, &crate::ExactGrammar)?;
-            let mut futures =
-                pump_client_to(db, &self.scheme, inbound, &handle, WriteTarget::Record)?;
+            let mut futures = pump_client(db, &self.scheme, inbound, &handle)?;
             futures.push(engine_fut);
             Ok(futures)
         })

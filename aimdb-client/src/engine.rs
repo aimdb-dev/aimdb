@@ -350,9 +350,13 @@ impl AimxConnection {
 
     /// Fire-and-forget write to a record (no reply; routes through the server's
     /// producer/arbiter path — single-writer-per-key stays intact).
+    ///
+    /// `value` is sent as the record value itself. A value the record's type
+    /// cannot decode is refused by the server and logged there; use
+    /// [`set_record`](Self::set_record) to get the refusal back.
     pub fn write_record(&self, name: &str, value: serde_json::Value) -> ClientResult<()> {
         self.handle
-            .write(name, to_payload(&json!({ "value": value }))?)
+            .write(name, to_payload(&value)?)
             .map_err(rpc_err)
     }
 

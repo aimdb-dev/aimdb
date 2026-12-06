@@ -36,6 +36,8 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 # For the crate-level doc example (a mirrored record needs a JSON shape)
 serde = { workspace = true, features = ["derive", "std"] }
 serde_json = { workspace = true, features = ["std"] }
+# `tests/linked_write_value_field.rs`: a socket path per test.
+tempfile = "3"
 # `tests/inline_envelope_refused.rs`: a versioned contract on a `uds://` link.
 aimdb-data-contracts = { path = "../aimdb-data-contracts", features = ["linkable-json", "migratable"] }
 

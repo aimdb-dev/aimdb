@@ -266,6 +266,7 @@ pub enum CodecError {
 
 /// Dispatch-layer (application) failure for `call` / `subscribe` / `write`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[non_exhaustive]
 pub enum RpcError {
     /// No such method or topic.
@@ -560,24 +561,6 @@ pub trait EnvelopeCodec: Send + Sync {
     /// Encode a logical [`Inbound`] message, appending its bytes to `out`
     /// (client writes a request). The dual of [`decode`](EnvelopeCodec::decode).
     fn encode_inbound(&self, msg: Inbound, out: &mut Vec<u8>) -> Result<(), CodecError>;
-
-    /// Encode a linked record for a remote record endpoint. By default the
-    /// serialized record is the write payload. AimX record endpoints expect a
-    /// `{"value": <record>}` payload.
-    fn encode_record_write(
-        &self,
-        topic: String,
-        record: Payload,
-        out: &mut Vec<u8>,
-    ) -> Result<(), CodecError> {
-        self.encode_inbound(
-            Inbound::Write {
-                topic,
-                payload: record,
-            },
-            out,
-        )
-    }
 
     /// Decode one frame into a logical [`Outbound`] message (client reads a
     /// reply/event). The dual of [`encode`](EnvelopeCodec::encode); the result
