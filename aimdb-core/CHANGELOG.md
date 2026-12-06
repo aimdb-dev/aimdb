@@ -74,6 +74,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`RecordRegistrar::single_writer()` (#550):** marks a record that takes
+  exactly one writer. `build()` fails if such a record has more than one of
+  source, transform, inbound link and remote write access. After `build()`,
+  it hands out one runtime producer in total and none if it has a build-time
+  writer, and remote writes reach it only when remote write access is its
+  writer. Records without the mark keep the default rules.
+- **`ConnectorBuilder::writable_keys()` (#550),** default none: the records a
+  connector lets remote clients write, so `build()` can count that access as
+  a writer.
 - **`Consumer::latest()` (#549):** Non-blocking point-in-time read of a record's
   current value (`Option<Stamped<T>>`) without subscribing, delegating to
   `DynBuffer::peek`. Returns `None` before the first write or on `SpmcRing`

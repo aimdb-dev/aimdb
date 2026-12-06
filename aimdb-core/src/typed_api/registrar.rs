@@ -289,6 +289,44 @@ where
         self
     }
 
+    /// Marks the record as having exactly one writer.
+    ///
+    /// For records that one party alone may write, such as a mode, a
+    /// controller phase or a command ring. These count as writers:
+    ///
+    /// - a [`.source()`](Self::source) (also through [`.input()`](Self::input)),
+    /// - a [`.transform()`](Self::transform) or
+    ///   [`.transform_join()`](Self::transform_join) whose output is this record,
+    /// - an inbound link ([`.link_from()`](Self::link_from), or an
+    ///   `InboundLink` through `.input()`; several links on one record are
+    ///   fan-in and count as one writer),
+    /// - remote write access: a connector naming the record among its
+    ///   [`writable_keys`](crate::connector::ConnectorBuilder::writable_keys),
+    ///   e.g. an AimX server whose `SecurityPolicy` has
+    ///   `allow_write_key(key)`,
+    /// - a runtime producer: [`AimDb::producer`](crate::AimDb::producer) or
+    ///   [`AimDb::produce`](crate::AimDb::produce) after `build()`.
+    ///
+    /// `build()` fails if the record has more than one of the build-time
+    /// writers (all but the last). After `build()`, `producer()` and
+    /// `produce()` fail with [`DbError::InvalidOperation`](crate::DbError::InvalidOperation)
+    /// if the record has a build-time writer; otherwise the first call claims
+    /// the record for good and every later one fails, even after the first
+    /// `Producer` is dropped. Take the `Producer` once and keep it. Remote
+    /// writes (`set_record_from_json`, `_bytes`) succeed only when remote
+    /// write access is the record's writer.
+    ///
+    /// Records without this mark keep the default rules: one of source,
+    /// transform and inbound link, with any number of runtime producers next
+    /// to an inbound link or on a record without a build-time writer.
+    ///
+    /// The mark sticks: a second declaration of the record without it does
+    /// not remove it.
+    pub fn single_writer(&mut self) -> &mut Self {
+        self.rec.set_single_writer();
+        self
+    }
+
     /// Installs the JSON codec for this record (feature `remote`)
     ///
     /// Enables `record.latest()?.as_json()` and the AimX `record.get` / `set` /

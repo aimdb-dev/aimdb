@@ -102,6 +102,13 @@ pub trait AnyRecord: Send + Sync {
     /// Returns whether a transform is registered for this record
     fn has_transform(&self) -> bool;
 
+    /// Whether the record was marked `.single_writer()`
+    fn is_single_writer(&self) -> bool;
+
+    /// Records that a connector grants remote clients write access to this
+    /// record. Called by `build()` before validation.
+    fn mark_remote_writer(&mut self);
+
     /// Returns how this record gets its values (for dependency graph construction)
     fn record_origin(&self) -> crate::graph::RecordOrigin;
 

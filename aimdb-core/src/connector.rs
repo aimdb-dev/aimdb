@@ -863,6 +863,17 @@ pub trait ConnectorBuilder: Send + Sync {
     fn owns_scheme(&self) -> bool {
         false
     }
+
+    /// Record keys this connector lets remote clients write, such as an AimX
+    /// server's `SecurityPolicy::ReadWrite` set.
+    ///
+    /// `build()` counts that access as a writer of each named record when it
+    /// validates records marked
+    /// [`.single_writer()`](crate::RecordRegistrar::single_writer), and only
+    /// then lets remote writes through to them. Default: none.
+    fn writable_keys(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]
