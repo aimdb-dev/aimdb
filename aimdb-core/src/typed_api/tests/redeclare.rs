@@ -1,4 +1,5 @@
-//! A record declared twice must agree on its buffer configuration (#551).
+//! A key is declared once (#551): a second `configure` fails `build()`,
+//! whatever it configures.
 
 use super::*;
 use crate::buffer::BufferCfg;
@@ -22,57 +23,41 @@ async fn build_with(
     builder.build().await
 }
 
-/// Builds both orders of `a` and `b`, which must conflict.
-async fn assert_conflict(a: BufferCfg, b: BufferCfg) {
-    for (first, then) in [(&a, &b), (&b, &a)] {
-        let errors = config_errors(build_with(&[Some(first.clone()), Some(then.clone())]).await);
-        assert_eq!(errors.len(), 1, "{first} then {then}: {errors:?}");
-        assert_eq!(errors[0].record_key, "dup.rec");
-        assert_eq!(
-            errors[0].message,
-            alloc::format!(
-                "key already registered with a different buffer configuration: \
-                 {first} first, then {then}"
-            ),
-        );
+#[tokio::test]
+async fn one_declaration_builds() {
+    build_with(&[Some(BufferCfg::SingleLatest)]).await.unwrap();
+}
+
+/// Same buffer, different buffers, or one without a buffer: each fails, in
+/// either order, with one error naming the key.
+#[tokio::test]
+async fn a_second_declaration_fails_build() {
+    let ring = |capacity| Some(BufferCfg::SpmcRing { capacity });
+    let pairs = [
+        (Some(BufferCfg::SingleLatest), Some(BufferCfg::SingleLatest)),
+        (Some(BufferCfg::SingleLatest), ring(8)),
+        (ring(8), ring(16)),
+        (Some(BufferCfg::SingleLatest), None),
+    ];
+    for (a, b) in pairs {
+        for decls in [[a.clone(), b.clone()], [b.clone(), a.clone()]] {
+            let errors = config_errors(build_with(&decls).await);
+            assert_eq!(errors.len(), 1, "{decls:?}: {errors:?}");
+            assert_eq!(errors[0].record_key, "dup.rec");
+            assert_eq!(
+                errors[0].message,
+                "key already declared; declare each record once"
+            );
+        }
     }
 }
 
-#[tokio::test]
-async fn same_buffer_twice_builds() {
-    for cfg in [
-        BufferCfg::SingleLatest,
-        BufferCfg::SpmcRing { capacity: 8 },
-        BufferCfg::Mailbox,
-    ] {
-        build_with(&[Some(cfg.clone()), Some(cfg.clone())])
-            .await
-            .unwrap_or_else(|e| panic!("{cfg} twice: {e:?}"));
-    }
-}
-
-#[tokio::test]
-async fn single_latest_vs_spmc_ring_fails() {
-    assert_conflict(BufferCfg::SingleLatest, BufferCfg::SpmcRing { capacity: 8 }).await;
-}
-
-#[tokio::test]
-async fn ring_capacities_differ_fails() {
-    assert_conflict(
-        BufferCfg::SpmcRing { capacity: 8 },
-        BufferCfg::SpmcRing { capacity: 16 },
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn declaration_without_buffer_builds() {
-    let cfg = BufferCfg::SingleLatest;
-    for decls in [[Some(cfg.clone()), None], [None, Some(cfg.clone())]] {
-        let (db, _runner) = build_with(&decls)
-            .await
-            .unwrap_or_else(|e| panic!("{decls:?}: {e:?}"));
-        let rec = db.inner().get_typed_record_by_key(KEY).unwrap();
-        assert_eq!(rec.buffer_cfg(), Some(&cfg), "{decls:?}");
-    }
+/// The second declaration's closure does not run.
+#[test]
+fn a_second_declaration_is_not_applied() {
+    let mut builder = crate::AimDbBuilder::new().runtime(Arc::new(MockRuntime));
+    builder.configure(KEY, |_| {});
+    let mut ran = false;
+    builder.configure(KEY, |_| ran = true);
+    assert!(!ran);
 }
