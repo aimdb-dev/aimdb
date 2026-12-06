@@ -1,72 +1,318 @@
 # 064 — Orchestration with AimDB records
 
-**Status — Prototype findings, December 2026. A general `aimdb-flow` API is deferred.**
+**Status:** 📝 Proposed (phase 1). Prototype findings, December 2026.
 
-## Controller
+**Implementation baseline:** `main` at `ec6e94b`. `Consumer::latest`,
+`Inputs`, `Next`, `Timer`, `single_writer` and the duplicate-declaration
+error are proposed APIs; everything else used here already exists.
 
-Orchestration decides what a system does next: configure a device, issue a request, wait for its result, retry with different settings, or give up. Keep that policy in one Rust controller. The controller reads event records, keeps its current phase in a record, and writes command records. The tasks that execute commands exchange records with the controller and need no knowledge of its phases.
+**Goal:** An application can make its tasks behave according to a system
+mode, and can sequence work (configure, wait, request, retry, abort) in
+one testable controller, using ordinary records. Phase 1 adds the small,
+generic core APIs that remove the boilerplate the prototypes needed. It
+adds no orchestration framework.
 
-Write the policy as pure functions: the next phase for an event, the timeout of the active phase, and the phase to resume after a restore. The controller only moves values between records and those functions, so the policy can be tested without records or a runtime.
+**Scope:** §1–§5 describe the pattern. §6 lists what phase 1 implements
+in core and what stays application code. §7 shows the resulting user
+code. §8 keeps the prototype evidence. §9 lists what phase 2 will look
+at once phase 1 is done.
 
-## Records and buffers
+## 1. Two layers
+
+Orchestration answers two questions:
+
+- **What is allowed now?** A system **mode** (for example `Preparing`,
+  `Ready`, `Fault`) is published in one record. Tasks read it when a
+  trigger arrives and act differently per mode. An image acquisition task
+  rejects a trigger while the system is still `Preparing`. Tasks are
+  *state-aware*, not stateful: their only input from orchestration is the
+  current mode, and their reaction is a pure function of mode and trigger.
+- **What happens next, and who decides?** A **controller** owns the mode.
+  It reads events, keeps its current phase, writes the mode and writes
+  commands. Even a system without multi-step sequences needs this small
+  controller, because something has to move the system from `Preparing`
+  to `Ready` (wait for each device's acknowledgement, time out, fault).
+
+Phase and mode are separate:
+
+| | Phase (`ctl.phase`) | Mode (`sys.mode`) |
+| --- | --- | --- |
+| Owner | The controller | The controller, derived as `mode_of(phase)` |
+| Granularity | Fine: `Configuring { attempt: 2 }`, `Aborting(job_7)` | Coarse: a few application-defined values |
+| Readers | Dashboards, restore | Every mode-aware task |
+| Stability | Private to the controller; may change freely | Public contract between controller and tasks |
+
+Tasks never read the phase. The controller may change its phases without
+touching any task, as long as `mode_of` keeps the mode contract.
+
+## 2. Mode and mode-aware tasks
+
+### 2.1 The mode record
+
+```rust
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mode { Preparing, Ready, Fault }        // application-defined
+
+#[derive(Clone, Debug)]
+pub struct ModeSnapshot { pub mode: Mode, pub epoch: u32 }
+```
+
+- `sys.mode` is a `SingleLatest` record. A mode is state: a task that
+  subscribes or starts late reads the current one.
+- It has one writer, the controller, enforced with `single_writer` (§6.1).
+- `epoch` increments on every mode change. It lets a command say which
+  mode it was issued under (§2.4).
+- The set of modes is application-defined. Core does not define one: a
+  fixed set would force one lifecycle on every application.
+
+### 2.2 Admission is a pure function
+
+```rust
+pub fn admit(mode: Option<Mode>) -> Result<(), Rejected> {
+    match mode {
+        Some(Mode::Ready) => Ok(()),
+        Some(m) => Err(Rejected::NotReady(m)),
+        None => Err(Rejected::NotReady(Mode::Preparing)), // no mode yet = not ready
+    }
+}
+```
+
+A task awaits its own trigger, reads the current mode with
+`Consumer::latest()` (§6.1), and calls `admit`. It needs no second
+reader, no merged poll and no cached copy. Before the first mode is
+written, `latest()` returns `None`; treat that as not ready.
+
+### 2.3 A rejection is a reply
+
+A rejected trigger produces a typed reply on the task's result record
+(`AcqResult::Rejected { id, reason }`), matched to the request like any
+other reply. Dropping the trigger or logging an error locally leaves the
+controller waiting until its step timeout. Whether a task rejects or
+queues a trigger until the mode allows it is the application's choice;
+rejecting is the default because it keeps the task stateless.
+
+### 2.4 The mode is a level, not an edge
+
+A mode on `SingleLatest` says where the system is now. It does not say
+that a transition happened: a reader can miss a short-lived mode
+entirely. The first prototype showed this (§8): deriving an abort request
+from a subscription to the phase record lost it in 50 of 50 runs.
+
+- Use the mode to **gate** what a task accepts.
+- Never use a mode change to **trigger** an action. Anything that must
+  happen once per transition is a command on a ring, written by the
+  controller (§3.3).
+
+The mode and a trigger are separate records, and there is no order
+across records. A task can read a stale mode:
+
+- **Triggers from the controller.** The controller only issues a command
+  in a phase whose mode allows it, so the check is a safety net. To make
+  it exact, the command carries the `epoch` it was issued under. A task
+  whose latest epoch is newer rejects it; one whose latest epoch is older
+  has not yet seen the mode and reads `latest()` again. This also covers
+  linked deployments, where mode and commands may cross on separate links.
+- **Triggers from outside the controller** (a hardware trigger, a remote
+  `aimdb-client` write, another task). The check is best effort: a
+  trigger arriving while `Ready → Preparing` is in flight can be admitted.
+  An action that must never run in the wrong mode needs its own handshake
+  with the controller.
+
+## 3. Controller
+
+### 3.1 Policy as pure functions
+
+Keep the policy in one Rust controller. Write it as pure functions: the
+next phase for an event, the timeout of the active phase, the mode of a
+phase, and the phase to resume after a restore. The controller only moves
+values between records and those functions, so the policy can be tested
+without records or a runtime (§7.5).
+
+### 3.2 Records and buffers
 
 | Record | Meaning | Buffer |
 | --- | --- | --- |
-| Phase (`ctl.phase`) | Current phase, its data, and an entry counter | `SingleLatest` |
+| Mode (`sys.mode`) | Current mode and its epoch | `SingleLatest`, single writer |
+| Phase (`ctl.phase`) | Current phase, its data, and an entry counter | `SingleLatest`, single writer |
 | Context and configuration (`ctl.context`, `dev.cfg`) | Current parameters, and the desired configuration of a device | `SingleLatest` |
 | Events (`work.item`, `dev.cfg.applied`, `job.result`) | Incoming work, configuration acknowledgements, and request results | Separate `SpmcRing` records |
-| Requests (`job.request`, `job.abort`) | Individual requests, each carrying the data its consumer needs | Separate `SpmcRing` records |
+| Requests (`job.request`, `job.abort`) | Individual requests, each carrying the data its consumer needs | Separate `SpmcRing` records, single writer |
 
-A configuration is state: a device task that subscribes late still reads the current one. Requests and replies are events, and each needs a ring.
+A configuration is state: a device task that subscribes late still reads
+the current one. Requests and replies are events, and each needs a ring.
 
-## One entry, separate writes
+### 3.3 One entry, separate writes
 
-The controller handles one input event or active-state timeout at a time. On every state entry, including a self-transition, it increments the entry counter, writes the phase snapshot, and issues each command for that entry before handling another event. Leaving a state cancels its timeout. Context updates are read when evaluating an event and never cause a transition.
+The controller handles one input event or active-state timeout at a time.
+On every state entry, including a self-transition, it:
 
-For example, entering `Aborting(job_7)` writes the new snapshot to `ctl.phase` and writes `Abort(job_7)` directly to `job.abort`. If the next event moves the controller to `Idle`, a dashboard may see only `Idle`. An abort consumer subscribed before the write can still read the request while its ring entry is retained. Deriving commands from a subscription to the phase record loses that property.
+1. increments the entry counter and writes the phase snapshot;
+2. writes the mode if `mode_of` changed, with a new epoch;
+3. issues each command for that entry;
+4. arms one timer for the entry's timeout.
 
-If a consumer needs to observe every phase entry, add a separate `StateEntered { step, phase }` ring and publish to it from the same entry handler. A gap in snapshot steps tells a dashboard it skipped entries. Only the entry stream carries those intermediate values. A controller requires no entry stream to issue commands.
+It finishes these writes before handling another event. Events that do
+not change the phase do not re-arm the timer. Leaving a state drops its
+timer, which cancels the timeout. Context updates are read when
+evaluating an event and never cause a transition.
 
-## Running the controller
+The mode is written before the commands, so a co-located task that reads
+a command and then `latest()` sees at least the mode it was issued under.
 
-The controller runs as its own task. It does not hold an `AimDb` handle: it is built from a bundle of typed handles (a producer per record it writes, a reader per record it reads), taken before the task is spawned. Taking the readers first means no input written after that point can be missed; a missing or mistyped record fails at startup; and the bundle lists exactly what the controller reads and writes.
+For example, entering `Aborting(job_7)` writes the new snapshot to
+`ctl.phase` and writes `Abort(job_7)` directly to `job.abort`. If the
+next event moves the controller to `Idle`, a dashboard may see only
+`Idle`. An abort consumer subscribed before the write can still read the
+request while its ring entry is retained. Deriving commands from a
+subscription to the phase or mode record loses that property.
 
-The controller's crate also declares its records: one `register` function names each record, its type and its buffer, and a placement decides where the device-side records live. With `Local` they are declared in the controller's instance, next to the device tasks. With `Linked` the commands are linked out and the replies linked in, and a `register_peer` function declares the same records in the device's instance with write access for commands only. The controller, its handle bundle and the device tasks do not change between the two.
+If a consumer needs to observe every phase entry, add a separate
+`StateEntered { step, phase }` ring and publish to it from the same entry
+handler. A gap in snapshot steps tells a dashboard it skipped entries.
+Only the entry stream carries those intermediate values.
 
-- Buffers are built by runtime-specific registrar extensions, so a runtime-neutral `register` takes a small hook that builds a buffer from a `BufferCfg`.
-- Declaring a record twice with the same type is accepted, and the later declaration's buffer silently wins. Give each record one declarer: the controller's crate declares the records it writes and reads, and device crates take handles.
-- Co-located is the default. A linked controller costs a second instance, a connector and a hop per command and reply, and it loses lag detection on replies (see below).
+### 3.4 Running the controller
 
-## Merging inputs
+The controller runs as its own task. It does not hold an `AimDb` handle:
+it is built from a bundle of typed handles (a producer per record it
+writes, a reader per record it reads), taken before the task is spawned.
+Taking the readers first means no input written after that point can be
+missed; a missing or mistyped record fails at startup; and the bundle
+lists exactly what the controller reads and writes.
 
-The controller waits on all of its inputs in one hand-written poll (`Reader::poll_recv` for each input, plus the active timer). A reader only consumes a value when it returns it, so the inputs that were not chosen keep their values. The merge adds no heap allocation per event.
+The controller's crate also declares its records: one `register` function
+names each record, its type and its buffer, and a placement decides where
+the device-side records live. With `Local` they are declared in the
+controller's instance, next to the device tasks. With `Linked` the
+commands and the mode are linked out and the replies linked in, and a
+`register_peer` function declares the same records in the device's
+instance with write access for commands only. The controller, its handle
+bundle and the device tasks do not change between the two.
 
-There is no order across records. When writes to several inputs are ready together, the controller's fixed poll order decides which it handles first, not the order in which they were written. Poll replies and results before external changes, so a result that is ready together with a cancellation of its work item still completes. A cancellation handled before the result arrives is a different case and needs its own transition; the prototype treats it as a fault.
+- Buffers are built by runtime-specific registrar extensions, so a
+  runtime-neutral `register` takes a small hook that builds a buffer from
+  a `BufferCfg`.
+- Give each record one declarer: the controller's crate declares the
+  records it writes and reads, and device crates take handles. Phase 1
+  turns a conflicting second declaration into a build error (§6.1).
+- Co-located is the default. A linked controller costs a second instance,
+  a connector and a hop per command and reply, and it loses lag detection
+  on replies (§4).
 
-## Several instances
+### 3.5 Merging inputs with `Inputs` and `Timer`
 
-Workloads can run in separate AimDB instances. The controller code does not change; where its handles come from does.
+The controller waits on all of its inputs and its active timer at once.
+The prototypes wrote this as a hand-written poll: one `poll_fn` closure
+calling `Reader::poll_recv` on each input in a fixed order, then the
+timer. No busy waiting: every input that returns `Pending` registers the
+task's waker, so a write to any input wakes the loop. Phase 1 moves that
+code into core as `Inputs<E>` and `Timer` (§6.1):
 
-- **One process.** Take each handle from the instance that owns the record and pass them together. Stamps then come from two clocks and cannot be compared: a reply written after a state entry can carry a smaller stamp than the entry. Matching replies on their request identity is unaffected.
-- **Separate processes or machines.** The controller takes all its handles from its own instance, and commands and replies cross with record links (`link_to` for commands, `link_from` for replies). A linked value is stamped when it arrives in the local record, so local stamps stay ordered. The ring rules hold only after arrival; the transport decides what is lost, duplicated or reordered on the way, which reply matching and timeouts absorb. A reply lost before the link forwarded it is not reported as lag in the controller's ring: the inbound link logs the gap and continues, so the controller sees nothing until the step timeout. Size the device-side reply rings for the link, not only for the controller.
+```rust
+let mut inputs = Inputs::new()
+    .on(ack, |r| Some(match r {
+        Ok(v) => Event::CfgApplied { attempt: v.value.attempt },
+        Err(_) => Event::InputFault,               // lag or closed
+    }))
+    .on(work, |r| match r {
+        Ok(v) => Some(Event::Work(v.value)),
+        Err(_) => Some(Event::InputFault),
+    });
 
-**When an instance stops.** Stopping an instance's runner drops its tasks but not its records, so readers held by the controller stay open and nothing tells it: only the step timeout ends the wait. When the instance itself is dropped, its readers close; the controller treats a closed input as a fault and stops polling that input. Watch other instances explicitly (a heartbeat or connection-state record) if a step timeout is too slow a signal.
+let mut timer = Timer::new(&ctx, timeout(phase));  // one per entry
+match inputs.next(&mut timer).await {
+    Next::Event(e) => { /* evaluate e */ }
+    Next::Timeout => { /* evaluate the timeout */ }
+    Next::Closed => { /* every input closed and no timer armed */ }
+}
+```
 
-## Decision points
+The properties the controller relies on:
 
-An advisor outside the controller, such as an LLM off the device, can make chosen decisions without becoming the controller. In a decision phase the controller writes a request to a `ctl.decision.request` ring and waits on a `ctl.decision.reply` ring. It treats advice like any reply:
+- **Unchosen inputs keep their values.** A reader consumes a value only
+  when it returns it. When one input wins, the others keep theirs for the
+  next call.
+- **Fixed priority.** The order of `.on()` calls is the order of handling
+  when several inputs are ready together. Register replies and results
+  before external changes, so a result that is ready together with a
+  cancellation of its work item still completes. A cancellation handled
+  before the result arrives is a different case and needs its own
+  transition; the prototype treats it as a fault.
+- **Strict priority can starve.** A flooded high-priority input delays
+  lower ones. This is intended for replies; size and order inputs with it
+  in mind.
+- **No order across records.** When writes to several inputs are ready
+  together, the priority decides which is handled first, not the order in
+  which they were written.
+- **No allocation per event.** One box per input when the set is built
+  and one boxed sleep per armed timer; none per event.
 
-- The reply identifies the request it answers (work item and attempt); late and stale advice is ignored.
-- The controller checks advice against its own bounds (value ranges, an attempt cap). Advice outside them is counted and discarded.
-- A timeout, discarded advice, or a closed reply input falls back to the built-in policy. A missing or wrong advisor costs one decision timeout, never a stall.
-- Lag on the reply ring is counted but is not a fault, unlike lag on other inputs: otherwise whoever can write advice could fault the controller by flooding it.
-- The controller still writes every command. Advice selects among transitions; it never writes a command record.
+## 4. Several instances
 
-An advisor on another machine reaches the two records through the remote-access interface (`aimdb-client` or a tool built on it). Only the reply record is writable from outside (`allow_write_key`); the controller, its handles and its timing stay on the device. A decision phase is resumed after a restore: asking again is harmless, because advice changes nothing until the controller accepts it.
+Workloads can run in separate AimDB instances. The controller code does
+not change; where its handles come from does.
 
-## Restart
+- **One process.** Take each handle from the instance that owns the
+  record and pass them together. Stamps then come from two clocks and
+  cannot be compared: a reply written after a state entry can carry a
+  smaller stamp than the entry. Matching replies on their request
+  identity is unaffected.
+- **Separate processes or machines.** The controller takes all its
+  handles from its own instance, and commands, mode and replies cross
+  with record links (`link_to` for commands and mode, `link_from` for
+  replies). A linked value is stamped when it arrives in the local record,
+  so local stamps stay ordered. The ring rules hold only after arrival;
+  the transport decides what is lost, duplicated or reordered on the way,
+  which reply matching, epochs and timeouts absorb. A reply lost before
+  the link forwarded it is not reported as lag in the controller's ring:
+  the inbound link logs the gap and continues, so the controller sees
+  nothing until the step timeout. Size the device-side reply rings for
+  the link, not only for the controller.
 
-The latest phase value is a restore point. Restoring it does not restore the physical world, so each phase that issues a request needs a restart policy:
+**When an instance stops.** Stopping an instance's runner drops its tasks
+but not its records, so readers held by the controller stay open and
+nothing tells it: only the step timeout ends the wait. When the instance
+itself is dropped, its readers close; `Inputs` reports the close once
+through the input's mapping and stops polling that input, and the
+controller treats it as a fault. Watch other instances explicitly (a
+heartbeat or connection-state record) if a step timeout is too slow a
+signal.
+
+## 5. Decision points and restart
+
+### 5.1 Decision points
+
+An advisor outside the controller, such as an LLM off the device, can
+make chosen decisions without becoming the controller. In a decision
+phase the controller writes a request to a `ctl.decision.request` ring
+and waits on a `ctl.decision.reply` ring. It treats advice like any reply:
+
+- The reply identifies the request it answers (work item and attempt);
+  late and stale advice is ignored.
+- The controller checks advice against its own bounds (value ranges, an
+  attempt cap). Advice outside them is counted and discarded.
+- A timeout, discarded advice, or a closed reply input falls back to the
+  built-in policy. A missing or wrong advisor costs one decision timeout,
+  never a stall.
+- Lag on the reply ring is counted but is not a fault, unlike lag on
+  other inputs: otherwise whoever can write advice could fault the
+  controller by flooding it. The input's mapping in `Inputs` decides this
+  per input.
+- The controller still writes every command and the mode. Advice selects
+  among transitions; it never writes a command record.
+
+An advisor on another machine reaches the two records through the
+remote-access interface (`aimdb-client` or a tool built on it). Only the
+reply record is writable from outside (`allow_write_key`); the
+controller, its handles and its timing stay on the device.
+
+### 5.2 Restart
+
+The latest phase value is a restore point. On restore, the controller
+enters the restored phase like any other, so it writes
+`mode_of(restored_phase)` with a new epoch. Restoring the phase does not
+restore the physical world, so each phase that issues a request needs a
+restart policy:
 
 | Restored phase | Policy | Reason |
 | --- | --- | --- |
@@ -75,22 +321,246 @@ The latest phase value is a restore point. Restoring it does not restore the phy
 | Waiting for advice | Resume; ask again | Advice has no effect until accepted |
 | No command pending | Resume | Nothing to repeat |
 
-The entry counter continues from the restored value. Repeating a request after a restore is safe only if its consumer treats repeats as harmless.
+The entry counter and the epoch continue from the restored values.
+Repeating a request after a restore is safe only if its consumer treats
+repeats as harmless.
 
-## Delivery limits
+### 5.3 Delivery limits
 
-- A ring preserves order within that record for each subscriber. Subscription starts at the time of subscription. Overflow reports lag. Size each ring for the expected burst and handle lag explicitly. The controller treats lag on any of its inputs as a fault, because it cannot know which event it lost. A slow consumer of a request ring is told it lagged and loses the overwritten requests, so size each request ring for the longest pause of its consumer.
-- Completing the writes before handling another event orders the controller's work. Each record becomes visible independently. A crash can occur between the snapshot and command writes.
-- A reply must identify the request it answers, for example by work item and attempt. Equal timestamps can occur, so timestamp comparison alone cannot establish that a reply was written after state entry.
-- Writing a request establishes that the controller issued it. Evidence of completion comes from the device protocol. Restoring a phase snapshot alone cannot establish whether a physical action occurred.
-- An outbound link writes the serialized record unwrapped, and the AimX server takes a top-level `value` field as its `{"value": …}` wrapper. A linked record type with a field named `value` therefore loses every write, and the server discards the error. Until core fixes this, wrap linked payloads as `{"value": …}` or avoid that field name.
-- The controller writes through producer handles taken after `build()`, which the build-time writer check does not see: a record that already has a `.source()` still hands out a producer, and the build succeeds. Keep each command record's single writer visible in code review.
+- A ring preserves order within that record for each subscriber.
+  Subscription starts at the time of subscription. Overflow reports lag.
+  Size each ring for the expected burst and handle lag explicitly. The
+  controller treats lag on any of its inputs as a fault, because it
+  cannot know which event it lost. A slow consumer of a request ring is
+  told it lagged and loses the overwritten requests, so size each request
+  ring for the longest pause of its consumer.
+- Completing the writes before handling another event orders the
+  controller's work. Each record becomes visible independently. A crash
+  can occur between the snapshot, mode and command writes.
+- A reply must identify the request it answers, for example by work item
+  and attempt. Equal timestamps can occur, so timestamp comparison alone
+  cannot establish that a reply was written after state entry.
+- Writing a request establishes that the controller issued it. Evidence
+  of completion comes from the device protocol. Restoring a phase
+  snapshot alone cannot establish whether a physical action occurred.
+- A mode read is a snapshot. It gates; it never proves that a transition
+  happened or that a peer has seen it (§2.4).
+- Until §6.1 lands: an outbound link writes the serialized record
+  unwrapped, and the AimX server takes a top-level `value` field as its
+  `{"value": …}` wrapper, so a linked type with a field named `value`
+  loses every write; and producer handles taken after `build()` bypass
+  the writer check, so a record with a `.source()` still hands out a
+  producer.
 
-## Prototype evidence and scope
+## 6. Phase 1
 
-Two throwaway prototypes, not merged, run on Tokio with simulated devices. The scenario: a work item starts a sequence of configure, acknowledge, request and result, with up to three attempts, each with an adjusted configuration value; after the third failed result the controller issues an abort request.
+### 6.1 Implemented in core
 
-**The first prototype** built a framework that derived commands from subscriptions to the phase record. With the phase record on `SingleLatest`, the abort request was lost in 50 of 50 runs when the work item was cancelled right after the third failed result. This is why the controller writes commands directly.
+Each item is generic record behaviour, useful beyond orchestration. None
+of them encodes modes, phases or policy.
+
+| Item | API | Behaviour | Replaces in user code |
+| --- | --- | --- | --- |
+| Current value from a consumer | `Consumer::<T>::latest() -> Option<Stamped<T>>` | Reads the buffer's current value through `DynBuffer::peek`, the read already behind `record.latest()` and AimX `record.get`. `None` before the first write and for rings. Moves no subscriber. | A second reader, a merged poll and a cached copy in every mode-aware task |
+| Input merge | `Inputs<E>`: `new()`, `on(reader, map)`, `async next(&mut Timer) -> Next<E>`; `enum Next<E> { Event(E), Timeout, Closed }` | Polls inputs in registration order, then the timer (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no timer is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
+| Entry timer | `Timer::new(&RuntimeContext, Option<Duration>)`, `Timer::none()`, `is_armed()` | Wraps `RuntimeContext::sleep`. Fires once, then behaves as unarmed. Dropping it cancels the timeout. | An `Option<BoxFuture>` polled by hand |
+| Single writer | Registrar `.single_writer()` | Build fails if the record has more than one writer among `.source()`, transform output, inbound link and remote write access. `AimDb::producer` on such a record fails if any writer exists or a producer was already handed out. | "One writer" as a code-review rule |
+| Conflicting declaration | none (build check) | Declaring a record twice with the same type and the same buffer configuration stays accepted. A different buffer configuration fails `build()`, as a different type already does (063 §5.5). | Declaration order silently deciding the buffer |
+| Linked `value` field | none (fix) | An outbound link wraps every payload as `{"value": …}`, so a type with a field named `value` arrives unchanged. | Wrapping or renaming fields by hand |
+
+Tests for each item: unit tests in `aimdb-core`, and Tokio integration
+tests for `Inputs` and `Timer` covering priority, skipping, lag, close,
+`Closed`, timer fire-once and cancel on drop. `Inputs` and `Timer` also
+build for `thumbv8m.main-none-eabihf` and `wasm32-unknown-unknown`.
+
+### 6.2 Stays application code
+
+| Concern | Where it lives |
+| --- | --- |
+| The mode enum, `ModeSnapshot` and `mode_of` | The controller's crate |
+| `admit`, rejection types, reject-or-queue choice | Each task or device crate |
+| Phases, events, `next`, `timeout`, restart policy | The controller's crate, as pure functions |
+| The entry loop (§3.3) built on `Inputs` and `Timer` | The controller's crate |
+| Request identity, attempts and epochs in command and reply types | The record contracts |
+| `register` / `register_peer` and placement | The controller's crate |
+| Heartbeat or connection-state records for other instances | The application, until phase 2 |
+| Decision requests, advice bounds and fallback | The controller's crate |
+
+## 7. Reference shape after phase 1
+
+A camera system: the controller configures the camera, waits for its
+acknowledgement with up to three attempts, then moves to `Ready` or
+`Fault`. An acquisition task acquires on external triggers only while
+the system is `Ready`.
+
+### 7.1 Records
+
+```rust
+pub const MODE:    Name<ModeSnapshot> = Name::new("sys.mode");
+pub const CAM_CFG: Name<CameraCfg>    = Name::new("cam.cfg");
+pub const CAM_ACK: Name<CfgApplied>   = Name::new("cam.cfg.applied");
+pub const TRIGGER: Name<AcqTrigger>   = Name::new("acq.trigger");
+pub const RESULT:  Name<AcqResult>    = Name::new("acq.result");
+
+pub fn register(b: &mut AimDbBuilder<R>) {
+    b.configure(MODE,    |r| r.buffer(BufferCfg::SingleLatest).single_writer());
+    b.configure(CAM_CFG, |r| r.buffer(BufferCfg::SingleLatest).single_writer());
+    b.configure(CAM_ACK, |r| r.buffer(BufferCfg::SpmcRing { capacity: 8 }));
+    b.configure(TRIGGER, |r| r.buffer(BufferCfg::SpmcRing { capacity: 8 }));
+    b.configure(RESULT,  |r| r.buffer(BufferCfg::SpmcRing { capacity: 16 }));
+}
+```
+
+### 7.2 Policy
+
+```rust
+#[derive(Clone, Copy, Debug)]
+pub enum Phase { Configuring { attempt: u8 }, Ready, Fault }
+
+pub enum Event { CfgApplied { attempt: u8 }, Timeout, InputFault }
+
+pub fn mode_of(p: Phase) -> Mode {
+    match p {
+        Phase::Configuring { .. } => Mode::Preparing,
+        Phase::Ready => Mode::Ready,
+        Phase::Fault => Mode::Fault,
+    }
+}
+
+pub fn next(p: Phase, ev: Event) -> Option<Phase> {
+    match (p, ev) {
+        (_, Event::InputFault) => Some(Phase::Fault),
+        (Phase::Configuring { attempt }, Event::CfgApplied { attempt: a }) if a == attempt =>
+            Some(Phase::Ready),
+        (Phase::Configuring { attempt }, Event::Timeout) if attempt < 2 =>
+            Some(Phase::Configuring { attempt: attempt + 1 }),
+        (Phase::Configuring { .. }, Event::Timeout) => Some(Phase::Fault),
+        _ => None, // stale acknowledgement or irrelevant event
+    }
+}
+
+pub fn timeout(p: Phase) -> Option<Duration> {
+    matches!(p, Phase::Configuring { .. }).then_some(Duration::from_secs(2))
+}
+
+pub fn cfg_for(attempt: u8) -> CameraCfg {
+    CameraCfg { exposure_us: 1000 + 200 * attempt as u32, attempt }
+}
+```
+
+### 7.3 Controller
+
+```rust
+pub struct CtlHandles {
+    pub mode: Producer<ModeSnapshot>,
+    pub cfg: Producer<CameraCfg>,
+    pub ack: Reader<CfgApplied>,
+}
+
+pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
+    let mut inputs = Inputs::new().on(h.ack, |r| Some(match r {
+        Ok(v) => Event::CfgApplied { attempt: v.value.attempt },
+        Err(_) => Event::InputFault,
+    }));
+
+    let mut phase = Phase::Configuring { attempt: 0 };
+    let mut last_mode = None;
+    let mut epoch = 0;
+    loop {
+        // Entry (§3.3): mode before commands, one timer per entry.
+        let mode = mode_of(phase);
+        if last_mode != Some(mode) {
+            epoch += 1;
+            h.mode.produce(ModeSnapshot { mode, epoch });
+            last_mode = Some(mode);
+        }
+        if let Phase::Configuring { attempt } = phase {
+            h.cfg.produce(cfg_for(attempt));
+        }
+        let mut timer = Timer::new(&ctx, timeout(phase));
+
+        phase = loop {
+            let ev = match inputs.next(&mut timer).await {
+                Next::Event(e) => e,
+                Next::Timeout => Event::Timeout,
+                Next::Closed => Event::InputFault,
+            };
+            if let Some(p) = next(phase, ev) { break p; }
+        };
+        // `timer` drops here: leaving the phase cancels its timeout.
+    }
+}
+```
+
+(A real controller also writes `ctl.phase` with its entry counter; it is
+left out here for brevity. In `Fault` with every input closed, the loop
+should stop rather than re-enter `Fault`.)
+
+### 7.4 Mode-aware task
+
+```rust
+pub async fn acquisition(
+    trigger: Consumer<AcqTrigger>,
+    mode: Consumer<ModeSnapshot>,
+    results: Producer<AcqResult>,
+) {
+    let mut triggers = trigger.subscribe();
+    while let Ok(t) = triggers.recv().await {
+        let result = match admit(mode.latest().map(|m| m.value.mode)) {
+            Ok(()) => acquire(&t.value).await,
+            Err(reason) => AcqResult::Rejected { id: t.value.id, reason },
+        };
+        results.produce(result);
+    }
+}
+```
+
+### 7.5 Wiring and tests
+
+```rust
+let mut b = AimDbBuilder::new().runtime(adapter);
+records::register(&mut b);
+let (db, runner) = b.build().await?;
+
+let ctl = CtlHandles {
+    mode: db.producer(MODE)?,
+    cfg: db.producer(CAM_CFG)?,
+    ack: db.consumer(CAM_ACK)?.subscribe(), // subscribe before spawning
+};
+spawn(controller(ctx.clone(), ctl));
+spawn(acquisition(db.consumer(TRIGGER)?, db.consumer(MODE)?, db.producer(RESULT)?));
+spawn(runner.run());
+```
+
+```rust
+#[test]
+fn stale_ack_ignored_then_fault_after_three_timeouts() {
+    let p = Phase::Configuring { attempt: 1 };
+    assert!(next(p, Event::CfgApplied { attempt: 0 }).is_none());
+    let p = next(p, Event::Timeout).unwrap();
+    assert!(matches!(next(p, Event::Timeout), Some(Phase::Fault)));
+    assert_eq!(admit(Some(mode_of(Phase::Fault))), Err(Rejected::NotReady(Mode::Fault)));
+}
+```
+
+The application writes the policy, one controller loop and one line of
+mode check per task. Everything else is ordinary record usage.
+
+## 8. Prototype evidence
+
+Two throwaway prototypes, not merged, ran on Tokio with simulated
+devices, before phase 1. They used a hand-written poll where §3.5 now
+uses `Inputs`, and had no mode record. The scenario: a work item starts a
+sequence of configure, acknowledge, request and result, with up to three
+attempts, each with an adjusted configuration value; after the third
+failed result the controller issues an abort request.
+
+**The first prototype** built a framework that derived commands from
+subscriptions to the phase record. With the phase record on
+`SingleLatest`, the abort request was lost in 50 of 50 runs when the work
+item was cancelled right after the third failed result. This is why the
+controller writes commands directly, and why a mode change must never
+trigger an action (§2.4).
 
 **The second prototype** built the controller in this document:
 
@@ -124,8 +594,36 @@ Two throwaway prototypes, not merged, run on Tokio with simulated devices. The s
 | Linked field named `value` | Ten linked writes each: a type with a `value` field arrived 0 times; the same type wrapped as `{"value": …}`, and a type without that field, arrived |
 | Two instances, linked over UDS | Commands linked out, replies linked in: the three-attempt run completed without a timeout in 50 of 50 runs, with and without first waiting for the inbound links; each acknowledgement's local stamp came after the entry's in 50 of 50 |
 
-The controller crate is runtime-neutral (`no_std` with `alloc`) and cross-compiled for Cortex-M (`thumbv8m.main-none-eabihf`) and WASM (`wasm32-unknown-unknown`). Unverified: hardware behavior, running under Embassy (where the controller needs its own task), crash recovery, restore through `aimdb-persistence` (the prototype restored from another instance's latest value), links other than one UDS connection on one host, and a real LLM as advisor (the prototype's advisor is scripted; an LLM's latency sets the decision timeout). No startup loss was seen over that link, but the prototype did not establish why: a link whose replies travel on a separate connection, or a device that writes before it is asked, may still race the inbound subscription.
+The controller crate is runtime-neutral (`no_std` with `alloc`) and
+cross-compiled for Cortex-M (`thumbv8m.main-none-eabihf`) and WASM
+(`wasm32-unknown-unknown`). Unverified: hardware behavior, running under
+Embassy (where the controller needs its own task), crash recovery,
+restore through `aimdb-persistence` (the prototype restored from another
+instance's latest value), links other than one UDS connection on one
+host, a real LLM as advisor (the prototype's advisor is scripted; an
+LLM's latency sets the decision timeout), and the mode record and
+mode-aware tasks of §2, which postdate the prototypes. No startup loss
+was seen over that link, but the prototype did not establish why: a link
+whose replies travel on a separate connection, or a device that writes
+before it is asked, may still race the inbound subscription.
 
-An application controller can hold ordinary AimDB producer handles for its phase and commands. This document proposes no core API change. Revisit framework support when a concrete application demonstrates a requirement the existing record APIs cannot meet.
+## 9. Phase 2 (after phase 1 lands)
 
-Deferred with the framework: a controller test harness, state views in Architect, and reusable sub-sequences.
+Phase 2 starts once §6.1 is implemented and the reference shape of §7
+runs against it. Candidates, none committed:
+
+- **`aimdb-flow` crate.** A `Policy` trait (`next`, `timeout`, `enter`)
+  and a `run` function that owns the entry loop of §3.3: entry counter,
+  mode-before-commands, one timer per entry, cancel on exit. Kept out of
+  core because it encodes one orchestration style. Adopt it only if a
+  real application (the camera system is the first candidate) shows the
+  loop being rewritten or gotten wrong.
+- **Link gaps reported as lag.** An inbound link that detects a gap
+  reports lag on the local ring, so the controller's lag rule covers
+  replies lost on a link and co-located and linked deployments behave the
+  same (§8, reply burst).
+- **Link connection state as a record.** Each link publishes its state in
+  a core record, so a controller reacts to a lost peer without a
+  hand-made heartbeat (§4).
+- Deferred with the framework: a controller test harness, state views in
+  Architect, and reusable sub-sequences.
