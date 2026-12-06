@@ -6,6 +6,9 @@
 `Inputs`, `Next`, `Timer`, `single_writer` and the duplicate-declaration
 error are proposed APIs; everything else used here already exists.
 
+**Prerequisites:** #549, #530, #550, #551 and #529 (§6.1) are implemented
+before phase 1 starts.
+
 **Goal:** An application can make its tasks behave according to a system
 mode, and can sequence work (configure, wait, request, retry, abort) in
 one testable controller, using ordinary records. Phase 1 adds the small,
@@ -56,7 +59,7 @@ pub enum Mode { Preparing, Ready, Fault }        // application-defined
 
 - `sys.mode` is a `SingleLatest` record. A mode is state: a task that
   subscribes or starts late reads the current one.
-- It has one writer, the controller, enforced with `single_writer` (§6.1).
+- It has one writer, the controller, enforced with `single_writer` (#550, §6.1).
 - The record holds the mode and nothing else. It carries no counter or
   epoch: the controller's own replies and request identities already
   absorb a stale mode read (§2.4). The controller's entry counter lives
@@ -77,7 +80,7 @@ pub fn admit(mode: Option<Mode>) -> Result<(), Rejected> {
 ```
 
 A task awaits its own trigger, reads the current mode with
-`Consumer::latest()` (§6.1), and calls `admit`. It needs no second
+`Consumer::latest()` (#549, §6.1), and calls `admit`. It needs no second
 reader, no merged poll and no cached copy. Before the first mode is
 written, `latest()` returns `None`; treat that as not ready.
 
@@ -203,7 +206,7 @@ bundle and the device tasks do not change between the two.
   runtime-neutral `register` takes a small hook that builds a buffer from
   a `BufferCfg`.
 - Give each record one declarer: the controller's crate declares the
-  records it writes and reads, and device crates take handles. Phase 1
+  records it writes and reads, and device crates take handles. #551
   turns a conflicting second declaration into a build error (§6.1).
 - Co-located is the default. A linked controller costs a second instance,
   a connector and a hop per command and reply, and it loses lag detection
@@ -216,7 +219,7 @@ The prototypes wrote this as a hand-written poll: one `poll_fn` closure
 calling `Reader::poll_recv` on each input in a fixed order, then the
 timer. No busy waiting: every input that returns `Pending` registers the
 task's waker, so a write to any input wakes the loop. Phase 1 moves that
-code into core as `Inputs<E>` and `Timer` (§6.1):
+code into core as `Inputs<E>` and `Timer` (§6.2):
 
 ```rust
 let mut inputs = Inputs::new()
@@ -382,7 +385,7 @@ repeats as harmless.
   snapshot alone cannot establish whether a physical action occurred.
 - A mode read is a snapshot. It gates; it never proves that a transition
   happened or that a peer has seen it (§2.4).
-- Until §6.1 lands: an outbound link writes the serialized record
+- Until #529 and #530 are fixed (§6.1): an outbound link writes the serialized record
   unwrapped, and the AimX server takes a top-level `value` field as its
   `{"value": …}` wrapper, so a linked type with a field named `value`
   loses every write; and producer handles taken after `build()` bypass
@@ -391,26 +394,35 @@ repeats as harmless.
 
 ## 6. Phase 1
 
-### 6.1 Implemented in core
+### 6.1 Prerequisites
 
-Each item is generic record behaviour, useful beyond orchestration. None
-of them encodes modes, phases or policy.
+Implemented before phase 1 starts, each in its own PR as tracked in its
+issue. Each item is generic record behaviour, useful beyond
+orchestration. None of them encodes modes, phases or policy.
+
+| Item | API | Behaviour | Replaces in user code | Issue |
+| --- | --- | --- | --- | --- |
+| Current value from a consumer | `Consumer::<T>::latest() -> Option<Stamped<T>>` | Reads the buffer's current value through `DynBuffer::peek`, the read already behind `record.latest()` and AimX `record.get`. `None` before the first write and for rings. Moves no subscriber. | A second reader, a merged poll and a cached copy in every mode-aware task | #549 |
+| Writers checked after `build()` | none (fix) | `db.producer()`, `db.produce()` and remote writes on a record with a `.source()` or transform fail. | A second writer racing a source unnoticed | #530 (PR #533) |
+| Single writer | Registrar `.single_writer()` | Build fails if the record has more than one writer among `.source()`, transform output, inbound link and remote write access. `AimDb::producer` on such a record fails if any writer exists or a producer was already handed out. | "One writer" as a code-review rule | #550 (after #530) |
+| Conflicting declaration | none (build check) | Declaring a record twice with the same type and the same buffer configuration stays accepted. A different buffer configuration fails `build()`, as a different type already does (063 §5.5). | Declaration order silently deciding the buffer | #551 |
+| Linked `value` field | none (fix) | An outbound link wraps every payload as `{"value": …}`, so a type with a field named `value` arrives unchanged. | Wrapping or renaming fields by hand | #529 (PRs #531 and #522 take opposite approaches; one is chosen) |
+
+### 6.2 Implemented in phase 1
+
+Also generic record behaviour; neither encodes modes, phases or policy.
 
 | Item | API | Behaviour | Replaces in user code |
 | --- | --- | --- | --- |
-| Current value from a consumer | `Consumer::<T>::latest() -> Option<Stamped<T>>` | Reads the buffer's current value through `DynBuffer::peek`, the read already behind `record.latest()` and AimX `record.get`. `None` before the first write and for rings. Moves no subscriber. | A second reader, a merged poll and a cached copy in every mode-aware task |
 | Input merge | `Inputs<E>`: `new()`, `on(reader, map)`, `async next(&mut Timer) -> Next<E>`; `enum Next<E> { Event(E), Timeout, Closed }` | Polls inputs in registration order, then the timer (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no timer is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
 | Entry timer | `Timer::new(&RuntimeContext, Option<Duration>)`, `Timer::none()`, `is_armed()` | Wraps `RuntimeContext::sleep`. Fires once, then behaves as unarmed. Dropping it cancels the timeout. | An `Option<BoxFuture>` polled by hand |
-| Single writer | Registrar `.single_writer()` | Build fails if the record has more than one writer among `.source()`, transform output, inbound link and remote write access. `AimDb::producer` on such a record fails if any writer exists or a producer was already handed out. | "One writer" as a code-review rule |
-| Conflicting declaration | none (build check) | Declaring a record twice with the same type and the same buffer configuration stays accepted. A different buffer configuration fails `build()`, as a different type already does (063 §5.5). | Declaration order silently deciding the buffer |
-| Linked `value` field | none (fix) | An outbound link wraps every payload as `{"value": …}`, so a type with a field named `value` arrives unchanged. | Wrapping or renaming fields by hand |
 
-Tests for each item: unit tests in `aimdb-core`, and Tokio integration
-tests for `Inputs` and `Timer` covering priority, skipping, lag, close,
-`Closed`, timer fire-once and cancel on drop. `Inputs` and `Timer` also
-build for `thumbv8m.main-none-eabihf` and `wasm32-unknown-unknown`.
+Tests: Tokio integration tests for `Inputs` and `Timer` covering
+priority, skipping, lag, close, `Closed`, timer fire-once and cancel on
+drop. `Inputs` and `Timer` also build for `thumbv8m.main-none-eabihf`
+and `wasm32-unknown-unknown`.
 
-### 6.2 Stays application code
+### 6.3 Stays application code
 
 | Concern | Where it lives |
 | --- | --- |
@@ -645,7 +657,7 @@ before it is asked, may still race the inbound subscription.
 
 ## 9. Phase 2 (after phase 1 lands)
 
-Phase 2 starts once §6.1 is implemented and the reference shape of §7
+Phase 2 starts once §6.2 is implemented and the reference shape of §7
 runs against it. Candidates, none committed:
 
 - **`aimdb-flow` crate.** A `Policy` trait (`next`, `timeout`, `enter`)
