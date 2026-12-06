@@ -29,6 +29,12 @@ struct Msg {
     v: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Measurement {
+    value: u64,
+    unit: String,
+}
+
 /// Re-assert `db.<key>` reaches `want`, re-driving `push` each tick so the test
 /// is robust against subscription-registration timing (a fresh subscriber may
 /// only see values produced after it attaches).
@@ -50,7 +56,7 @@ async fn mirror_reaches(
 
 #[tokio::test]
 async fn pump_client_mirrors_record_both_directions() {
-    let key_cfg_1 = aimdb_core::Name::<Msg>::new("cfg");
+    let key_cfg_1 = aimdb_core::Name::<Measurement>::new("cfg");
     let key_tele_2 = aimdb_core::Name::<Msg>::new("tele");
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("aimdb.sock");
@@ -94,7 +100,7 @@ async fn pump_client_mirrors_record_both_directions() {
         reg.buffer(BufferCfg::SingleLatest)
             .with_remote_access()
             .link_to("uds://cfg")
-            .with_serializer(|_ctx, m: &Msg| Ok(serde_json::to_vec(m).expect("serialize")))
+            .with_serializer(|_ctx, m: &Measurement| Ok(serde_json::to_vec(m).expect("serialize")))
             .finish();
     });
     cb.configure(key_tele_2, |reg| {
@@ -114,10 +120,11 @@ async fn pump_client_mirrors_record_both_directions() {
     tokio::spawn(client_runner.run());
 
     // client → server: producing client `cfg` mirrors to server `cfg`.
-    let want_cfg = json!({ "v": 7 });
+    // A record field named `value` must survive alongside its siblings.
+    let want_cfg = json!({ "value": 7, "unit": "ms" });
     let mirrored_out = mirror_reaches(&server_db, "cfg", &want_cfg, || {
         client_db
-            .set_record_from_json("cfg", json!({ "v": 7 }))
+            .set_record_from_json("cfg", want_cfg.clone())
             .expect("set client cfg");
     })
     .await;
