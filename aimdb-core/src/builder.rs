@@ -32,7 +32,7 @@ type StartFnType = Box<dyn FnOnce(crate::RuntimeContext) -> BoxFuture + Send>;
 type SpawnFnType = Box<dyn FnOnce(&Arc<AimDb>, RecordId) -> DbResult<Vec<BoxFuture>> + Send>;
 use crate::record_id::{RecordId, RecordKey, StringKey};
 use crate::typed_api::RecordRegistrar;
-use crate::typed_record::{AnyRecord, AnyRecordExt, RecordFutureCollector, TypedRecord};
+use crate::typed_record::{AnyRecord, RecordFutureCollector, TypedRecord};
 use crate::{DbError, DbResult};
 
 /// One registered record: its key, concrete type, and type-erased storage.
@@ -587,27 +587,11 @@ impl AimDbBuilder {
             return self;
         }
 
-        self.record_index.insert(record_key, self.records.len());
-        self.records.push((
-            record_key,
-            TypeId::of::<Payload<K>>(),
-            Box::new(TypedRecord::<Payload<K>>::new()),
-        ));
-        #[allow(
-            clippy::expect_used,
-            clippy::unwrap_used,
-            reason = "the record was pushed just above with this payload type"
-        )]
-        let rec = self
-            .records
-            .last_mut()
-            .unwrap()
-            .2
-            .as_typed_mut::<Payload<K>>()
-            .expect("record registry type mismatch — this is a bug in aimdb-core");
-
+        // Configure the record before storing it: the list holds it as
+        // `Box<dyn AnyRecord>`, which would need a downcast to configure.
+        let mut rec = TypedRecord::<Payload<K>>::new();
         let mut reg = RecordRegistrar {
-            rec,
+            rec: &mut rec,
             connector_builders: &self.connector_builders,
             builder_id: self.builder_id,
             record_key: record_key.as_str().to_string(),
@@ -620,6 +604,10 @@ impl AimDbBuilder {
             reg.rec.set_schema(name, version);
         }
         f(&mut reg);
+
+        self.record_index.insert(record_key, self.records.len());
+        self.records
+            .push((record_key, TypeId::of::<Payload<K>>(), Box::new(rec)));
 
         let spawn_fn: SpawnFnType = Box::new(move |db: &Arc<AimDb>, id: RecordId| {
             let typed_record = db.inner().get_typed_record_by_id::<Payload<K>>(id)?;
