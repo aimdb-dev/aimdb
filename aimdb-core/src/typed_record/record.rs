@@ -200,7 +200,7 @@ pub struct TypedRecord<T: Send + 'static + Debug + Clone> {
 
     /// On a single-writer record: a runtime write handle (`db.producer()` /
     /// `db.produce()`) was handed out. Never reset — the record is used up.
-    runtime_writer_taken: Mutex<bool>,
+    runtime_writer_taken: portable_atomic::AtomicBool,
 
     /// Buffer configuration cached for metadata / dependency-graph reporting.
     /// Set via `set_buffer_cfg()` after `set_buffer()`.
@@ -260,7 +260,7 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
             build_writer: None,
             single_writer: false,
             remote_writer: false,
-            runtime_writer_taken: Mutex::new(false),
+            runtime_writer_taken: portable_atomic::AtomicBool::new(false),
             buffer_cfg: None,
             outbound_connectors: Vec::new(),
             inbound_connectors: Vec::new(),
@@ -661,13 +661,15 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
         if self.remote_writer {
             return Err(refuse("remote write access"));
         }
-        let mut taken = lock(&self.runtime_writer_taken);
-        if *taken {
+        // One swap claims the record: of two concurrent calls, only one
+        // sees `false`.
+        if self
+            .runtime_writer_taken
+            .swap(true, portable_atomic::Ordering::AcqRel)
+        {
             return Err(refuse("a runtime producer (single-writer record)"));
         }
-        let handle = self.writer_handle()?;
-        *taken = true;
-        Ok(handle)
+        self.writer_handle()
     }
 
     /// Marks the record as taking exactly one writer (`.single_writer()`).
