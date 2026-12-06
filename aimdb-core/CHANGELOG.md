@@ -65,6 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`Consumer::latest()` (#549):** Non-blocking point-in-time read of a record's
+  current value (`Option<Stamped<T>>`) without subscribing, delegating to
+  `DynBuffer::peek`. Returns `None` before the first write or on `SpmcRing`
+  buffers, and does not affect any subscriber's `recv()` position.
 - **`RpcError::Unsupported` (#444),** wire code `"unsupported"`: the method
   exists but the target cannot serve it. Older clients decode an unknown code
   as `internal`.

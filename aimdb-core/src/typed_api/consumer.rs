@@ -79,6 +79,23 @@ where
         }
         crate::buffer::Reader::new(reader)
     }
+
+    /// Read the record's current value without subscribing.
+    ///
+    /// Returns a point-in-time snapshot of the buffer's current value, or `None`
+    /// if no value has been produced yet or the buffer has no canonical latest
+    /// value (such as [`BufferCfg::SpmcRing`](crate::buffer::BufferCfg::SpmcRing),
+    /// which always returns `None`).
+    ///
+    /// Intended for gates and state checks rather than observing transitions:
+    /// intermediate writes between calls are not observed, and calling
+    /// `latest()` does not advance or affect any subscriber's
+    /// [`Reader::recv()`](crate::buffer::Reader::recv) position.
+    ///
+    /// Non-blocking and infallible.
+    pub fn latest(&self) -> Option<crate::Stamped<T>> {
+        self.buffer.peek()
+    }
 }
 
 impl<T> Clone for Consumer<T> {
