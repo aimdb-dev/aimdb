@@ -34,8 +34,8 @@ tokio = { workspace = true, features = ["net", "io-util"] }
 aimdb-tokio-adapter = { path = "../aimdb-tokio-adapter" }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 # For the crate-level doc example (a mirrored record needs a JSON shape)
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0" 
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["std"] }
 # `tests/inline_envelope_refused.rs`: a versioned contract on a `uds://` link.
 aimdb-data-contracts = { path = "../aimdb-data-contracts", features = ["linkable-json", "migratable"] }
 
