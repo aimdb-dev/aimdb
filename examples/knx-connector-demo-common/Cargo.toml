@@ -21,7 +21,7 @@ aimdb-core = { path = "../../aimdb-core", default-features = false, features = [
 # KNX DPT encoding (no runtime features needed for the codecs)
 aimdb-knx-connector = { path = "../../aimdb-knx-connector", default-features = false }
 # Serialize/Deserialize on the shared types, for remote access
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive", "alloc"] }
 
 # Optional defmt for embedded logging
 defmt = { workspace = true, optional = true }

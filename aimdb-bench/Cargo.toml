@@ -115,7 +115,7 @@ aimdb-embassy-adapter = { path = "../aimdb-embassy-adapter", default-features = 
 tokio = { workspace = true, optional = true }
 
 # JSON output for baseline snapshots
-serde = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["derive", "alloc"] }
 serde_json = { workspace = true, optional = true }
 
 # migration_chain! for the b0_alloc_migration bench — std-gated like

@@ -99,7 +99,7 @@ futures-channel = { version = "0.3", default-features = false, features = ["allo
 async-channel = { version = "2", default-features = false }
 
 # Serialization (optional)
-serde = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["derive", "alloc"] }
 
 # Error handling (thiserror 2.x is no_std-capable; DbError derives it on every target)
 thiserror = { version = "2.0.16", default-features = false }

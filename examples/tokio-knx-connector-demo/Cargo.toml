@@ -40,7 +40,7 @@ aimdb-uds-connector = { path = "../../aimdb-uds-connector" }
 tokio = { workspace = true, features = ["full"] }
 
 # Serialization
-serde = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive", "alloc"] }
 serde_json = { workspace = true }
 
 # Optional tracing

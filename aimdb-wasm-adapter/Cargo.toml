@@ -57,7 +57,7 @@ web-sys = { version = "0.3", optional = true, features = [
 ] }
 
 # Serialization (no_std + alloc)
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive", "alloc"] }
 serde_json = { workspace = true }
 serde-wasm-bindgen = { version = "0.6", optional = true }
 

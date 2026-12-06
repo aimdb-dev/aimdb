@@ -24,7 +24,7 @@ aimdb-data-contracts = { path = "../../aimdb-data-contracts", default-features =
     "linkable-json",
 ] }
 # Serialize/Deserialize on the contracts: the wire format, and remote access
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive", "alloc"] }
 
 # Optional defmt for embedded logging
 defmt = { workspace = true, optional = true }

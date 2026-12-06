@@ -51,7 +51,7 @@ embassy-time = { workspace = true, features = [
 embassy-futures = { workspace = true }
 
 # Serde for the record type (RemoteSerialize = Serialize + DeserializeOwned)
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive", "alloc"] }
 
 # Embedded debugging and logging
 defmt = { workspace = true }
