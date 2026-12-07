@@ -210,6 +210,10 @@ impl ConnectorBuilder for UdsServer {
     fn scheme(&self) -> &str {
         &self.scheme
     }
+
+    fn writable_keys(&self) -> Vec<String> {
+        self.config.security_policy.writable_records()
+    }
 }
 
 // ===========================================================================

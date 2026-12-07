@@ -740,7 +740,19 @@ impl AimDbBuilder {
                 .map(|message| ConfigError::new("", None, message)),
         );
 
+        // Remote write access counts as a writer of a `.single_writer()`
+        // record; connectors that grant it name the records here.
+        let remote_writable: Vec<String> = self
+            .connector_builders
+            .iter()
+            .flat_map(|b| b.writable_keys())
+            .collect();
+
         for (key, _, record) in self.records.iter_mut() {
+            if remote_writable.iter().any(|k| k == key.as_str()) {
+                record.mark_remote_writer();
+            }
+
             // Mistakes recorded during configuration — fill in the record key
             // the setters didn't have.
             for mut e in record.drain_config_errors() {
@@ -766,6 +778,11 @@ impl AimDbBuilder {
             if !record.inbound_connectors().is_empty() {
                 writers.push("inbound link");
             }
+            // A `.single_writer()` record counts remote write access too.
+            let single_writer = record.is_single_writer();
+            if single_writer && remote_writable.iter().any(|k| k == key.as_str()) {
+                writers.push("remote write access");
+            }
             if writers.len() > 1 {
                 let url = record
                     .inbound_connectors()
@@ -774,11 +791,19 @@ impl AimDbBuilder {
                 errors.push(ConfigError::new(
                     key.as_str(),
                     url,
-                    alloc::format!(
-                        "conflicting writers: record has {}; these are mutually \
-                         exclusive (all write the same buffer)",
-                        writers.join(" + ")
-                    ),
+                    if single_writer {
+                        alloc::format!(
+                            "conflicting writers: single-writer record has {}; \
+                             it takes exactly one",
+                            writers.join(" + ")
+                        )
+                    } else {
+                        alloc::format!(
+                            "conflicting writers: record has {}; these are mutually \
+                             exclusive (all write the same buffer)",
+                            writers.join(" + ")
+                        )
+                    },
                 ));
             }
 
@@ -1271,7 +1296,10 @@ impl AimDb {
     /// Uses O(1) key-based lookup to find the correct record. Sync + fallible —
     /// the lookup can fail, and so can the write on a record that already has
     /// a source or transform (a second writer would race it);
-    /// the buffer push itself is infallible.
+    /// the buffer push itself is infallible. On a
+    /// [`.single_writer()`](crate::RecordRegistrar::single_writer) record the
+    /// first runtime write — `produce()` or `producer()` — claims it, so
+    /// take a `Producer` once rather than calling `produce()` repeatedly.
     ///
     /// For hot paths, prefer `db.producer(aimdb_core::Name::<T>::new(key))?` once and reuse the
     /// returned handle.
@@ -1351,6 +1379,11 @@ impl AimDb {
     /// transform: that is its writer, and a second one would race it. Records
     /// with an inbound link accept producers (a two-way mirror writes locally),
     /// and several runtime producers on one record are allowed.
+    ///
+    /// A [`.single_writer()`](crate::RecordRegistrar::single_writer) record
+    /// also refuses with an inbound link or remote write access, and hands
+    /// out one runtime producer in total: a second call fails, even after
+    /// the first `Producer` is dropped.
     ///
     /// # Arguments
     /// * `key` - The record key (e.g., "sensor.temperature")
