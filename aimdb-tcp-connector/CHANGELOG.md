@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`TcpServer` reports its writable keys** (`ConnectorBuilder::writable_keys`), so
+  `build()` counts remote write access on `.single_writer()` records (#550).
+
 ### Removed (breaking)
 
 - **The deprecated `tokio-runtime` and `embassy-runtime` feature aliases

@@ -8,6 +8,7 @@ mod link_inbound;
 mod link_outbound;
 mod redeclare;
 mod registrar;
+mod single_writer;
 
 use super::*;
 use crate::{connector::SerializeError, DbResult};
@@ -28,6 +29,7 @@ use alloc::vec;
 
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "remote", derive(serde::Serialize, serde::Deserialize))]
 struct TestRecord {
     value: i32,
 }

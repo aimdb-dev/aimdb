@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`UdsServer` reports its writable keys** (`ConnectorBuilder::writable_keys`), so
+  `build()` counts remote write access on `.single_writer()` records (#550).
 - **Startup warning for `max_connections(1)`.** A persistent client such as
   `aimdb-mcp` can occupy the only slot, and instance discovery's separate
   connection then fails.

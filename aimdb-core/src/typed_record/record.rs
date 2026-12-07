@@ -156,6 +156,30 @@ where
 /// Typed record storage with producer/consumer functions
 ///
 /// Stores type-safe producer and consumer functions with optional buffering for async dispatch.
+///
+/// # Buffer access
+///
+/// A built record exposes its buffer for reading only:
+/// [`latest()`](Self::latest), [`subscribe()`](Self::subscribe),
+/// [`buffer_info()`](Self::buffer_info) and [`has_buffer()`](Self::has_buffer).
+///
+/// ```
+/// fn inspect(record: &aimdb_core::TypedRecord<u32>) {
+///     let _latest = record.latest();
+///     let _reader = record.subscribe();
+/// }
+/// ```
+///
+/// Writes go through the handles the database issues (`db.producer()`,
+/// `db.produce()`, a `.source()`, a transform, an inbound link, remote write
+/// access), which is where `.single_writer()` is enforced. There is no way to
+/// reach the buffer's `push` from outside the crate:
+///
+/// ```compile_fail,E0599
+/// fn write_around(record: &aimdb_core::TypedRecord<u32>) {
+///     let _ = record.buffer();
+/// }
+/// ```
 pub struct TypedRecord<T: Send + 'static + Debug + Clone> {
     /// Optional producer service - a task that generates data
     /// This will be auto-spawned during build() if present
@@ -188,6 +212,19 @@ pub struct TypedRecord<T: Send + 'static + Debug + Clone> {
     /// record, so after `build()` this is the only trace of them; runtime
     /// writers are checked against it.
     build_writer: Option<&'static str>,
+
+    /// Set by `.single_writer()`: the record takes exactly one writer,
+    /// counting inbound links, remote write access and runtime producers too.
+    single_writer: bool,
+
+    /// A connector grants remote clients write access to this record
+    /// ([`ConnectorBuilder::writable_keys`](crate::connector::ConnectorBuilder::writable_keys)).
+    /// Marked by `build()`; only consulted on single-writer records.
+    remote_writer: bool,
+
+    /// On a single-writer record: a runtime write handle (`db.producer()` /
+    /// `db.produce()`) was handed out. Never reset — the record is used up.
+    runtime_writer_taken: portable_atomic::AtomicBool,
 
     /// Buffer configuration cached for metadata / dependency-graph reporting.
     /// Set via `set_buffer_cfg()` after `set_buffer()`.
@@ -245,6 +282,9 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
             buffer: None,
             clock: None,
             build_writer: None,
+            single_writer: false,
+            remote_writer: false,
+            runtime_writer_taken: portable_atomic::AtomicBool::new(false),
             buffer_cfg: None,
             outbound_connectors: Vec::new(),
             inbound_connectors: Vec::new(),
@@ -578,14 +618,6 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
         self.buffer.is_some()
     }
 
-    /// Returns a reference to the buffer if present
-    ///
-    /// # Returns
-    /// `Some(&dyn DynBuffer<crate::Stamped<T>>)` if buffer is set, `None` otherwise
-    pub fn buffer(&self) -> Option<&dyn DynBuffer<crate::Stamped<T>>> {
-        self.buffer.as_deref()
-    }
-
     /// The record's own writer kind — `"source"` or `"transform"` — if it
     /// has one.
     ///
@@ -615,6 +647,10 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
     /// `build()` rejects between build-time writers. Records with an inbound
     /// link accept runtime writers (two-way mirrors write locally), and
     /// runtime writers are not exclusive among themselves.
+    ///
+    /// A `.single_writer()` record is stricter: it also refuses when it has
+    /// an inbound link or remote write access, and it hands out one runtime
+    /// write handle in total — the first call claims the record for good.
     pub(crate) fn runtime_writer_handle(
         &self,
         record_key: &str,
@@ -622,16 +658,39 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
     where
         T: Send + Clone + 'static,
     {
+        let refuse = |writer: &str| crate::DbError::InvalidOperation {
+            operation: "produce".to_string(),
+            reason: alloc::format!(
+                "record '{record_key}' already has {writer} writing it; \
+                 a second writer would race it as last-writer-wins"
+            ),
+        };
         if let Some(writer) = self.build_writer_kind() {
-            return Err(crate::DbError::InvalidOperation {
-                operation: "produce".to_string(),
-                reason: alloc::format!(
-                    "record '{record_key}' already has a {writer} writing it; \
-                     a second writer would race it as last-writer-wins"
-                ),
-            });
+            return Err(refuse(&alloc::format!("a {writer}")));
+        }
+        if !self.single_writer {
+            return self.writer_handle();
+        }
+        if !self.inbound_connectors.is_empty() {
+            return Err(refuse("an inbound link"));
+        }
+        if self.remote_writer {
+            return Err(refuse("remote write access"));
+        }
+        // One swap claims the record: of two concurrent calls, only one
+        // sees `false`.
+        if self
+            .runtime_writer_taken
+            .swap(true, portable_atomic::Ordering::AcqRel)
+        {
+            return Err(refuse("a runtime producer (single-writer record)"));
         }
         self.writer_handle()
+    }
+
+    /// Marks the record as taking exactly one writer (`.single_writer()`).
+    pub(crate) fn set_single_writer(&mut self) {
+        self.single_writer = true;
     }
 
     /// Returns a fresh `Arc<dyn WriteHandle<T>>` bound to this record's buffer
@@ -729,6 +788,21 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
                 "Cannot set record '{}' - it already has a {writer} writing it. \
                  Use internal application logic instead. \
                  Remote access can only set records without a source or transform.",
+                core::any::type_name::<T>()
+            )));
+        }
+
+        // A single-writer record takes remote writes only when remote write
+        // access is its one writer, which `build()` has checked.
+        if self.single_writer && !self.remote_writer {
+            report(RemoteWriteEvent::Rejected {
+                operation,
+                record_type: core::any::type_name::<T>(),
+            });
+
+            return Err(DbError::permission_denied(alloc::format!(
+                "Cannot set record '{}' - it is a single-writer record and no \
+                 connector grants remote write access to it.",
                 core::any::type_name::<T>()
             )));
         }
@@ -1026,6 +1100,14 @@ impl<T: Send + Sync + 'static + Debug + Clone> AnyRecord for TypedRecord<T> {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn is_single_writer(&self) -> bool {
+        self.single_writer
+    }
+
+    fn mark_remote_writer(&mut self) {
+        self.remote_writer = true;
     }
 
     fn drain_config_errors(&mut self) -> Vec<crate::error::ConfigError> {
