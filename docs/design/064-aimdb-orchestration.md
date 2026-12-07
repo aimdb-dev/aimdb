@@ -3,7 +3,7 @@
 **Status:** 📝 Proposed (phase 1). Prototype findings, December 2026.
 
 **Implementation baseline:** `main` at `b4817ff`, with the §6.1
-prerequisites merged. `Inputs`, `Next` and `Timer` are proposed APIs
+prerequisites merged. `Events`, `Wake` and `Deadline` are proposed APIs
 (§6.2); everything else used here already exists. The prototypes of §8
 ran at `ec6e94b`, before the prerequisites.
 
@@ -162,11 +162,11 @@ On every state entry, including a self-transition, it:
 1. increments the entry counter and writes the phase snapshot;
 2. writes the mode if `mode_of` changed;
 3. issues each command for that entry;
-4. arms one timer for the entry's timeout.
+4. arms one deadline for the entry's timeout.
 
 It finishes these writes before handling another event. Events that do
-not change the phase do not re-arm the timer. Leaving a state drops its
-timer, which cancels the timeout. Context updates are read when
+not change the phase do not re-arm the deadline. Leaving a state drops
+its deadline, which cancels the timeout. Context updates are read when
 evaluating an event and never cause a transition.
 
 The mode is written before the commands, so a co-located task that reads
@@ -213,17 +213,17 @@ bundle and the device tasks do not change between the two.
   a connector and a hop per command and reply, and it loses lag detection
   on replies (§4).
 
-### 3.5 Merging inputs with `Inputs` and `Timer`
+### 3.5 Merging inputs with `Events` and `Deadline`
 
-The controller waits on all of its inputs and its active timer at once.
+The controller waits on all of its inputs and its active deadline at once.
 The prototypes wrote this as a hand-written poll: one `poll_fn` closure
 calling `Reader::poll_recv` on each input in a fixed order, then the
 timer. No busy waiting: every input that returns `Pending` registers the
 task's waker, so a write to any input wakes the loop. Phase 1 moves that
-code into core as `Inputs<E>` and `Timer` (§6.2):
+code into core as `Events<E>` and `Deadline` (§6.2):
 
 ```rust
-let mut inputs = Inputs::new()
+let mut events = Events::new()
     .on(ack, |r| Some(match r {
         Ok(v) => Event::CfgApplied { attempt: v.value.attempt },
         Err(_) => Event::InputFault,               // lag or closed
@@ -233,11 +233,11 @@ let mut inputs = Inputs::new()
         Err(_) => Some(Event::InputFault),
     });
 
-let mut timer = Timer::new(&ctx, timeout(phase));  // one per entry
-match inputs.next(&mut timer).await {
-    Next::Event(e) => { /* evaluate e */ }
-    Next::Timeout => { /* evaluate the timeout */ }
-    Next::Closed => { /* every input closed and no timer armed */ }
+let mut deadline = Deadline::new(&ctx, timeout(phase));  // one per entry
+match events.wait(&mut deadline).await {
+    Wake::Event(e) => { /* evaluate e */ }
+    Wake::Timeout => { /* evaluate the timeout */ }
+    Wake::Closed => { /* every input closed and no deadline armed */ }
 }
 ```
 
@@ -259,7 +259,7 @@ The properties the controller relies on:
   together, the priority decides which is handled first, not the order in
   which they were written.
 - **No allocation per event.** One box per input when the set is built
-  and one boxed sleep per armed timer; none per event.
+  and one boxed sleep per armed deadline; none per event.
 
 ## 4. Several instances
 
@@ -286,7 +286,7 @@ not change; where its handles come from does.
 **When an instance stops.** Stopping an instance's runner drops its tasks
 but not its records, so readers held by the controller stay open and
 nothing tells it: only the step timeout ends the wait. When the instance
-itself is dropped, its readers close; `Inputs` reports the close once
+itself is dropped, its readers close; `Events` reports the close once
 through the input's mapping and stops polling that input, and the
 controller treats it as a fault. Watch other instances explicitly (a
 heartbeat or connection-state record) if a step timeout is too slow a
@@ -337,7 +337,7 @@ and waits on a `ctl.decision.reply` ring. It treats advice like any reply:
   never a stall.
 - Lag on the reply ring is counted but is not a fault, unlike lag on
   other inputs: otherwise whoever can write advice could fault the
-  controller by flooding it. The input's mapping in `Inputs` decides this
+  controller by flooding it. The input's mapping in `Events` decides this
   per input.
 - The controller still writes every command and the mode. Advice selects
   among transitions; it never writes a command record.
@@ -414,12 +414,19 @@ Also generic record behaviour; neither encodes modes, phases or policy.
 
 | Item | API | Behaviour | Replaces in user code |
 | --- | --- | --- | --- |
-| Input merge | `Inputs<E>`: `new()`, `on(reader, map)`, `async next(&mut Timer) -> Next<E>`; `enum Next<E> { Event(E), Timeout, Closed }` | Polls inputs in registration order, then the timer (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no timer is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
-| Entry timer | `Timer::new(&RuntimeContext, Option<Duration>)`, `Timer::none()`, `is_armed()` | Wraps `RuntimeContext::sleep`. Fires once, then behaves as unarmed. Dropping it cancels the timeout. | An `Option<BoxFuture>` polled by hand |
+| Input merge | `Events<E>`: `new()`, `on(reader, map)`, `async wait(&mut Deadline) -> Wake<E>`; `enum Wake<E> { Event(E), Timeout, Closed }` | Polls inputs in registration order, then the deadline (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no deadline is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
+| Entry deadline | `Deadline::new(&RuntimeContext, Option<Duration>)`, `Deadline::none()`, `is_armed()` | Wraps `RuntimeContext::sleep`. Fires once, then behaves as unarmed. Dropping it cancels the timeout. | An `Option<BoxFuture>` polled by hand |
 
-Tests: Tokio integration tests for `Inputs` and `Timer` covering
-priority, skipping, lag, close, `Closed`, timer fire-once and cancel on
-drop. `Inputs` and `Timer` also build for `thumbv8m.main-none-eabihf`
+Naming: `Events` reads records through `Reader`s. It is unrelated to the
+`Input` trait taken by `RecordRegistrar::input`, which writes into a
+record, and to a transform's inputs, which the graph shows. `Deadline`
+is one-shot and may be unarmed, and does not clash with
+`embassy_time::Timer`. `wait` and `Wake` leave `next` to the policy
+function.
+
+Tests: Tokio integration tests for `Events` and `Deadline` covering
+priority, skipping, lag, close, `Closed`, deadline fire-once and cancel
+on drop. `Events` and `Deadline` also build for `thumbv8m.main-none-eabihf`
 and `wasm32-unknown-unknown`.
 
 ### 6.3 Stays application code
@@ -429,7 +436,7 @@ and `wasm32-unknown-unknown`.
 | The mode enum and `mode_of` | The controller's crate |
 | `admit`, rejection types, reject-or-queue choice | Each task or device crate |
 | Phases, events, `next`, `timeout`, restart policy | The controller's crate, as pure functions |
-| The entry loop (§3.3) built on `Inputs` and `Timer` | The controller's crate |
+| The entry loop (§3.3) built on `Events` and `Deadline` | The controller's crate |
 | Request identity and attempts in command and reply types | The record contracts |
 | `register` / `register_peer` and placement | The controller's crate |
 | Heartbeat or connection-state records for other instances | The application, until phase 2 |
@@ -508,7 +515,7 @@ pub struct CtlHandles {
 }
 
 pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
-    let mut inputs = Inputs::new().on(h.ack, |r| Some(match r {
+    let mut events = Events::new().on(h.ack, |r| Some(match r {
         Ok(v) => Event::CfgApplied { attempt: v.value.attempt },
         Err(_) => Event::InputFault,
     }));
@@ -516,7 +523,7 @@ pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
     let mut phase = Phase::Configuring { attempt: 0 };
     let mut last_mode = None;
     loop {
-        // Entry (§3.3): mode before commands, one timer per entry.
+        // Entry (§3.3): mode before commands, one deadline per entry.
         let mode = mode_of(phase);
         if last_mode != Some(mode) {
             h.mode.produce(mode);
@@ -525,17 +532,17 @@ pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
         if let Phase::Configuring { attempt } = phase {
             h.cfg.produce(cfg_for(attempt));
         }
-        let mut timer = Timer::new(&ctx, timeout(phase));
+        let mut deadline = Deadline::new(&ctx, timeout(phase));
 
         phase = loop {
-            let ev = match inputs.next(&mut timer).await {
-                Next::Event(e) => e,
-                Next::Timeout => Event::Timeout,
-                Next::Closed => Event::InputFault,
+            let ev = match events.wait(&mut deadline).await {
+                Wake::Event(e) => e,
+                Wake::Timeout => Event::Timeout,
+                Wake::Closed => Event::InputFault,
             };
             if let Some(p) = next(phase, ev) { break p; }
         };
-        // `timer` drops here: leaving the phase cancels its timeout.
+        // `deadline` drops here: leaving the phase cancels its timeout.
     }
 }
 ```
@@ -598,7 +605,7 @@ mode check per task. Everything else is ordinary record usage.
 
 Two throwaway prototypes, not merged, ran on Tokio with simulated
 devices, before phase 1. They used a hand-written poll where §3.5 now
-uses `Inputs`, and had no mode record. The scenario: a work item starts a
+uses `Events`, and had no mode record. The scenario: a work item starts a
 sequence of configure, acknowledge, request and result, with up to three
 attempts, each with an adjusted configuration value; after the third
 failed result the controller issues an abort request.
@@ -662,7 +669,7 @@ runs against it. Candidates, none committed:
 
 - **`aimdb-flow` crate.** A `Policy` trait (`next`, `timeout`, `enter`)
   and a `run` function that owns the entry loop of §3.3: entry counter,
-  mode-before-commands, one timer per entry, cancel on exit. Kept out of
+  mode-before-commands, one deadline per entry, cancel on exit. Kept out of
   core because it encodes one orchestration style. Adopt it only if a
   real application (the camera system is the first candidate) shows the
   loop being rewritten or gotten wrong.
