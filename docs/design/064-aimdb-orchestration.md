@@ -2,12 +2,13 @@
 
 **Status:** 📝 Proposed (phase 1). Prototype findings, December 2026.
 
-**Implementation baseline:** `main` at `ec6e94b`. `Consumer::latest`,
-`Inputs`, `Next`, `Timer`, `single_writer` and the duplicate-declaration
-error are proposed APIs; everything else used here already exists.
+**Implementation baseline:** `main` at `b4817ff`, with the §6.1
+prerequisites merged. `Inputs`, `Next` and `Timer` are proposed APIs
+(§6.2); everything else used here already exists. The prototypes of §8
+ran at `ec6e94b`, before the prerequisites.
 
-**Prerequisites:** #549, #530, #550, #551 and #529 (§6.1) are implemented
-before phase 1 starts.
+**Prerequisites:** #549, #530, #550, #551 and #529 (§6.1) are
+implemented.
 
 **Goal:** An application can make its tasks behave according to a system
 mode, and can sequence work (configure, wait, request, retry, abort) in
@@ -206,8 +207,8 @@ bundle and the device tasks do not change between the two.
   runtime-neutral `register` takes a small hook that builds a buffer from
   a `BufferCfg`.
 - Give each record one declarer: the controller's crate declares the
-  records it writes and reads, and device crates take handles. #551
-  turns a conflicting second declaration into a build error (§6.1).
+  records it writes and reads, and device crates take handles. Since
+  #551 any second declaration of a key is a build error (§6.1).
 - Co-located is the default. A linked controller costs a second instance,
   a connector and a hop per command and reply, and it loses lag detection
   on replies (§4).
@@ -390,15 +391,12 @@ repeats as harmless.
   arrives unchanged. Link serializers emit the record itself. When
   upgrading a sender that added the prototype's `{"value": …}` wrapper in
   its serializer, remove it.
-- Until #530 is fixed (§6.1): producer handles taken after `build()`
-  bypass the writer check, so a record with a `.source()` still hands out
-  a producer.
 
 ## 6. Phase 1
 
 ### 6.1 Prerequisites
 
-Implemented before phase 1 starts, each in its own PR as tracked in its
+Implemented before phase 1, each in its own PR as tracked in its
 issue. Each item is generic record behaviour, useful beyond
 orchestration. None of them encodes modes, phases or policy.
 
@@ -407,7 +405,7 @@ orchestration. None of them encodes modes, phases or policy.
 | Current value from a consumer | `Consumer::<T>::latest() -> Option<Stamped<T>>` | Reads the buffer's current value through `DynBuffer::peek`, the read already behind `record.latest()` and AimX `record.get`. `None` before the first write and for rings. Moves no subscriber. | A second reader, a merged poll and a cached copy in every mode-aware task | #549 |
 | Writers checked after `build()` | none (fix) | `db.producer()`, `db.produce()` and remote writes on a record with a `.source()` or transform fail. | A second writer racing a source unnoticed | #530 (PR #533) |
 | Single writer | Registrar `.single_writer()` | Build fails if the record has more than one writer among `.source()`, transform output, inbound link and remote write access. `AimDb::producer` on such a record fails if any writer exists or a producer was already handed out. | "One writer" as a code-review rule | #550 (after #530) |
-| Conflicting declaration | none (build check) | Declaring a record twice with the same type and the same buffer configuration stays accepted. A different buffer configuration fails `build()`, as a different type already does (063 §5.5). | Declaration order silently deciding the buffer | #551 |
+| One declaration per key | none (build check) | A second `configure` of a key fails `build()` with `key already declared; declare each record once`, even with the same type and buffer configuration, and its closure does not run (063 §5.5). One declaration owns the record's type, buffer and writers (§3.4). | Declaration order silently deciding the buffer | #551 (PR #555) |
 | Linked `value` field | none (fix) | The AimX server takes a `write` payload as the record itself and never unwraps it (design 047), so a type with a field named `value` arrives unchanged. | Wrapping or renaming fields by hand | #529 (PR #522) |
 
 ### 6.2 Implemented in phase 1
