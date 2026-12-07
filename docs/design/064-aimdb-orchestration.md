@@ -3,7 +3,7 @@
 **Status:** 📝 Proposed (phase 1). Prototype findings, December 2026.
 
 **Implementation baseline:** `main` at `b4817ff`, with the §6.1
-prerequisites merged. `WaitSet`, `Wake` and `Deadline` are proposed APIs
+prerequisites merged. `WaitSet`, `Waited` and `Deadline` are proposed APIs
 (§6.2); everything else used here already exists. The prototypes of §8
 ran at `ec6e94b`, before the prerequisites.
 
@@ -235,9 +235,9 @@ let mut ws = WaitSet::new()
 
 let mut deadline = Deadline::new(&ctx, timeout(phase));  // one per entry
 match ws.wait(&mut deadline).await {
-    Wake::Event(e) => { /* evaluate e */ }
-    Wake::Timeout => { /* evaluate the timeout */ }
-    Wake::Closed => { /* every input closed and no deadline armed */ }
+    Waited::Event(e) => { /* evaluate e */ }
+    Waited::Timeout => { /* evaluate the timeout */ }
+    Waited::Closed => { /* every input closed and no deadline armed */ }
 }
 ```
 
@@ -254,9 +254,18 @@ The properties the controller relies on:
   transition; the prototype treats it as a fault. On Tokio this holds
   only if every reader in the set takes part in the task's cooperative
   budget (#559, §6.1).
+- **Deadline first.** `wait` checks the deadline before any input. Once
+  it has expired, `Timeout` wins over every ready input, so a phase ends
+  on the first `wait` after its deadline however busy its inputs are. The
+  price: a reply written just before the deadline but not yet taken
+  loses to the timeout, and the next attempt discards it as stale by its
+  attempt (§5.3). That costs one extra attempt, never a wrong result.
+  With the deadline last, a `SingleLatest` or `Mailbox` input that keeps
+  changing (neither lags) could hold a phase past its deadline without
+  limit.
 - **Strict priority can starve.** A flooded high-priority input delays
-  lower ones. This is intended for replies; size and order inputs with it
-  in mind.
+  lower ones, but not the deadline. This is intended for replies; size
+  and order inputs with it in mind.
 - **No order across records.** When writes to several inputs are ready
   together, the priority decides which is handled first, not the order in
   which they were written.
@@ -417,7 +426,7 @@ Also generic record behaviour; neither encodes modes, phases or policy.
 
 | Item | API | Behaviour | Replaces in user code |
 | --- | --- | --- | --- |
-| Input merge | `WaitSet<E>`: `new()`, `on(reader, map)`, `async wait(&mut Deadline) -> Wake<E>`; `enum Wake<E> { Event(E), Timeout, Closed }` | Polls inputs in registration order, then the deadline (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no deadline is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
+| Input merge | `WaitSet<E>`: `new()`, `on(reader, map)`, `async wait(&mut Deadline) -> Waited<E>`; `enum Waited<E> { Event(E), Timeout, Closed }` | Polls the deadline first, then the inputs in registration order: an expired deadline returns `Timeout` even with inputs ready (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no deadline is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
 | Entry deadline | `Deadline::new(&RuntimeContext, Option<Duration>)`, `Deadline::none()`, `is_armed()` | Wraps `RuntimeContext::sleep`. Fires once, then behaves as unarmed. Dropping it cancels the timeout. | An `Option<BoxFuture>` polled by hand |
 
 Naming: `WaitSet` follows the DDS and ROS 2 term for waiting on several
@@ -428,12 +437,13 @@ set of ready conditions.
 `Input` trait taken by `RecordRegistrar::input`, which writes into a
 record, and to a transform's inputs, which the graph shows. `Deadline`
 is one-shot and may be unarmed, and does not clash with
-`embassy_time::Timer`. `wait` and `Wake` leave `next` to the policy
-function.
+`embassy_time::Timer`. `wait` and `Waited` leave `next` to the policy
+function; `Waited` avoids `std::task::Wake`, which core implements for
+its wakers.
 
 Tests: Tokio integration tests for `WaitSet` and `Deadline` covering
-priority, skipping, lag, close, `Closed`, deadline fire-once and cancel
-on drop. `WaitSet` and `Deadline` also build for `thumbv8m.main-none-eabihf`
+priority, skipping, lag, close, `Closed`, an expired deadline winning
+over a ready input, deadline fire-once and cancel on drop. `WaitSet` and `Deadline` also build for `thumbv8m.main-none-eabihf`
 and `wasm32-unknown-unknown`.
 
 ### 6.3 Stays application code
@@ -543,9 +553,9 @@ pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
 
         phase = loop {
             let ev = match ws.wait(&mut deadline).await {
-                Wake::Event(e) => e,
-                Wake::Timeout => Event::Timeout,
-                Wake::Closed => Event::InputFault,
+                Waited::Event(e) => e,
+                Waited::Timeout => Event::Timeout,
+                Waited::Closed => Event::InputFault,
             };
             if let Some(p) = next(phase, ev) { break p; }
         };
