@@ -156,6 +156,30 @@ where
 /// Typed record storage with producer/consumer functions
 ///
 /// Stores type-safe producer and consumer functions with optional buffering for async dispatch.
+///
+/// # Buffer access
+///
+/// A built record exposes its buffer for reading only:
+/// [`latest()`](Self::latest), [`subscribe()`](Self::subscribe),
+/// [`buffer_info()`](Self::buffer_info) and [`has_buffer()`](Self::has_buffer).
+///
+/// ```
+/// fn inspect(record: &aimdb_core::TypedRecord<u32>) {
+///     let _latest = record.latest();
+///     let _reader = record.subscribe();
+/// }
+/// ```
+///
+/// Writes go through the handles the database issues (`db.producer()`,
+/// `db.produce()`, a `.source()`, a transform, an inbound link, remote write
+/// access), which is where `.single_writer()` is enforced. There is no way to
+/// reach the buffer's `push` from outside the crate:
+///
+/// ```compile_fail,E0599
+/// fn write_around(record: &aimdb_core::TypedRecord<u32>) {
+///     let _ = record.buffer();
+/// }
+/// ```
 pub struct TypedRecord<T: Send + 'static + Debug + Clone> {
     /// Optional producer service - a task that generates data
     /// This will be auto-spawned during build() if present
@@ -592,14 +616,6 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
     /// `true` if buffer is set, `false` otherwise
     pub fn has_buffer(&self) -> bool {
         self.buffer.is_some()
-    }
-
-    /// Returns a reference to the buffer if present
-    ///
-    /// # Returns
-    /// `Some(&dyn DynBuffer<crate::Stamped<T>>)` if buffer is set, `None` otherwise
-    pub fn buffer(&self) -> Option<&dyn DynBuffer<crate::Stamped<T>>> {
-        self.buffer.as_deref()
     }
 
     /// The record's own writer kind — `"source"` or `"transform"` — if it

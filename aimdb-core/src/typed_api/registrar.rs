@@ -320,6 +320,13 @@ where
     /// transform and inbound link, with any number of runtime producers next
     /// to an inbound link or on a record without a build-time writer.
     ///
+    /// The guarantee holds at the points where write access is issued, so
+    /// checking it adds no cost to each write. A `Producer` is the write
+    /// handle: its clones share its claim and are not new writers. Outside
+    /// the database's write handles, application code has no way to write a
+    /// record's buffer ([`TypedRecord`](crate::TypedRecord) exposes it for
+    /// reading only).
+    ///
     /// The mark sticks: a second declaration of the record without it does
     /// not remove it.
     pub fn single_writer(&mut self) -> &mut Self {
