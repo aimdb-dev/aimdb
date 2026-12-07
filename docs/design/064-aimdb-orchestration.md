@@ -243,9 +243,11 @@ match ws.wait(&mut deadline).await {
 
 The properties the controller relies on:
 
-- **Unchosen inputs keep their values.** A reader consumes a value only
-  when it returns it. When one input wins, the others keep theirs for the
-  next call.
+- **Nothing taken from unchosen inputs.** A reader consumes a value only
+  when it returns it, and `wait` stops at the first input it returns.
+  What a waiting input holds until the next call is its buffer's
+  semantics: a ring keeps a backlog, `SingleLatest` keeps the newest
+  value, a `Mailbox` keeps the last unconsumed one.
 - **Fixed priority.** The order of `.on()` calls is the order of handling
   when several inputs are ready together. Register replies and results
   before external changes, so a result that is ready together with a
@@ -299,9 +301,12 @@ but not its records, so readers held by the controller stay open and
 nothing tells it: only the step timeout ends the wait. When the instance
 itself is dropped, its readers close; `WaitSet` reports the close once
 through the input's mapping and stops polling that input, and the
-controller treats it as a fault. Watch other instances explicitly (a
-heartbeat or connection-state record) if a step timeout is too slow a
-signal.
+controller treats it as a fault. Only the Tokio adapter drops buffers
+this way. Embassy buffers are `'static` and Wasm buffers are never
+closed, so there a stopped peer never shows as `Waited::Closed`; on
+Embassy, `BufferClosed` means an earlier `subscribe()` found no free
+subscriber slot. Watch other instances explicitly (a heartbeat or
+connection-state record) if a step timeout is too slow a signal.
 
 **Across devices: durability is the connector's job.** Within one
 instance, `SingleLatest` behaves like DDS `RELIABLE` + `TRANSIENT_LOCAL` +
@@ -427,7 +432,7 @@ Also generic record behaviour; neither encodes modes, phases or policy.
 | Item | API | Behaviour | Replaces in user code |
 | --- | --- | --- | --- |
 | Input merge | `WaitSet<E>`: `new()`, `on(reader, map)`, `async wait(&mut Deadline) -> Waited<E>`; `enum Waited<E> { Event(E), Timeout, Closed }` | Polls the deadline first, then the inputs in registration order: an expired deadline returns `Timeout` even with inputs ready (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no deadline is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
-| Entry deadline | `Deadline::new(&RuntimeContext, Option<Duration>)`, `Deadline::none()`, `is_armed()` | Wraps `RuntimeContext::sleep`. Fires once, then behaves as unarmed. Dropping it cancels the timeout. | An `Option<BoxFuture>` polled by hand |
+| Entry deadline | `Deadline::new(&RuntimeContext, Option<Duration>)`, `Deadline::none()`, `is_armed()` | Wraps `RuntimeContext::sleep`. Fires once, then behaves as unarmed. Dropping it cancels the timeout: it is never reported. On Wasm the underlying `setTimeout` still runs to its end; nothing polls it. | An `Option<BoxFuture>` polled by hand |
 
 Naming: `WaitSet` follows the DDS and ROS 2 term for waiting on several
 conditions with a timeout. Unlike a DDS WaitSet, `wait` returns one
