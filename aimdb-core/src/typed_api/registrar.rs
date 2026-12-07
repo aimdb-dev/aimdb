@@ -326,9 +326,6 @@ where
     /// the database's write handles, application code has no way to write a
     /// record's buffer ([`TypedRecord`](crate::TypedRecord) exposes it for
     /// reading only).
-    ///
-    /// The mark sticks: a second declaration of the record without it does
-    /// not remove it.
     pub fn single_writer(&mut self) -> &mut Self {
         self.rec.set_single_writer();
         self

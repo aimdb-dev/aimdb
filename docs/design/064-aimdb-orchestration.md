@@ -2,12 +2,13 @@
 
 **Status:** 📝 Proposed (phase 1). Prototype findings, December 2026.
 
-**Implementation baseline:** `main` at `ec6e94b`. `Consumer::latest`,
-`Inputs`, `Next`, `Timer`, `single_writer` and the duplicate-declaration
-error are proposed APIs; everything else used here already exists.
+**Implementation baseline:** `main` at `b4817ff`, with the §6.1
+prerequisites merged. `WaitSet`, `Waited` and `Deadline` are proposed APIs
+(§6.2); everything else used here already exists. The prototypes of §8
+ran at `ec6e94b`, before the prerequisites.
 
-**Prerequisites:** #549, #530, #550, #551 and #529 (§6.1) are implemented
-before phase 1 starts.
+**Prerequisites:** #549, #530, #550, #551 and #529 (§6.1) are
+implemented. #559 (§6.1) is open.
 
 **Goal:** An application can make its tasks behave according to a system
 mode, and can sequence work (configure, wait, request, retry, abort) in
@@ -161,11 +162,11 @@ On every state entry, including a self-transition, it:
 1. increments the entry counter and writes the phase snapshot;
 2. writes the mode if `mode_of` changed;
 3. issues each command for that entry;
-4. arms one timer for the entry's timeout.
+4. arms one deadline for the entry's timeout.
 
 It finishes these writes before handling another event. Events that do
-not change the phase do not re-arm the timer. Leaving a state drops its
-timer, which cancels the timeout. Context updates are read when
+not change the phase do not re-arm the deadline. Leaving a state drops
+its deadline, which cancels the timeout. Context updates are read when
 evaluating an event and never cause a transition.
 
 The mode is written before the commands, so a co-located task that reads
@@ -206,23 +207,23 @@ bundle and the device tasks do not change between the two.
   runtime-neutral `register` takes a small hook that builds a buffer from
   a `BufferCfg`.
 - Give each record one declarer: the controller's crate declares the
-  records it writes and reads, and device crates take handles. #551
-  turns a conflicting second declaration into a build error (§6.1).
+  records it writes and reads, and device crates take handles. Since
+  #551 any second declaration of a key is a build error (§6.1).
 - Co-located is the default. A linked controller costs a second instance,
   a connector and a hop per command and reply, and it loses lag detection
   on replies (§4).
 
-### 3.5 Merging inputs with `Inputs` and `Timer`
+### 3.5 Merging inputs with `WaitSet` and `Deadline`
 
-The controller waits on all of its inputs and its active timer at once.
+The controller waits on all of its inputs and its active deadline at once.
 The prototypes wrote this as a hand-written poll: one `poll_fn` closure
 calling `Reader::poll_recv` on each input in a fixed order, then the
 timer. No busy waiting: every input that returns `Pending` registers the
 task's waker, so a write to any input wakes the loop. Phase 1 moves that
-code into core as `Inputs<E>` and `Timer` (§6.2):
+code into core as `WaitSet<E>` and `Deadline` (§6.2):
 
 ```rust
-let mut inputs = Inputs::new()
+let mut ws = WaitSet::new()
     .on(ack, |r| Some(match r {
         Ok(v) => Event::CfgApplied { attempt: v.value.attempt },
         Err(_) => Event::InputFault,               // lag or closed
@@ -232,33 +233,46 @@ let mut inputs = Inputs::new()
         Err(_) => Some(Event::InputFault),
     });
 
-let mut timer = Timer::new(&ctx, timeout(phase));  // one per entry
-match inputs.next(&mut timer).await {
-    Next::Event(e) => { /* evaluate e */ }
-    Next::Timeout => { /* evaluate the timeout */ }
-    Next::Closed => { /* every input closed and no timer armed */ }
+let mut deadline = Deadline::new(&ctx, timeout(phase));  // one per entry
+match ws.wait(&mut deadline).await {
+    Waited::Event(e) => { /* evaluate e */ }
+    Waited::Timeout => { /* evaluate the timeout */ }
+    Waited::Closed => { /* every input closed and no deadline armed */ }
 }
 ```
 
 The properties the controller relies on:
 
-- **Unchosen inputs keep their values.** A reader consumes a value only
-  when it returns it. When one input wins, the others keep theirs for the
-  next call.
+- **Nothing taken from unchosen inputs.** A reader consumes a value only
+  when it returns it, and `wait` stops at the first input it returns.
+  What a waiting input holds until the next call is its buffer's
+  semantics: a ring keeps a backlog, `SingleLatest` keeps the newest
+  value, a `Mailbox` keeps the last unconsumed one.
 - **Fixed priority.** The order of `.on()` calls is the order of handling
   when several inputs are ready together. Register replies and results
   before external changes, so a result that is ready together with a
   cancellation of its work item still completes. A cancellation handled
   before the result arrives is a different case and needs its own
-  transition; the prototype treats it as a fault.
+  transition; the prototype treats it as a fault. On Tokio this holds
+  only if every reader in the set takes part in the task's cooperative
+  budget (#559, §6.1).
+- **Deadline first.** `wait` checks the deadline before any input. Once
+  it has expired, `Timeout` wins over every ready input, so a phase ends
+  on the first `wait` after its deadline however busy its inputs are. The
+  price: a reply written just before the deadline but not yet taken
+  loses to the timeout, and the next attempt discards it as stale by its
+  attempt (§5.3). That costs one extra attempt, never a wrong result.
+  With the deadline last, a `SingleLatest` or `Mailbox` input that keeps
+  changing (neither lags) could hold a phase past its deadline without
+  limit.
 - **Strict priority can starve.** A flooded high-priority input delays
-  lower ones. This is intended for replies; size and order inputs with it
-  in mind.
+  lower ones, but not the deadline. This is intended for replies; size
+  and order inputs with it in mind.
 - **No order across records.** When writes to several inputs are ready
   together, the priority decides which is handled first, not the order in
   which they were written.
 - **No allocation per event.** One box per input when the set is built
-  and one boxed sleep per armed timer; none per event.
+  and one boxed sleep per armed deadline; none per event.
 
 ## 4. Several instances
 
@@ -285,11 +299,14 @@ not change; where its handles come from does.
 **When an instance stops.** Stopping an instance's runner drops its tasks
 but not its records, so readers held by the controller stay open and
 nothing tells it: only the step timeout ends the wait. When the instance
-itself is dropped, its readers close; `Inputs` reports the close once
+itself is dropped, its readers close; `WaitSet` reports the close once
 through the input's mapping and stops polling that input, and the
-controller treats it as a fault. Watch other instances explicitly (a
-heartbeat or connection-state record) if a step timeout is too slow a
-signal.
+controller treats it as a fault. Only the Tokio adapter drops buffers
+this way. Embassy buffers are `'static` and Wasm buffers are never
+closed, so there a stopped peer never shows as `Waited::Closed`; on
+Embassy, `BufferClosed` means an earlier `subscribe()` found no free
+subscriber slot. Watch other instances explicitly (a heartbeat or
+connection-state record) if a step timeout is too slow a signal.
 
 **Across devices: durability is the connector's job.** Within one
 instance, `SingleLatest` behaves like DDS `RELIABLE` + `TRANSIENT_LOCAL` +
@@ -336,7 +353,7 @@ and waits on a `ctl.decision.reply` ring. It treats advice like any reply:
   never a stall.
 - Lag on the reply ring is counted but is not a fault, unlike lag on
   other inputs: otherwise whoever can write advice could fault the
-  controller by flooding it. The input's mapping in `Inputs` decides this
+  controller by flooding it. The input's mapping in `WaitSet` decides this
   per input.
 - The controller still writes every command and the mode. Advice selects
   among transitions; it never writes a command record.
@@ -390,15 +407,12 @@ repeats as harmless.
   arrives unchanged. Link serializers emit the record itself. When
   upgrading a sender that added the prototype's `{"value": …}` wrapper in
   its serializer, remove it.
-- Until #530 is fixed (§6.1): producer handles taken after `build()`
-  bypass the writer check, so a record with a `.source()` still hands out
-  a producer.
 
 ## 6. Phase 1
 
 ### 6.1 Prerequisites
 
-Implemented before phase 1 starts, each in its own PR as tracked in its
+Implemented before phase 1, each in its own PR as tracked in its
 issue. Each item is generic record behaviour, useful beyond
 orchestration. None of them encodes modes, phases or policy.
 
@@ -407,8 +421,9 @@ orchestration. None of them encodes modes, phases or policy.
 | Current value from a consumer | `Consumer::<T>::latest() -> Option<Stamped<T>>` | Reads the buffer's current value through `DynBuffer::peek`, the read already behind `record.latest()` and AimX `record.get`. `None` before the first write and for rings. Moves no subscriber. | A second reader, a merged poll and a cached copy in every mode-aware task | #549 |
 | Writers checked after `build()` | none (fix) | `db.producer()`, `db.produce()` and remote writes on a record with a `.source()` or transform fail. | A second writer racing a source unnoticed | #530 (PR #533) |
 | Single writer | Registrar `.single_writer()` | Build fails if the record has more than one writer among `.source()`, transform output, inbound link and remote write access. `AimDb::producer` on such a record fails if any writer exists or a producer was already handed out. | "One writer" as a code-review rule | #550 (after #530) |
-| Conflicting declaration | none (build check) | Declaring a record twice with the same type and the same buffer configuration stays accepted. A different buffer configuration fails `build()`, as a different type already does (063 §5.5). | Declaration order silently deciding the buffer | #551 |
+| One declaration per key | none (build check) | A second `configure` of a key fails `build()` with `key already declared; declare each record once`, even with the same type and buffer configuration, and its closure does not run (063 §5.5). One declaration owns the record's type, buffer and writers (§3.4). | Declaration order silently deciding the buffer | #551 (PR #555) |
 | Linked `value` field | none (fix) | The AimX server takes a `write` payload as the record itself and never unwraps it (design 047), so a type with a field named `value` arrives unchanged. | Wrapping or renaming fields by hand | #529 (PR #522) |
+| Mailbox in Tokio's budget | none (fix) | The Tokio `Mailbox` reader takes part in the task's cooperative budget, like the ring (`broadcast`) and `SingleLatest` (`watch`) readers: once the budget is spent it returns `Pending` and keeps its value. Without this, a `WaitSet` whose higher-priority ring is held back by the budget hands a lower-priority mailbox's value out first. | Ordering a `WaitSet` around the adapter | #559 (open) |
 
 ### 6.2 Implemented in phase 1
 
@@ -416,12 +431,24 @@ Also generic record behaviour; neither encodes modes, phases or policy.
 
 | Item | API | Behaviour | Replaces in user code |
 | --- | --- | --- | --- |
-| Input merge | `Inputs<E>`: `new()`, `on(reader, map)`, `async next(&mut Timer) -> Next<E>`; `enum Next<E> { Event(E), Timeout, Closed }` | Polls inputs in registration order, then the timer (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no timer is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
-| Entry timer | `Timer::new(&RuntimeContext, Option<Duration>)`, `Timer::none()`, `is_armed()` | Wraps `RuntimeContext::sleep`. Fires once, then behaves as unarmed. Dropping it cancels the timeout. | An `Option<BoxFuture>` polled by hand |
+| Input merge | `WaitSet<E>`: `new()`, `on(reader, map)`, `async wait(&mut Deadline) -> Waited<E>`; `enum Waited<E> { Event(E), Timeout, Closed }` | Polls the deadline first, then the inputs in registration order: an expired deadline returns `Timeout` even with inputs ready (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no deadline is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
+| Entry deadline | `Deadline::new(&RuntimeContext, Option<Duration>)`, `Deadline::none()`, `is_armed()` | Wraps `RuntimeContext::sleep`. Fires once, then behaves as unarmed. Dropping it cancels the timeout: it is never reported. On Wasm the underlying `setTimeout` still runs to its end; nothing polls it. | An `Option<BoxFuture>` polled by hand |
 
-Tests: Tokio integration tests for `Inputs` and `Timer` covering
-priority, skipping, lag, close, `Closed`, timer fire-once and cancel on
-drop. `Inputs` and `Timer` also build for `thumbv8m.main-none-eabihf`
+Naming: `WaitSet` follows the DDS and ROS 2 term for waiting on several
+conditions with a timeout. Unlike a DDS WaitSet, `wait` returns one
+mapped event, from the first ready input in registration order, not the
+set of ready conditions.
+`WaitSet` reads records through `Reader`s. It is unrelated to the
+`Input` trait taken by `RecordRegistrar::input`, which writes into a
+record, and to a transform's inputs, which the graph shows. `Deadline`
+is one-shot and may be unarmed, and does not clash with
+`embassy_time::Timer`. `wait` and `Waited` leave `next` to the policy
+function; `Waited` avoids `std::task::Wake`, which core implements for
+its wakers.
+
+Tests: Tokio integration tests for `WaitSet` and `Deadline` covering
+priority, skipping, lag, close, `Closed`, an expired deadline winning
+over a ready input, deadline fire-once and cancel on drop. `WaitSet` and `Deadline` also build for `thumbv8m.main-none-eabihf`
 and `wasm32-unknown-unknown`.
 
 ### 6.3 Stays application code
@@ -431,7 +458,7 @@ and `wasm32-unknown-unknown`.
 | The mode enum and `mode_of` | The controller's crate |
 | `admit`, rejection types, reject-or-queue choice | Each task or device crate |
 | Phases, events, `next`, `timeout`, restart policy | The controller's crate, as pure functions |
-| The entry loop (§3.3) built on `Inputs` and `Timer` | The controller's crate |
+| The entry loop (§3.3) built on `WaitSet` and `Deadline` | The controller's crate |
 | Request identity and attempts in command and reply types | The record contracts |
 | `register` / `register_peer` and placement | The controller's crate |
 | Heartbeat or connection-state records for other instances | The application, until phase 2 |
@@ -510,7 +537,7 @@ pub struct CtlHandles {
 }
 
 pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
-    let mut inputs = Inputs::new().on(h.ack, |r| Some(match r {
+    let mut ws = WaitSet::new().on(h.ack, |r| Some(match r {
         Ok(v) => Event::CfgApplied { attempt: v.value.attempt },
         Err(_) => Event::InputFault,
     }));
@@ -518,7 +545,7 @@ pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
     let mut phase = Phase::Configuring { attempt: 0 };
     let mut last_mode = None;
     loop {
-        // Entry (§3.3): mode before commands, one timer per entry.
+        // Entry (§3.3): mode before commands, one deadline per entry.
         let mode = mode_of(phase);
         if last_mode != Some(mode) {
             h.mode.produce(mode);
@@ -527,17 +554,17 @@ pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
         if let Phase::Configuring { attempt } = phase {
             h.cfg.produce(cfg_for(attempt));
         }
-        let mut timer = Timer::new(&ctx, timeout(phase));
+        let mut deadline = Deadline::new(&ctx, timeout(phase));
 
         phase = loop {
-            let ev = match inputs.next(&mut timer).await {
-                Next::Event(e) => e,
-                Next::Timeout => Event::Timeout,
-                Next::Closed => Event::InputFault,
+            let ev = match ws.wait(&mut deadline).await {
+                Waited::Event(e) => e,
+                Waited::Timeout => Event::Timeout,
+                Waited::Closed => Event::InputFault,
             };
             if let Some(p) = next(phase, ev) { break p; }
         };
-        // `timer` drops here: leaving the phase cancels its timeout.
+        // `deadline` drops here: leaving the phase cancels its timeout.
     }
 }
 ```
@@ -600,7 +627,7 @@ mode check per task. Everything else is ordinary record usage.
 
 Two throwaway prototypes, not merged, ran on Tokio with simulated
 devices, before phase 1. They used a hand-written poll where §3.5 now
-uses `Inputs`, and had no mode record. The scenario: a work item starts a
+uses `WaitSet`, and had no mode record. The scenario: a work item starts a
 sequence of configure, acknowledge, request and result, with up to three
 attempts, each with an adjusted configuration value; after the third
 failed result the controller issues an abort request.
@@ -664,7 +691,7 @@ runs against it. Candidates, none committed:
 
 - **`aimdb-flow` crate.** A `Policy` trait (`next`, `timeout`, `enter`)
   and a `run` function that owns the entry loop of §3.3: entry counter,
-  mode-before-commands, one timer per entry, cancel on exit. Kept out of
+  mode-before-commands, one deadline per entry, cancel on exit. Kept out of
   core because it encodes one orchestration style. Adopt it only if a
   real application (the camera system is the first candidate) shows the
   loop being rewritten or gotten wrong.

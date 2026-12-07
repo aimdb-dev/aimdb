@@ -425,8 +425,10 @@ branch, including the string-keyed rolling-upgrade fixture added by 062.
 ### 5.5 Two declarations of one name
 
 Two consts can declare `"temp.indoor"` with different contracts. That
-cannot be a compile error across crates. It stays a `build()` error
-(`key already registered with a different type`).
+cannot be a compile error across crates. It stays a `build()` error.
+Since #551 every second `configure` of a key fails `build()`, whatever
+it configures (`key already declared; declare each record once`), so a
+different type, schema or buffer needs no separate check.
 
 If only one declaration is configured and a caller looks up the other,
 the lookup can still return `TypeMismatch`. Typed keys prevent supplying
