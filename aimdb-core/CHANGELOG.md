@@ -96,6 +96,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Obsolete AimX message types (#419).** `remote::{Request, Response,
   ErrorObject, Event}` are gone. They predate the shared session codec and
   had no callers; the AimX wire path is `session::aimx`.
+- **`TypedRecord::buffer()` (#550).** It returned `&dyn DynBuffer`, whose
+  `push` let any holder of `db.inner()` write a record around its write
+  handles, `.single_writer()` included. It had no callers. Read a record with
+  `latest()`, `subscribe()`, `buffer_info()` or `has_buffer()`; write it
+  through `db.producer()` / `db.produce()`.
 
 ### Changed (breaking)
 
