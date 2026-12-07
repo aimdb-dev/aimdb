@@ -3,7 +3,7 @@
 **Status:** 📝 Proposed (phase 1). Prototype findings, December 2026.
 
 **Implementation baseline:** `main` at `b4817ff`, with the §6.1
-prerequisites merged. `Events`, `Wake` and `Deadline` are proposed APIs
+prerequisites merged. `WaitSet`, `Wake` and `Deadline` are proposed APIs
 (§6.2); everything else used here already exists. The prototypes of §8
 ran at `ec6e94b`, before the prerequisites.
 
@@ -213,17 +213,17 @@ bundle and the device tasks do not change between the two.
   a connector and a hop per command and reply, and it loses lag detection
   on replies (§4).
 
-### 3.5 Merging inputs with `Events` and `Deadline`
+### 3.5 Merging inputs with `WaitSet` and `Deadline`
 
 The controller waits on all of its inputs and its active deadline at once.
 The prototypes wrote this as a hand-written poll: one `poll_fn` closure
 calling `Reader::poll_recv` on each input in a fixed order, then the
 timer. No busy waiting: every input that returns `Pending` registers the
 task's waker, so a write to any input wakes the loop. Phase 1 moves that
-code into core as `Events<E>` and `Deadline` (§6.2):
+code into core as `WaitSet<E>` and `Deadline` (§6.2):
 
 ```rust
-let mut events = Events::new()
+let mut ws = WaitSet::new()
     .on(ack, |r| Some(match r {
         Ok(v) => Event::CfgApplied { attempt: v.value.attempt },
         Err(_) => Event::InputFault,               // lag or closed
@@ -234,7 +234,7 @@ let mut events = Events::new()
     });
 
 let mut deadline = Deadline::new(&ctx, timeout(phase));  // one per entry
-match events.wait(&mut deadline).await {
+match ws.wait(&mut deadline).await {
     Wake::Event(e) => { /* evaluate e */ }
     Wake::Timeout => { /* evaluate the timeout */ }
     Wake::Closed => { /* every input closed and no deadline armed */ }
@@ -286,7 +286,7 @@ not change; where its handles come from does.
 **When an instance stops.** Stopping an instance's runner drops its tasks
 but not its records, so readers held by the controller stay open and
 nothing tells it: only the step timeout ends the wait. When the instance
-itself is dropped, its readers close; `Events` reports the close once
+itself is dropped, its readers close; `WaitSet` reports the close once
 through the input's mapping and stops polling that input, and the
 controller treats it as a fault. Watch other instances explicitly (a
 heartbeat or connection-state record) if a step timeout is too slow a
@@ -337,7 +337,7 @@ and waits on a `ctl.decision.reply` ring. It treats advice like any reply:
   never a stall.
 - Lag on the reply ring is counted but is not a fault, unlike lag on
   other inputs: otherwise whoever can write advice could fault the
-  controller by flooding it. The input's mapping in `Events` decides this
+  controller by flooding it. The input's mapping in `WaitSet` decides this
   per input.
 - The controller still writes every command and the mode. Advice selects
   among transitions; it never writes a command record.
@@ -414,19 +414,23 @@ Also generic record behaviour; neither encodes modes, phases or policy.
 
 | Item | API | Behaviour | Replaces in user code |
 | --- | --- | --- | --- |
-| Input merge | `Events<E>`: `new()`, `on(reader, map)`, `async wait(&mut Deadline) -> Wake<E>`; `enum Wake<E> { Event(E), Timeout, Closed }` | Polls inputs in registration order, then the deadline (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no deadline is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
+| Input merge | `WaitSet<E>`: `new()`, `on(reader, map)`, `async wait(&mut Deadline) -> Wake<E>`; `enum Wake<E> { Event(E), Timeout, Closed }` | Polls inputs in registration order, then the deadline (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no deadline is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
 | Entry deadline | `Deadline::new(&RuntimeContext, Option<Duration>)`, `Deadline::none()`, `is_armed()` | Wraps `RuntimeContext::sleep`. Fires once, then behaves as unarmed. Dropping it cancels the timeout. | An `Option<BoxFuture>` polled by hand |
 
-Naming: `Events` reads records through `Reader`s. It is unrelated to the
+Naming: `WaitSet` follows the DDS and ROS 2 term for waiting on several
+conditions with a timeout. Unlike a DDS WaitSet, `wait` returns one
+mapped event, from the first ready input in registration order, not the
+set of ready conditions.
+`WaitSet` reads records through `Reader`s. It is unrelated to the
 `Input` trait taken by `RecordRegistrar::input`, which writes into a
 record, and to a transform's inputs, which the graph shows. `Deadline`
 is one-shot and may be unarmed, and does not clash with
 `embassy_time::Timer`. `wait` and `Wake` leave `next` to the policy
 function.
 
-Tests: Tokio integration tests for `Events` and `Deadline` covering
+Tests: Tokio integration tests for `WaitSet` and `Deadline` covering
 priority, skipping, lag, close, `Closed`, deadline fire-once and cancel
-on drop. `Events` and `Deadline` also build for `thumbv8m.main-none-eabihf`
+on drop. `WaitSet` and `Deadline` also build for `thumbv8m.main-none-eabihf`
 and `wasm32-unknown-unknown`.
 
 ### 6.3 Stays application code
@@ -436,7 +440,7 @@ and `wasm32-unknown-unknown`.
 | The mode enum and `mode_of` | The controller's crate |
 | `admit`, rejection types, reject-or-queue choice | Each task or device crate |
 | Phases, events, `next`, `timeout`, restart policy | The controller's crate, as pure functions |
-| The entry loop (§3.3) built on `Events` and `Deadline` | The controller's crate |
+| The entry loop (§3.3) built on `WaitSet` and `Deadline` | The controller's crate |
 | Request identity and attempts in command and reply types | The record contracts |
 | `register` / `register_peer` and placement | The controller's crate |
 | Heartbeat or connection-state records for other instances | The application, until phase 2 |
@@ -515,7 +519,7 @@ pub struct CtlHandles {
 }
 
 pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
-    let mut events = Events::new().on(h.ack, |r| Some(match r {
+    let mut ws = WaitSet::new().on(h.ack, |r| Some(match r {
         Ok(v) => Event::CfgApplied { attempt: v.value.attempt },
         Err(_) => Event::InputFault,
     }));
@@ -535,7 +539,7 @@ pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
         let mut deadline = Deadline::new(&ctx, timeout(phase));
 
         phase = loop {
-            let ev = match events.wait(&mut deadline).await {
+            let ev = match ws.wait(&mut deadline).await {
                 Wake::Event(e) => e,
                 Wake::Timeout => Event::Timeout,
                 Wake::Closed => Event::InputFault,
@@ -605,7 +609,7 @@ mode check per task. Everything else is ordinary record usage.
 
 Two throwaway prototypes, not merged, ran on Tokio with simulated
 devices, before phase 1. They used a hand-written poll where §3.5 now
-uses `Events`, and had no mode record. The scenario: a work item starts a
+uses `WaitSet`, and had no mode record. The scenario: a work item starts a
 sequence of configure, acknowledge, request and result, with up to three
 attempts, each with an adjusted configuration value; after the third
 failed result the controller issues an abort request.
