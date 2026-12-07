@@ -8,7 +8,7 @@ prerequisites merged. `WaitSet`, `Wake` and `Deadline` are proposed APIs
 ran at `ec6e94b`, before the prerequisites.
 
 **Prerequisites:** #549, #530, #550, #551 and #529 (§6.1) are
-implemented.
+implemented. #559 (§6.1) is open.
 
 **Goal:** An application can make its tasks behave according to a system
 mode, and can sequence work (configure, wait, request, retry, abort) in
@@ -251,7 +251,9 @@ The properties the controller relies on:
   before external changes, so a result that is ready together with a
   cancellation of its work item still completes. A cancellation handled
   before the result arrives is a different case and needs its own
-  transition; the prototype treats it as a fault.
+  transition; the prototype treats it as a fault. On Tokio this holds
+  only if every reader in the set takes part in the task's cooperative
+  budget (#559, §6.1).
 - **Strict priority can starve.** A flooded high-priority input delays
   lower ones. This is intended for replies; size and order inputs with it
   in mind.
@@ -407,6 +409,7 @@ orchestration. None of them encodes modes, phases or policy.
 | Single writer | Registrar `.single_writer()` | Build fails if the record has more than one writer among `.source()`, transform output, inbound link and remote write access. `AimDb::producer` on such a record fails if any writer exists or a producer was already handed out. | "One writer" as a code-review rule | #550 (after #530) |
 | One declaration per key | none (build check) | A second `configure` of a key fails `build()` with `key already declared; declare each record once`, even with the same type and buffer configuration, and its closure does not run (063 §5.5). One declaration owns the record's type, buffer and writers (§3.4). | Declaration order silently deciding the buffer | #551 (PR #555) |
 | Linked `value` field | none (fix) | The AimX server takes a `write` payload as the record itself and never unwraps it (design 047), so a type with a field named `value` arrives unchanged. | Wrapping or renaming fields by hand | #529 (PR #522) |
+| Mailbox in Tokio's budget | none (fix) | The Tokio `Mailbox` reader takes part in the task's cooperative budget, like the ring (`broadcast`) and `SingleLatest` (`watch`) readers: once the budget is spent it returns `Pending` and keeps its value. Without this, a `WaitSet` whose higher-priority ring is held back by the budget hands a lower-priority mailbox's value out first. | Ordering a `WaitSet` around the adapter | #559 (open) |
 
 ### 6.2 Implemented in phase 1
 
