@@ -209,8 +209,8 @@ async fn test_type_mismatch_error() {
     }
 }
 
-/// Test: Re-registering a key with a different type is collected by
-/// configure() and reported from build() (builder methods never
+/// Test: declaring a key twice (here with a different type) is collected
+/// by configure() and reported from build() (builder methods never
 /// panic on user mistakes).
 #[tokio::test]
 async fn test_duplicate_key_error() {
@@ -225,7 +225,7 @@ async fn test_duplicate_key_error() {
         reg.buffer(BufferCfg::SingleLatest);
     });
 
-    // Re-register the same key with a different type — recorded, not panicked
+    // Declare the same key again — recorded, not panicked
     builder.configure(key_shared_key_11, |reg| {
         reg.buffer(BufferCfg::SingleLatest);
     });
@@ -235,7 +235,7 @@ async fn test_duplicate_key_error() {
     };
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].record_key, "shared.key");
-    assert!(errors[0].message.contains("different type"));
+    assert!(errors[0].message.contains("already declared"));
 }
 
 /// Test: conflicting writers (.source() + .transform()) on one record are

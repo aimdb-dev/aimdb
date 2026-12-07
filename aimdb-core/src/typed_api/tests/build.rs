@@ -238,7 +238,7 @@ async fn build_reports_all_configuration_mistakes_at_once() {
         reg.source(|_ctx, _p| async move {});
         reg.source(|_ctx, _p| async move {});
     });
-    // Mistake 3: key re-registered with a different type
+    // Mistake 3: key declared twice (here even with a different type)
     builder.configure(key_rec_c_7, |_reg| {});
     builder.configure(key_rec_c_8, |_reg| {});
 
@@ -257,7 +257,7 @@ async fn build_reports_all_configuration_mistakes_at_once() {
         .any(|e| e.record_key == "rec.b" && e.message.contains("already has a producer service")));
     assert!(errors
         .iter()
-        .any(|e| e.record_key == "rec.c" && e.message.contains("different type")));
+        .any(|e| e.record_key == "rec.c" && e.message.contains("already declared")));
 }
 
 /// `.buffer()` after `.link_from()` is legitimate now that the buffer

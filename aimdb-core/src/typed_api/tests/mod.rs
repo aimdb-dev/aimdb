@@ -6,6 +6,7 @@ mod build;
 mod consumer;
 mod link_inbound;
 mod link_outbound;
+mod redeclare;
 mod registrar;
 mod single_writer;
 

@@ -32,7 +32,7 @@ type StartFnType = Box<dyn FnOnce(crate::RuntimeContext) -> BoxFuture + Send>;
 type SpawnFnType = Box<dyn FnOnce(&Arc<AimDb>, RecordId) -> DbResult<Vec<BoxFuture>> + Send>;
 use crate::record_id::{RecordId, RecordKey, StringKey};
 use crate::typed_api::RecordRegistrar;
-use crate::typed_record::{AnyRecord, AnyRecordExt, RecordFutureCollector, TypedRecord};
+use crate::typed_record::{AnyRecord, RecordFutureCollector, TypedRecord};
 use crate::{DbError, DbResult};
 
 /// One registered record: its key, concrete type, and type-erased storage.
@@ -336,8 +336,8 @@ pub struct AimDbBuilder {
     /// Moved into AimDbInner during build() so it can be read on the live AimDb handle.
     extensions: Extensions,
 
-    /// Builder-level configuration mistakes (e.g. re-registering a key with a
-    /// different type), recorded instead of panicking and reported — together
+    /// Builder-level configuration mistakes (e.g. declaring a key twice),
+    /// recorded instead of panicking and reported — together
     /// with the per-record errors — by `build()` via
     /// [`DbError::InvalidConfiguration`].
     config_errors: Vec<crate::error::ConfigError>,
@@ -564,6 +564,11 @@ impl AimDbBuilder {
     ///
     /// Configures the record named by a typed key (063). The payload type is
     /// the key's contract, and the record's schema is set from it.
+    ///
+    /// Each key is declared once. A second `configure` with the same key
+    /// skips its closure and fails `build()`, whatever it configures: one
+    /// declaration owns the record's type, schema, buffer and writers.
+    /// Other code reaches the record through handles after `build()`.
     pub fn configure<K: crate::record_id::TypedKey>(
         &mut self,
         key: K,
@@ -572,70 +577,21 @@ impl AimDbBuilder {
         type Payload<K> = <K as crate::TypedName>::Contract;
         // Convert any RecordKey to StringKey for internal storage
         let record_key: StringKey = StringKey::new(key.as_str());
-        let type_id = TypeId::of::<Payload<K>>();
 
-        // Find existing record with this key, or create new one
-        let record_index = self.record_index.get(&record_key).copied();
-
-        // Reporting these instead would need a second mutable borrow of `self`
-        // while the first is live.
-        #[allow(
-            clippy::expect_used,
-            clippy::unwrap_used,
-            reason = "unreachable given the TypeId check above"
-        )]
-        let (rec, is_new_record) = match record_index {
-            Some(idx) => {
-                // Use existing record. A key re-registered with a different
-                // type is a user mistake: record it (reported from build())
-                // and skip the closure — a registrar for the wrong `Payload<K>`
-                // cannot even be constructed.
-                let (_, existing_type, record) = &mut self.records[idx];
-                if *existing_type != type_id {
-                    self.config_errors.push(crate::error::ConfigError::new(
-                        record_key.as_str(),
-                        None,
-                        "key already registered with a different type",
-                    ));
-                    return self;
-                }
-                (
-                    record.as_typed_mut::<Payload<K>>().expect(
-                        "record registry type mismatch despite TypeId check — \
-                         this is a bug in aimdb-core",
-                    ),
-                    false,
-                )
-            }
-            None => {
-                // Create new record
-                self.record_index.insert(record_key, self.records.len());
-                self.records.push((
-                    record_key,
-                    type_id,
-                    Box::new(TypedRecord::<Payload<K>>::new()),
-                ));
-                let (_, _, record) = self.records.last_mut().unwrap();
-                (
-                    record.as_typed_mut::<Payload<K>>().expect(
-                        "record registry type mismatch despite TypeId check — \
-                         this is a bug in aimdb-core",
-                    ),
-                    true,
-                )
-            }
-        };
-
-        if !is_new_record && rec.schema().map(|s| (s.name.as_str(), s.version)) != K::SCHEMA {
-            rec.push_config_error(crate::ConfigError::new(
+        if self.record_index.contains_key(&record_key) {
+            self.config_errors.push(crate::error::ConfigError::new(
                 record_key.as_str(),
                 None,
-                "key already registered with a different schema declaration",
+                "key already declared; declare each record once",
             ));
             return self;
         }
+
+        // Configure the record before storing it: the list holds it as
+        // `Box<dyn AnyRecord>`, which would need a downcast to configure.
+        let mut rec = TypedRecord::<Payload<K>>::new();
         let mut reg = RecordRegistrar {
-            rec,
+            rec: &mut rec,
             connector_builders: &self.connector_builders,
             builder_id: self.builder_id,
             record_key: record_key.as_str().to_string(),
@@ -649,27 +605,22 @@ impl AimDbBuilder {
         }
         f(&mut reg);
 
-        // Only store spawn function for new records to avoid duplicates
-        if is_new_record {
-            let spawn_key = record_key;
+        self.record_index.insert(record_key, self.records.len());
+        self.records
+            .push((record_key, TypeId::of::<Payload<K>>(), Box::new(rec)));
 
-            let spawn_fn: SpawnFnType = Box::new(move |db: &Arc<AimDb>, id: RecordId| {
-                let typed_record = db.inner().get_typed_record_by_id::<Payload<K>>(id)?;
-                // Resolve the record's key for key-based Producer/Consumer construction.
-                let key = db
-                    .inner()
-                    .key_for(id)
-                    .map(|k| k.as_str().to_string())
-                    .unwrap_or_else(|| alloc::format!("__record_{}", id.index()));
-                RecordFutureCollector::<Payload<K>>::collect_all_futures(
-                    typed_record,
-                    db,
-                    key.as_str(),
-                )
-            });
+        let spawn_fn: SpawnFnType = Box::new(move |db: &Arc<AimDb>, id: RecordId| {
+            let typed_record = db.inner().get_typed_record_by_id::<Payload<K>>(id)?;
+            // Resolve the record's key for key-based Producer/Consumer construction.
+            let key = db
+                .inner()
+                .key_for(id)
+                .map(|k| k.as_str().to_string())
+                .unwrap_or_else(|| alloc::format!("__record_{}", id.index()));
+            RecordFutureCollector::<Payload<K>>::collect_all_futures(typed_record, db, key.as_str())
+        });
 
-            self.spawn_fns.push((spawn_key, spawn_fn));
-        }
+        self.spawn_fns.push((record_key, spawn_fn));
 
         self
     }
