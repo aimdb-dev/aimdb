@@ -28,6 +28,7 @@ A capability trait is a compile-time promise about a schema type. Each promise u
 | `Migratable` | the schema evolved across versions | `migration_chain!` | core runtime migration (design 039) | wire (prod) |
 | `Settable` | callers outside the AimDB thread set the record from a primitive | `SyncProducer::set_value(v)` (§3.4) | `aimdb-sync` | wire (prod) |
 | `Observable` | the type carries a domain signal worth watching | `.observe()` → live signal metrics (§3.2) | introspection surface | introspection (prod, optional) |
+| `Shareable` | the type is current state other stages may read without being triggered by it | `.shared(key)` on a transform or join (§3.7) | core transforms | wire (prod) |
 | `Simulatable` | the type can generate realistic synthetic data | `.simulate(profile, rng)` (§3.1) | `simulatable` feature ext | **dev-only — never in prod** |
 
 Mechanism (the `.persist()` precedent — [`aimdb-persistence/src/ext.rs`](../../aimdb-persistence/src/ext.rs)): extension traits over `RecordRegistrar`/`SyncProducer` in the crate that owns the contract, installing plain `.source()`/`.tap()`/`.link_*()` stages. `.source()`/`.tap()` stay unbounded; `aimdb-core` never learns the contracts exist; dependency direction is always *contracts → core*, never the reverse.
@@ -374,6 +375,27 @@ Already consumed (ws-connector registry bound). Its fix is the verb table (§2) 
 
 Consumed since design 039, works no_std. Stretch (recorded, not in scope): auto-apply the migration chain on the `linked_from` deserialize path so connectors migrate old wire data without a manual call.
 
+### 3.7 `Shareable` → read as state by other stages (design 064)
+
+Added by design 064 §2.2, §2.5 and §6.2; the specification lives there.
+In this design's terms:
+
+- **Promise:** values of the type are current state (for example a
+  system state derived from a controller's command ring, carrying the values
+  that must agree with it), meant to be read by other stages, not
+  consumed as events. Design 064 §4 proposes it as the export contract
+  between instances as well. `pub trait Shareable: SchemaType {}` with
+  `#[diagnostic::on_unimplemented]`, behind the `shareable` feature.
+- **Verb:** `ShareableExt::shared(key)` on `TransformBuilder` and
+  `JoinBuilder`. Like the `Linkable` verbs, it exists only for a key that
+  declares its contract (`Key<T>`, `#[record_key(contract = T)]`).
+- **Mechanism:** core holds the shared-read machinery behind a hidden
+  `__shared`, and `build()` checks the record (`SingleLatest`,
+  `.single_writer()`) and rejects glitch-prone reads. Core never names the
+  contract; the dependency direction stays contracts → core.
+- **Deviation from §2:** the extension is on the transform builders, not
+  on `RecordRegistrar`, because the verb declares what one stage reads.
+
 ## 4. Crate & feature layout
 
 ```
@@ -381,6 +403,7 @@ aimdb-data-contracts
   features: linkable (+core), linkable-json (+serde_json, derive),
             linkable-postcard (+postcard),
             observable (+core), migratable, settable,
+            shareable (+core),
             simulatable (+core, rand nf — no std_rng)   # dev tier — never a default feature
   (no new crate: aimdb-simulation split considered and rejected, §3.1.1)
 
