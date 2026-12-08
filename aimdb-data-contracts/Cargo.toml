@@ -39,7 +39,7 @@ observable = ["alloc", "aimdb-core"]
 settable = []
 # Records other stages read as current state with `.shared()` (design 064).
 # The extension trait needs core's transform builders.
-shareable = ["alloc", "aimdb-core"]
+shareable = ["alloc", "aimdb-core", "dep:aimdb-derive"]
 # Dev-tier — enable in a contracts crate's `[dev-dependencies]` only. The
 # `aimdb.lock` check that `catalog!` generates for the crate's own tests:
 # traces each contract's wire shape through serde and compares its hash

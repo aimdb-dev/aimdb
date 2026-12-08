@@ -42,6 +42,7 @@ members = [
     "examples/hello-single-latest-async",
     "examples/hello-spmc-ring",
     "examples/hello-spmc-ring-async",
+    "examples/hello-orchestration",
     "examples/readme-quickstart",
     "examples/serve-records-http-demo",
     # Benchmarking infrastructure — host-only, excluded from default-members

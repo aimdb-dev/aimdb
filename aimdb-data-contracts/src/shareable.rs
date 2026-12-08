@@ -45,8 +45,8 @@ use crate::SchemaType;
 /// A contract whose records other stages may read as current state, with
 /// `.shared()`.
 ///
-/// A marker, like [`Linkable`](crate::Linkable) or
-/// [`Observable`](crate::Observable): implementing it unlocks one verb,
+/// A marker, like `Linkable` or `Observable`: implementing it, by hand or
+/// with `#[derive(Shareable)]`, unlocks one verb,
 /// [`ShareableExt::shared`]. The type says its value is meant to be read as
 /// "what is true now" (a state, a configuration in effect, a setpoint), not
 /// consumed as an event.

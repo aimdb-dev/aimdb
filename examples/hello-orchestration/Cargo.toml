@@ -1,0 +1,13 @@
+[package]
+name = "hello-orchestration"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AimDB example: an orchestrator primes a pump before doses are admitted (design 064)"
+publish = false
+
+[dependencies]
+aimdb-core = { path = "../../aimdb-core", features = ["std"] }
+aimdb-data-contracts = { path = "../../aimdb-data-contracts", features = ["shareable"] }
+aimdb-tokio-adapter = { path = "../../aimdb-tokio-adapter", features = ["tokio-runtime"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

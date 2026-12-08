@@ -142,6 +142,11 @@ mod shareable;
 #[cfg(feature = "shareable")]
 pub use shareable::{Shareable, ShareableExt};
 
+/// `#[derive(Shareable)]` (feature `shareable`): `impl Shareable for T {}`.
+/// Same name as the trait, like the `Linkable` derive.
+#[cfg(feature = "shareable")]
+pub use aimdb_derive::Shareable;
+
 #[cfg(feature = "simulatable")]
 mod simulatable;
 

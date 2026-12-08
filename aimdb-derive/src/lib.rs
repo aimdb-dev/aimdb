@@ -101,6 +101,45 @@ pub fn derive_linkable(input: TokenStream) -> TokenStream {
     expanded.into()
 }
 
+/// Derive `Shareable` for a schema type: other stages may read its records
+/// as current state with `.shared()` (design 064).
+///
+/// `Shareable` is a marker, so this emits `impl Shareable for T {}`, with the
+/// type's generics. The type must implement `SchemaType` (a normal compile
+/// error surfaces if it does not). Requires the `shareable` feature of
+/// `aimdb-data-contracts`.
+///
+/// # Example
+///
+/// Illustrative (not compiled: see the crate-level note — compiled
+/// integration tests live in `aimdb-data-contracts`).
+///
+/// ```rust,ignore
+/// use aimdb_data_contracts::{SchemaType, Shareable};
+///
+/// #[derive(Clone, Copy, Debug, PartialEq, Eq, Shareable)]
+/// enum SysState {
+///     Priming,
+///     Ready,
+///     Fault,
+/// }
+///
+/// impl SchemaType for SysState {
+///     const NAME: &'static str = "sys_state";
+/// }
+/// ```
+#[proc_macro_derive(Shareable)]
+pub fn derive_shareable(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    let name = &input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+
+    quote! {
+        impl #impl_generics ::aimdb_data_contracts::Shareable for #name #ty_generics #where_clause {}
+    }
+    .into()
+}
+
 /// Derive `RosMessage` for a struct that mirrors a ROS 2 message.
 ///
 /// Emits three impls:
