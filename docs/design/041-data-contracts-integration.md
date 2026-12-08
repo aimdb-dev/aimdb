@@ -381,7 +381,7 @@ Added by design 064 §2.2, §2.5 and §6.2; the specification lives there.
 In this design's terms:
 
 - **Promise:** values of the type are current state (for example a
-  system state derived from a controller's entries, carrying the values
+  system state derived from a controller's command ring, carrying the values
   that must agree with it), meant to be read by other stages, not
   consumed as events. Design 064 §4 proposes it as the export contract
   between instances as well. `pub trait Shareable: SchemaType {}` with
