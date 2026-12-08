@@ -185,9 +185,12 @@ where
 
         let factory: JoinInputFactory = Box::new(
             move |db: Arc<crate::AimDb>, index: usize, tx: async_channel::Sender<JoinTrigger>| {
+                // Subscribe now, during `build()`: a ring reader taken on the
+                // forwarder's first poll would miss values written before it.
+                let input = crate::transform::single::subscribe_input::<I>(&db, &key_for_factory);
                 Box::pin(async move {
-                    let consumer = match db.consumer_dyn::<I>(&key_for_factory) {
-                        Ok(c) => c,
+                    let mut reader = match input {
+                        Ok(reader) => reader,
                         Err(_e) => {
                             report(TransformEvent::JoinConsumerResolutionFailed {
                                 input: &key_for_factory,
@@ -197,7 +200,6 @@ where
                             return;
                         }
                     };
-                    let mut reader = consumer.subscribe();
 
                     loop {
                         let sample = match reader.recv().await {

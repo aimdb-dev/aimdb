@@ -64,6 +64,22 @@ fn test_link_address_deep() {
 /// dyn-safe `RuntimeOps` surface, supplied by the shared test stub.
 use crate::executor::test_support::NoopRuntimeOps as MockRuntime;
 
+/// A reader that never yields a value. `build()` subscribes for taps and
+/// transforms (#564), so mock buffers must hand one out.
+struct EmptyReader;
+
+impl crate::buffer::BufferReader<crate::Stamped<TestRecord>> for EmptyReader {
+    fn poll_recv(
+        &mut self,
+        _cx: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<DbResult<crate::Stamped<TestRecord>>> {
+        core::task::Poll::Pending
+    }
+    fn try_recv(&mut self) -> DbResult<crate::Stamped<TestRecord>> {
+        Err(crate::DbError::BufferEmpty)
+    }
+}
+
 /// Minimal mock buffer so `has_buffer()` returns true
 struct MockBuffer;
 
@@ -72,7 +88,7 @@ impl crate::buffer::DynBuffer<crate::Stamped<TestRecord>> for MockBuffer {
     fn subscribe_boxed(
         &self,
     ) -> Box<dyn crate::buffer::BufferReader<crate::Stamped<TestRecord>> + Send> {
-        unimplemented!("not needed for deserializer tests")
+        Box::new(EmptyReader)
     }
     fn as_any(&self) -> &dyn core::any::Any {
         self
@@ -209,7 +225,7 @@ impl crate::buffer::DynBuffer<crate::Stamped<TestRecord>> for RecordingBuffer {
     fn subscribe_boxed(
         &self,
     ) -> Box<dyn crate::buffer::BufferReader<crate::Stamped<TestRecord>> + Send> {
-        unimplemented!("not needed for ingest tests")
+        Box::new(EmptyReader)
     }
     fn as_any(&self) -> &dyn core::any::Any {
         self

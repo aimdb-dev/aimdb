@@ -62,8 +62,8 @@ where
     ///
     /// Receives:
     /// - `Producer<T>` — the pre-resolved write handle for the output record.
-    /// - `Arc<AimDb>` — used by input forwarders to resolve their input
-    ///   consumers at startup time.
+    /// - `Arc<AimDb>` — used to resolve the inputs and subscribe to them, in
+    ///   `build_fn` itself (so during `build()`), not when the stage first runs.
     /// - `&str` — the output record's key, threaded through so the transform
     ///   task can include it in tracing messages even though `Producer<T>` no
     ///   longer carries a `.key()` accessor. Important when

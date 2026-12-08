@@ -954,6 +954,9 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
             // Create a Consumer<T> bound to a pre-resolved buffer handle.
             let mut consumer = crate::typed_api::Consumer::new(buffer_arc.clone());
             self.set_consumer_profiling(&mut consumer, i, db);
+            // Subscribe now, during `build()`: a ring reader taken on the
+            // tap's first poll would miss values written before it.
+            consumer.reserve_reader();
 
             futures.push(consumer_fn(db.runtime_ctx(), consumer));
         }
