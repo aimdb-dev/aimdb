@@ -18,7 +18,7 @@ dose.request (ring) ──► dose.result (ring), reads sys.state with .shared()
 | `next`, `timeout`, `state_of`, `cmd_of`, `admit` | The policy as pure functions, tested without a runtime |
 | `orchestrator`: one `Command { step, phase }` per phase entered | The orchestrator's only write; the state and the device command are derived from it |
 | `WaitSet` on `pump.primed` and a `Deadline` per phase | Waiting for a reply or a timeout, whichever comes first |
-| `sys.state`: a transform of `ctl.cmd`, `SingleLatest`, `.single_writer()`, `Shareable` | The public state: where the system is now, not that something happened |
+| `sys.state`: a transform of `ctl.cmd`, `SingleLatest`, `.single_writer()`, `#[derive(Shareable)]` | The public state: where the system is now, not that something happened |
 | `pump.cmd`: a transform of `ctl.cmd` with `OnLag::Stop` | Device commands on a ring: a lost command stops the transform instead of going unnoticed |
 | `dose.result`: `t.shared(SYS_STATE).map(...)` | A state-aware task, triggered only by requests; a rejection is a reply |
 

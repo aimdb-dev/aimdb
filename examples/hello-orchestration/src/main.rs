@@ -43,7 +43,8 @@ struct Command {
 }
 
 /// The public state other stages read. A level, not an event (§2.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// `Shareable`: other stages may read it with `.shared()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Shareable)]
 enum SysState {
     Priming,
     Ready,
@@ -52,7 +53,6 @@ enum SysState {
 impl SchemaType for SysState {
     const NAME: &'static str = "sys_state";
 }
-impl Shareable for SysState {}
 
 /// A device command. The attempt lets the reply name the request it answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
