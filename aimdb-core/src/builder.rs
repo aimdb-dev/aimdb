@@ -872,8 +872,13 @@ impl AimDbBuilder {
                         shared.record.type_name()
                     ));
                 }
+                // `.buffer_cfg()` records metadata only: `buffer_info()` then
+                // names a buffer that does not exist, and the handle could not
+                // bind.
                 let (buffer, _) = shared.record.buffer_info();
-                if buffer != single_latest {
+                if !shared.record.has_buffer() {
+                    wrong.push("it has no buffer".to_string());
+                } else if buffer != single_latest {
                     wrong.push(alloc::format!("its buffer is {buffer}, not single_latest"));
                 }
                 if !shared.record.is_single_writer() {

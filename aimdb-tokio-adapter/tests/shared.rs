@@ -338,3 +338,22 @@ async fn a_shared_record_must_hold_the_type_read() {
         "{errors:?}"
     );
 }
+
+/// `.buffer_cfg()` records buffer metadata only: `buffer_info()` reports
+/// `single_latest`, but no buffer exists for a handle to bind to.
+#[tokio::test]
+async fn a_shared_record_must_have_a_buffer() {
+    let mut b = builder();
+    b.configure(MODE, |r| {
+        r.buffer_cfg(BufferCfg::SingleLatest).single_writer();
+    });
+    tick_record(&mut b);
+    transform_reading_mode(&mut b);
+    let errors = messages(b.build().await);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("reads 's.mode' with .shared(), but it has no buffer")),
+        "{errors:?}"
+    );
+}
