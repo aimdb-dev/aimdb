@@ -146,13 +146,13 @@ For complete working examples, see:
 Choose the right buffer strategy for your use case:
 
 ### SPMC Ring Buffer
-**Use for:** High-frequency data streams with bounded memory
+**Use for:** High-frequency data streams with bounded memory, and commands or events that must all arrive
 ```rust
 reg.buffer(BufferCfg::SpmcRing { capacity: 2048 })
 ```
 - Bounded backlog for multiple consumers
 - Fast producers can outrun slow consumers
-- Oldest messages dropped on overflow
+- Oldest messages dropped on overflow, reported to the lagging reader
 
 ### SingleLatest
 **Use for:** State synchronization, configuration updates
@@ -163,12 +163,12 @@ reg.buffer(BufferCfg::SingleLatest)
 - Intermediate updates collapsed
 
 ### Mailbox
-**Use for:** Commands and one-shot events
+**Use for:** Latest-wins work for one of several workers, for example frames for one of several GPU workers
 ```rust
 reg.buffer(BufferCfg::Mailbox)
 ```
-- Single-slot with overwrite
-- Latest command wins
+- Single-slot with overwrite; each value is taken by exactly one reader
+- An untaken value is replaced silently and no lag is reported, so commands that must all arrive belong on an SPMC ring
 
 ## Runtime Adapters
 

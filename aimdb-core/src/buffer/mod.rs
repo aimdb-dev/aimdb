@@ -16,8 +16,10 @@
 //!
 //! Each record type can choose the appropriate buffer based on its data flow:
 //! - High-frequency telemetry → SPMC ring
+//! - Commands and events that must all arrive → SPMC ring (lag is reported)
 //! - Configuration state → SingleLatest
-//! - Commands/triggers → Mailbox
+//! - Latest-wins work for one of several workers → Mailbox (an untaken
+//!   value is overwritten silently, so never commands)
 //!
 //! # Architecture
 //!
