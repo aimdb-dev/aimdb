@@ -6,7 +6,7 @@
 extern crate alloc;
 
 use crate::types::{LightState, TemperatureReading};
-use aimdb_core::{Consumer, RuntimeContext, Stamp};
+use aimdb_core::{Reader, RuntimeContext, Stamp};
 
 /// A write stamp as `@ <seconds>.<millis>s` since the instance started.
 /// Integer formatting only, so it stays cheap on embedded targets.
@@ -33,11 +33,9 @@ fn at(stamp: Stamp) -> alloc::string::String {
 ///        .finish();
 /// });
 /// ```
-pub async fn temperature_monitor(ctx: RuntimeContext, consumer: Consumer<TemperatureReading>) {
+pub async fn temperature_monitor(ctx: RuntimeContext, mut reader: Reader<TemperatureReading>) {
     let log = ctx.log();
     log.info("🌡️  Temperature monitor started\n");
-
-    let mut reader = consumer.subscribe();
 
     while let Ok(temp) = reader.recv().await {
         let (whole, frac) = temp.value.display_parts();
@@ -58,11 +56,9 @@ pub async fn temperature_monitor(ctx: RuntimeContext, consumer: Consumer<Tempera
 /// Light monitor that logs state changes from the buffer
 ///
 /// Uses the group address from the `LightState` data itself.
-pub async fn light_monitor(ctx: RuntimeContext, consumer: Consumer<LightState>) {
+pub async fn light_monitor(ctx: RuntimeContext, mut reader: Reader<LightState>) {
     let log = ctx.log();
     log.info("💡 Light monitor started\n");
-
-    let mut reader = consumer.subscribe();
 
     while let Ok(state) = reader.recv().await {
         log.info(&alloc::format!(

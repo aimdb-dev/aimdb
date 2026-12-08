@@ -6,7 +6,7 @@
 extern crate alloc;
 
 use crate::types::{ButtonPress, Temperature, TemperatureCommand};
-use aimdb_core::{Consumer, RuntimeContext, Stamp};
+use aimdb_core::{Reader, RuntimeContext, Stamp};
 
 /// A write stamp as `@ <seconds>.<millis>s` since the instance started.
 /// Integer formatting only, so it stays cheap on embedded targets.
@@ -33,10 +33,8 @@ fn at(stamp: Stamp) -> alloc::string::String {
 ///        .finish();
 /// });
 /// ```
-pub async fn temperature_logger(ctx: RuntimeContext, consumer: Consumer<Temperature>) {
+pub async fn temperature_logger(ctx: RuntimeContext, mut reader: Reader<Temperature>) {
     let log = ctx.log();
-
-    let mut reader = consumer.subscribe();
 
     while let Ok(temp) = reader.recv().await {
         log.info(&alloc::format!(
@@ -56,11 +54,9 @@ pub async fn temperature_logger(ctx: RuntimeContext, consumer: Consumer<Temperat
 /// Command consumer that logs received commands
 ///
 /// Uses the action and sensor_id from the `TemperatureCommand` data.
-pub async fn command_consumer(ctx: RuntimeContext, consumer: Consumer<TemperatureCommand>) {
+pub async fn command_consumer(ctx: RuntimeContext, mut reader: Reader<TemperatureCommand>) {
     let log = ctx.log();
     log.info("📨 Command consumer started\n");
-
-    let mut reader = consumer.subscribe();
 
     while let Ok(cmd) = reader.recv().await {
         log.info(&alloc::format!(
@@ -77,10 +73,8 @@ pub async fn command_consumer(ctx: RuntimeContext, consumer: Consumer<Temperatur
 // ============================================================================
 
 /// Button logger that logs each press
-pub async fn button_logger(ctx: RuntimeContext, consumer: Consumer<ButtonPress>) {
+pub async fn button_logger(ctx: RuntimeContext, mut reader: Reader<ButtonPress>) {
     let log = ctx.log();
-
-    let mut reader = consumer.subscribe();
 
     while let Ok(press) = reader.recv().await {
         log.info(&alloc::format!(

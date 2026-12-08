@@ -39,7 +39,7 @@ fn attach(cfg: BufferCfg) -> AimDbHandle {
     let mut builder = AimDbBuilder::new().runtime(adapter);
 
     builder.configure(key_test_data_1, |reg| {
-        reg.buffer(cfg).tap(|_ctx, _consumer| async move {
+        reg.buffer(cfg).tap(|_ctx, _reader| async move {
             // No-op tap just to satisfy validation
         });
     });

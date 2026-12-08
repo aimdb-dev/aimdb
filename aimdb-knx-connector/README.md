@@ -71,8 +71,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                })
                .finish();
             
-            reg.tap(|_, consumer| async move {
-                let mut reader = consumer.subscribe().unwrap();
+            reg.tap(|_, mut reader| async move {
                 while let Ok(state) = reader.recv().await {
                     println!("💡 Light: {}", if state.value.is_on { "ON" } else { "OFF" });
                 }

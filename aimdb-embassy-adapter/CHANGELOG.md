@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Taps, transforms and join inputs take their ring (`SUBS`) or SingleLatest
+  (`WATCH_N`) subscriber slot during `build()`, not on their first poll
+  (#564). A tap's `Reader<T>` holds its slot from then on.
+
 ### Removed (breaking)
 
 - **The `std` feature (#419).** It existed only so `build.rs` could reject it:

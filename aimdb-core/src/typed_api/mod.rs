@@ -2,7 +2,8 @@
 //!
 //! Provides the complete typed API for producer-consumer patterns including:
 //! - `Producer<T>` - Type-safe value production
-//! - `Consumer<T>` - Type-safe value consumption
+//! - `Consumer<T>` - Type-safe read handle (`latest()`, `subscribe()`)
+//! - [`Reader<T>`](crate::Reader) - A subscription; what a `.tap()` receives
 //! - `RecordRegistrar` - Fluent record configuration API
 //! - `RecordT` trait - Self-registering records
 //!
@@ -24,18 +25,20 @@
 //! }
 //! ```
 //!
-//! # Consumer Example
+//! # Tap Example
+//!
+//! A `.tap()` receives a [`Reader<T>`](crate::Reader) subscribed during
+//! `build()`: the read-side counterpart of the source's `Producer<T>`.
 //!
 //! ```no_run
-//! # use aimdb_core::{Consumer, RuntimeContext};
+//! # use aimdb_core::{Reader, RuntimeContext};
 //! # #[derive(Clone, Debug)] struct Temperature { celsius: f32 }
 //! async fn temperature_monitor(
 //!     ctx: RuntimeContext,
-//!     consumer: Consumer<Temperature>,
+//!     mut reader: Reader<Temperature>,
 //! ) {
-//!     let mut rx = consumer.subscribe();
 //!     // Each value comes with the metadata of the write that stored it.
-//!     while let Ok(temp) = rx.recv().await {
+//!     while let Ok(temp) = reader.recv().await {
 //!         ctx.log().info(&format!(
 //!             "Temp: {:.1}°C, written at {:?}",
 //!             temp.value.celsius,

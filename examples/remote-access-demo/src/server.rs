@@ -13,7 +13,7 @@
 //! ```
 
 use aimdb_core::remote::{AimxConfig, SecurityPolicy};
-use aimdb_core::{buffer::BufferCfg, AimDbBuilder, Consumer, Producer, RuntimeContext};
+use aimdb_core::{buffer::BufferCfg, AimDbBuilder, Producer, Reader, RuntimeContext};
 use aimdb_data_contracts::{Observable, ObservableRegistrarExt, SchemaType};
 use aimdb_tokio_adapter::{TokioAdapter, TokioRecordRegistrarExt};
 use aimdb_uds_connector::UdsServer;
@@ -305,8 +305,7 @@ async fn temperature_simulator(ctx: RuntimeContext, temperature: Producer<Temper
 
 /// Fast tap on Temperature — just logs. Stage profiling will show it as
 /// substantially faster than `slow_status_processor` on SystemStatus.
-async fn temperature_logger(_ctx: RuntimeContext, consumer: Consumer<Temperature>) {
-    let mut reader = consumer.subscribe();
+async fn temperature_logger(_ctx: RuntimeContext, mut reader: Reader<Temperature>) {
     while let Ok(reading) = reader.recv().await {
         tracing::debug!(
             "🌡️  Logged temperature: {:.1} °C from {}",
@@ -337,9 +336,8 @@ async fn system_status_simulator(ctx: RuntimeContext, status: Producer<SystemSta
 /// Intentionally slow tap on SystemStatus — sleeps 100ms per value to simulate
 /// expensive per-value processing. With profiling enabled, this stage shows up
 /// as the per-record bottleneck in `get_stage_profiling`.
-async fn slow_status_processor(ctx: RuntimeContext, consumer: Consumer<SystemStatus>) {
+async fn slow_status_processor(ctx: RuntimeContext, mut reader: Reader<SystemStatus>) {
     let time = ctx.time();
-    let mut reader = consumer.subscribe();
     while let Ok(snapshot) = reader.recv().await {
         time.sleep_millis(100).await;
         tracing::debug!(

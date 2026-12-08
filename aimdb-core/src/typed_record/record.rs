@@ -386,22 +386,22 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
 
     /// Adds a consumer function for this record
     ///
-    /// Consumer functions are spawned as independent background tasks that
-    /// subscribe to the buffer and process values asynchronously.
-    /// Multiple consumers can be registered for the same record type.
+    /// Consumer functions are driven as independent tasks that read the
+    /// buffer through a [`Reader<T>`](crate::Reader) subscribed during
+    /// `build()`. Multiple consumers can be registered for the same record type.
     ///
     /// # Arguments
-    /// * `f` - A function that takes the `RuntimeContext` and a `Consumer<T>`, and returns a Future
+    /// * `f` - A function that takes the `RuntimeContext` and a `Reader<T>`, and returns a Future
     pub fn add_consumer<F, Fut>(&mut self, f: F)
     where
-        F: FnOnce(crate::RuntimeContext, crate::Consumer<T>) -> Fut + Send + 'static,
+        F: FnOnce(crate::RuntimeContext, crate::Reader<T>) -> Fut + Send + 'static,
         Fut: core::future::Future<Output = ()> + Send + 'static,
     {
         // Box the future to make it trait object compatible
         let boxed = Box::new(
-            move |ctx: crate::RuntimeContext,
-                  consumer: crate::Consumer<T>|
-                  -> BoxFuture<'static, ()> { Box::pin(f(ctx, consumer)) },
+            move |ctx: crate::RuntimeContext, reader: crate::Reader<T>| -> BoxFuture<'static, ()> {
+                Box::pin(f(ctx, reader))
+            },
         );
 
         lock(&self.consumers).push(boxed);
@@ -954,8 +954,9 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
             // Create a Consumer<T> bound to a pre-resolved buffer handle.
             let mut consumer = crate::typed_api::Consumer::new(buffer_arc.clone());
             self.set_consumer_profiling(&mut consumer, i, db);
-
-            futures.push(consumer_fn(db.runtime_ctx(), consumer));
+            // Subscribe now, during `build()`: a ring reader taken on the
+            // tap's first poll would miss values written before it.
+            futures.push(consumer_fn(db.runtime_ctx(), consumer.subscribe()));
         }
 
         Ok(futures)

@@ -47,9 +47,11 @@ pub struct Temperature {
 }
 ```
 
-### Producer and Consumer
+### Source and Tap
 
-Portable code receives the concrete `RuntimeContext` — no platform imports needed:
+Portable code receives the concrete `RuntimeContext` — no platform imports needed.
+A `.source()` gets a `Producer<T>`; a `.tap()` gets a `Reader<T>`, subscribed
+during `build()` so it sees every value written after that:
 
 ```rust
 /// Producer: reads a sensor and pushes typed values into AimDB.
@@ -64,9 +66,8 @@ async fn sensor_producer(ctx: RuntimeContext, producer: Producer<Temperature>) {
     }
 }
 
-/// Consumer: subscribes to the buffer and reacts to every new value.
-async fn temp_logger(ctx: RuntimeContext, consumer: Consumer<Temperature>) {
-    let mut reader = consumer.subscribe().unwrap();
+/// Tap: reacts to every new value.
+async fn temp_logger(ctx: RuntimeContext, mut reader: Reader<Temperature>) {
     while let Ok(temp) = reader.recv().await {
         ctx.log().info(&format!("{}: {:.1}°C", temp.sensor_id, temp.celsius));
     }

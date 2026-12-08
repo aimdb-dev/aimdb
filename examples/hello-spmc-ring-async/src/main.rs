@@ -2,7 +2,7 @@ use std::time::Duration;
 use std::{fmt::Display, sync::Arc};
 
 use aimdb_core::{buffer::BufferCfg, AimDbBuilder, Producer, RuntimeContext};
-use aimdb_core::{Consumer, DbError};
+use aimdb_core::{DbError, Reader};
 use aimdb_tokio_adapter::{TokioAdapter, TokioRecordRegistrarExt};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,8 +70,7 @@ async fn publich_rollout(producer: &Producer<Temperature>, t: f32, timestamp: u6
     producer.produce(temperature);
 }
 
-async fn rollout_observer01(ctx: RuntimeContext, consumer: Consumer<Temperature>) {
-    let mut reader = consumer.subscribe();
+async fn rollout_observer01(ctx: RuntimeContext, mut reader: Reader<Temperature>) {
     let time = ctx.time();
 
     while let Ok(t) = reader.recv().await {
@@ -80,8 +79,7 @@ async fn rollout_observer01(ctx: RuntimeContext, consumer: Consumer<Temperature>
     }
 }
 
-async fn rollout_observer02(ctx: RuntimeContext, consumer: Consumer<Temperature>) {
-    let mut reader = consumer.subscribe();
+async fn rollout_observer02(ctx: RuntimeContext, mut reader: Reader<Temperature>) {
     let time = ctx.time();
 
     // Consume at slower rate, must miss data

@@ -58,11 +58,11 @@ fn lock<T>(m: &Mutex<T>) -> spin::MutexGuard<'_, T> {
 pub(crate) type BoxFuture<'a, T> =
     core::pin::Pin<Box<dyn core::future::Future<Output = T> + Send + 'a>>;
 
-/// Type alias for consumer service closure stored in TypedRecord
-/// Each consumer receives the [`RuntimeContext`](crate::RuntimeContext) and a
-/// Consumer<T> handle for subscribing to the buffer
+/// Type alias for a `.tap()` closure stored in TypedRecord.
+/// Each tap receives the [`RuntimeContext`](crate::RuntimeContext) and a
+/// [`Reader<T>`](crate::Reader) subscribed during `build()`.
 pub(in crate::typed_record) type ConsumerServiceFn<T> =
-    Box<dyn FnOnce(crate::RuntimeContext, crate::Consumer<T>) -> BoxFuture<'static, ()> + Send>;
+    Box<dyn FnOnce(crate::RuntimeContext, crate::Reader<T>) -> BoxFuture<'static, ()> + Send>;
 
 /// Type alias for producer service closure stored in TypedRecord
 /// Takes (RuntimeContext, Producer<T>) and returns a Future

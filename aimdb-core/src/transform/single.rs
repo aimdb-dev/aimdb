@@ -7,7 +7,6 @@ use core::marker::PhantomData;
 use alloc::{
     boxed::Box,
     string::{String, ToString},
-    sync::Arc,
     vec,
 };
 
@@ -130,8 +129,10 @@ where
         input_types: vec![(TypeId::of::<I>(), type_name::<I>())],
         build_fn: Box::new(
             move |producer, db, output_key, profiling| CollectedTransform {
+                // Subscribe now, during `build()`: a ring reader taken on the
+                // task's first poll would miss values written before it.
                 task_future: Box::pin(run_single_transform::<I, O, S>(
-                    db,
+                    subscribe_input::<I>(&db, &input_key_clone),
                     input_key_clone,
                     output_key.to_string(),
                     producer,
@@ -145,13 +146,25 @@ where
     }
 }
 
+/// Resolves a transform input and subscribes to it. Called during `build()`.
+pub(crate) fn subscribe_input<I>(
+    db: &crate::AimDb,
+    input_key: &str,
+) -> crate::DbResult<crate::buffer::Reader<I>>
+where
+    I: Send + Sync + Clone + Debug + 'static,
+{
+    db.consumer_dyn::<I>(input_key)
+        .map(|consumer| consumer.subscribe())
+}
+
 // ============================================================================
 // Transform Task Runner
 // ============================================================================
 
 #[allow(unused_variables)]
 pub(crate) async fn run_single_transform<I, O, S>(
-    db: Arc<crate::AimDb>,
+    input: crate::DbResult<crate::buffer::Reader<I>>,
     input_key: String,
     output_key: String,
     producer: crate::Producer<O>,
@@ -168,8 +181,8 @@ pub(crate) async fn run_single_transform<I, O, S>(
     // remain unambiguous when multiple records share type `O`.
     log_info!("🔄 Transform started: '{}' → '{}'", input_key, output_key);
 
-    let consumer = match db.consumer_dyn::<I>(&input_key) {
-        Ok(c) => c,
+    let mut reader = match input {
+        Ok(reader) => reader,
         Err(_e) => {
             report(TransformEvent::ConsumerResolutionFailed {
                 input: &input_key,
@@ -179,8 +192,6 @@ pub(crate) async fn run_single_transform<I, O, S>(
             return;
         }
     };
-    let mut reader = consumer.subscribe();
-
     log_debug!(
         "✅ Transform '{}' → '{}' subscribed, entering event loop",
         input_key,
@@ -231,6 +242,7 @@ pub(crate) async fn run_single_transform<I, O, S>(
 #[cfg(all(test, feature = "std"))]
 mod event_tests {
     use super::*;
+    use alloc::sync::Arc;
     #[tokio::test]
     async fn missing_input_reports_a_typed_fatal_event() {
         let key_output_1 = crate::Name::<u32>::new("output");
@@ -258,7 +270,7 @@ mod event_tests {
         super::super::events::capture::future(
             observer,
             run_single_transform::<u32, u32, ()>(
-                Arc::new(db),
+                subscribe_input::<u32>(&db, "missing"),
                 "missing".into(),
                 "output".into(),
                 producer,

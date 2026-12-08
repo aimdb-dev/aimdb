@@ -36,9 +36,8 @@ async fn transform_join_produces_sum_on_both_inputs() {
     let runtime = Arc::new(TokioAdapter::new().unwrap());
     let mut builder = AimDbBuilder::new().runtime(runtime);
 
-    // SpmcRing inputs (vs SingleLatest) so that values produced before the join
-    // transform's forwarders subscribe are still buffered and replayed — removes
-    // a startup race where the test might otherwise need a hand-tuned barrier.
+    // SpmcRing inputs: the forwarders subscribe during `build()`, so values
+    // produced once the runner is spawned are seen without a startup barrier.
     builder.configure(key_test_a_1, |reg| {
         reg.buffer(BufferCfg::SpmcRing { capacity: 16 });
     });
@@ -73,9 +72,6 @@ async fn transform_join_produces_sum_on_both_inputs() {
     tokio::spawn(runner.run());
     let record_key_1 = aimdb_core::Name::<Sum>::new("test::Sum");
     let mut sum_rx = db.subscribe(record_key_1).unwrap();
-
-    // Yield to let the join transform task spawn its input forwarders and subscribe.
-    tokio::task::yield_now().await;
 
     // A=1, B=10 → Sum=11 (first time both are present)
     let record_key_2 = aimdb_core::Name::<ValueA>::new("test::A");

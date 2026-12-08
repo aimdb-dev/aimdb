@@ -9,7 +9,7 @@
 //! 4. Setting values using blocking operations
 //! 5. Clean shutdown with detach()
 
-use aimdb_core::{buffer::BufferCfg, AimDbBuilder, Consumer, RuntimeContext};
+use aimdb_core::{buffer::BufferCfg, AimDbBuilder, Reader, RuntimeContext};
 use aimdb_sync::AimDbBuilderSyncExt; // Extension trait for .attach()
 use aimdb_tokio_adapter::{TokioAdapter, TokioRecordRegistrarExt}; // Extension for .buffer()
 use std::{sync::Arc, thread, time::Duration};
@@ -83,9 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 // A fast tap observer
-async fn rollout_observer_fast(ctx: RuntimeContext, consumer: Consumer<FeatureFlag>) {
-    let mut reader = consumer.subscribe();
-
+async fn rollout_observer_fast(ctx: RuntimeContext, mut reader: Reader<FeatureFlag>) {
     while let Ok(feature_flag) = reader.recv().await {
         ctx.log().info(&format!(
             "[fast] rollout: {}%",
@@ -95,8 +93,7 @@ async fn rollout_observer_fast(ctx: RuntimeContext, consumer: Consumer<FeatureFl
 }
 
 // A slow tap observer
-async fn rollout_observer_slow(ctx: RuntimeContext, consumer: Consumer<FeatureFlag>) {
-    let mut reader = consumer.subscribe();
+async fn rollout_observer_slow(ctx: RuntimeContext, mut reader: Reader<FeatureFlag>) {
     let time = ctx.time();
 
     while let Ok(feature_flag) = reader.recv().await {

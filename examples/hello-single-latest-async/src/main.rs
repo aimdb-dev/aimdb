@@ -1,4 +1,4 @@
-use aimdb_core::{buffer::BufferCfg, AimDbBuilder, Consumer, Producer, RuntimeContext};
+use aimdb_core::{buffer::BufferCfg, AimDbBuilder, Producer, Reader, RuntimeContext};
 use aimdb_tokio_adapter::{TokioAdapter, TokioRecordRegistrarExt};
 use std::sync::Arc;
 use std::time::Duration;
@@ -54,8 +54,7 @@ async fn publish_rollout(producer: &Producer<FeatureGate>, rollout_percent: u8) 
     producer.produce(gate);
 }
 
-async fn rollout_observer(ctx: RuntimeContext, consumer: Consumer<FeatureGate>) {
-    let mut reader = consumer.subscribe();
+async fn rollout_observer(ctx: RuntimeContext, mut reader: Reader<FeatureGate>) {
     let time = ctx.time();
 
     let mut first = true;

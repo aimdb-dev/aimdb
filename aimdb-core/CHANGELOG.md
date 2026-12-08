@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking:** transforms, join inputs and taps subscribe to their inputs during `build()`, not on their first poll (#564). A ring reader starts where it subscribes, so a value written after `build()` but before the stage first ran was silently missed. A `.tap()` closure now receives that `Reader<T>` instead of a `Consumer<T>`: replace `|ctx, consumer| { let mut reader = consumer.subscribe(); … }` with `|ctx, mut reader| { … }`, and `consumer: Consumer<T>` parameters with `mut reader: Reader<T>`. `Consumer<T>` itself, as returned by `db.consumer()`, is unchanged.
 - **Breaking:** each record key is declared once. A second `configure` with the same key now fails `build()` with "key already declared; declare each record once" and its closure is skipped (#551). Before, it added to the first declaration, and a different buffer in the later one silently replaced the first. This replaces the "different type" and "different schema" re-declaration errors. Code that splits one record's setup across two `configure` calls must merge them.
 - `db.producer(key)` and `db.produce(key, …)` now fail with `InvalidOperation` on a record that already has a source or transform, instead of adding a racing second writer (#530). The remote-write check against those writers now also holds after `build()`. Records with an inbound link still accept local writers (two-way mirrors).
 
