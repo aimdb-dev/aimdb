@@ -46,21 +46,9 @@ where
     where
         F: Fn(&I) -> Option<O> + Send + Sync + 'static,
     {
-        TransformPipeline {
-            input_key: self.input_key,
-            on_lag: OnLag::default(),
-            spawn_factory: Box::new(move |input_key, on_lag| {
-                let transform_fn = move |val: &I, _state: &mut (), _: &()| f(val);
-                create_single_transform_descriptor::<I, O, (), ()>(
-                    input_key,
-                    on_lag,
-                    (),
-                    SharedDecls::none(),
-                    transform_fn,
-                )
-            }),
-            _phantom_i: PhantomData,
-        }
+        TransformPipeline::new(self.input_key, (), SharedDecls::none(), move |val, _, _| {
+            f(val)
+        })
     }
 
     /// Begin configuring a stateful transform. `S` is the user-defined state type.
@@ -129,22 +117,7 @@ where
     where
         F: Fn(&I, &H) -> Option<O> + Send + Sync + 'static,
     {
-        let shared = self.shared;
-        TransformPipeline {
-            input_key: self.input_key,
-            on_lag: OnLag::default(),
-            spawn_factory: Box::new(move |input_key, on_lag| {
-                let transform_fn = move |val: &I, _state: &mut (), h: &H| f(val, h);
-                create_single_transform_descriptor::<I, O, (), H>(
-                    input_key,
-                    on_lag,
-                    (),
-                    shared,
-                    transform_fn,
-                )
-            }),
-            _phantom_i: PhantomData,
-        }
+        TransformPipeline::new(self.input_key, (), self.shared, move |val, _, h| f(val, h))
     }
 
     /// Begin configuring a stateful transform. `S` is the user-defined state type.
@@ -182,18 +155,7 @@ where
     where
         F: Fn(&I, &mut S, &H) -> Option<O> + Send + Sync + 'static,
     {
-        let initial = self.initial_state;
-        let shared = self.shared;
-        TransformPipeline {
-            input_key: self.input_key,
-            on_lag: OnLag::default(),
-            spawn_factory: Box::new(move |input_key, on_lag| {
-                create_single_transform_descriptor::<I, O, S, H>(
-                    input_key, on_lag, initial, shared, f,
-                )
-            }),
-            _phantom_i: PhantomData,
-        }
+        TransformPipeline::new(self.input_key, self.initial_state, self.shared, f)
     }
 }
 
@@ -215,22 +177,12 @@ where
     where
         F: Fn(&I, &mut S) -> Option<O> + Send + Sync + 'static,
     {
-        let initial = self.initial_state;
-        TransformPipeline {
-            input_key: self.input_key,
-            on_lag: OnLag::default(),
-            spawn_factory: Box::new(move |input_key, on_lag| {
-                let transform_fn = move |val: &I, state: &mut S, _: &()| f(val, state);
-                create_single_transform_descriptor::<I, O, S, ()>(
-                    input_key,
-                    on_lag,
-                    initial,
-                    SharedDecls::none(),
-                    transform_fn,
-                )
-            }),
-            _phantom_i: PhantomData,
-        }
+        TransformPipeline::new(
+            self.input_key,
+            self.initial_state,
+            SharedDecls::none(),
+            move |val, state, _| f(val, state),
+        )
     }
 }
 
@@ -249,6 +201,29 @@ where
     I: Send + Sync + Clone + Debug + 'static,
     O: Send + Sync + Clone + Debug + 'static,
 {
+    /// The one place a pipeline is put together: every `map` and `on_value`
+    /// ends here with the default lag policy. `f` receives the input, the
+    /// state (`()` for `map`) and the `.shared()` handles (`()` without).
+    fn new<S, H>(
+        input_key: String,
+        initial_state: S,
+        shared: SharedDecls<H>,
+        f: impl Fn(&I, &mut S, &H) -> Option<O> + Send + Sync + 'static,
+    ) -> Self
+    where
+        S: Send + Sync + 'static,
+        H: Send + Sync + 'static,
+    {
+        TransformPipeline {
+            input_key,
+            on_lag: OnLag::default(),
+            spawn_factory: Box::new(move |input_key, on_lag| {
+                create_single_transform_descriptor(input_key, on_lag, initial_state, shared, f)
+            }),
+            _phantom_i: PhantomData,
+        }
+    }
+
     /// What to do when the input reader reports lag. Default:
     /// [`OnLag::Skip`].
     ///
