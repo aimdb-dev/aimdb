@@ -639,7 +639,7 @@ policy.
 | Shared-read checks | none (build check) | `build()` fails unless each shared record exists, has the type read, is `SingleLatest` and is `.single_writer()`: it has one current value and a known writer. | Reading a ring or a record anyone writes as "current state" |
 | Shared edges in the graph | `GraphNode::shared: Vec<String>`, `EdgeType::Shared` | Each shared read is an edge from the shared record to the reading stage's record. It is not part of the start order, so it cannot form a cycle. | Hidden dependencies |
 | Lag policy | `enum OnLag { Skip, Stop }` (default `Skip`); `TransformPipeline::on_lag(policy)` on single-input transforms | `Skip` reports lag and goes on with the oldest value still held: right for state, the next value corrects it. `Stop` reports `LaggedStop` as an error and ends the transform: right for device commands derived from a ring, where a lost command is a lost device command (§3.3). | A hand-written transform task that checks lag |
-| Subscription at build | none (fix) | Single-input transforms, join inputs and taps subscribe to their inputs inside `build()`, before any task runs, so a value written between `build()` and the stage's first poll is delivered. A tap's `Consumer` hands the reader taken at build to its first `subscribe()`. Before, they subscribed when their task first ran, and a command written right after start could be lost (§8). | Waiting for stages to start before writing |
+| Subscription at build | none (fix) | Single-input transforms, join inputs and taps subscribe to their inputs inside `build()`, before any task runs, so a value written between `build()` and the stage's first poll is delivered. A tap receives that `Reader<T>` instead of a `Consumer<T>`: on the read side the stage gets the endpoint, as a source gets its `Producer<T>`. Before, they subscribed when their task first ran, and a command written right after start could be lost (§8). | Waiting for stages to start before writing |
 | `BufferCfg` documentation | none (docs) | The selection guide stops recommending `Mailbox` for commands and describes it as latest-wins work for one of several readers (§3.6). | |
 | Glitch check | `DependencyGraph::glitch_risks() -> Vec<GlitchRisk>`; `GlitchRisk { stage, reads, common, via_shared }` | For every stage, the lineage of each read (trigger inputs and shared records, following trigger and shared edges, including the record itself). Two reads whose lineages intersect are a risk (§2.5). `build()` turns a risk involving a shared read into an error naming the common ancestor; a join over trigger inputs alone is logged as a warning, since joins predate the check. Runs once at build, on every target. | Glitches found by debugging |
 
@@ -735,9 +735,8 @@ Tests:
 - A device command transform stopped by `OnLag::Stop` is only logged.
   Nothing in the system reacts to it yet, for example by entering `Fault`;
   that needs a health record the controller reads (§9).
-- On Embassy, a tap subscribed at `build()` holds one of the buffer's
-  fixed subscriber slots for the life of the database, even if it only
-  reads `latest()`.
+- On Embassy, a tap's reader, subscribed at `build()`, holds one of the
+  buffer's fixed subscriber slots for the life of the database.
 - There is no opt-out from the glitch error. Add an explicitly named one
   only for a real case.
 
