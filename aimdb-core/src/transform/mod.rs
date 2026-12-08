@@ -25,6 +25,24 @@ pub mod single;
 // Public re-exports
 pub use single::{StatefulTransformBuilder, TransformBuilder, TransformPipeline};
 
+/// What a single-input transform does when its reader reports lag.
+///
+/// A ring reader lags when the ring overwrote values it had not read yet.
+/// The policy is per transform: other readers of the same ring keep their
+/// own cursors and policies. Set it with
+/// [`TransformPipeline::on_lag`](single::TransformPipeline::on_lag).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum OnLag {
+    /// Report the lag and go on with the oldest value still held. Right for
+    /// state: the next value corrects it.
+    #[default]
+    Skip,
+    /// Report `LaggedStop` as an error and end the transform on its first
+    /// lag. Right for commands, where a lost value is a lost command.
+    Stop,
+}
+
 #[cfg(feature = "observability")]
 use crate::{profiling::Clock, StageMetrics};
 pub use join::{JoinBuilder, JoinEventRx, JoinPipeline, JoinTrigger};
