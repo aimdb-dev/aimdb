@@ -10,7 +10,11 @@ use alloc::{
     vec,
 };
 
-use crate::transform::{CollectedTransform, OnLag, TransformDescriptor, TransformProfiling};
+use crate::record_id::TypedKey;
+use crate::transform::{
+    CollectedTransform, OnLag, PushShared, Shared, SharedDecls, TransformDescriptor,
+    TransformProfiling,
+};
 
 // ============================================================================
 // TransformBuilder → TransformPipeline
@@ -46,8 +50,14 @@ where
             input_key: self.input_key,
             on_lag: OnLag::default(),
             spawn_factory: Box::new(move |input_key, on_lag| {
-                let transform_fn = move |val: &I, _state: &mut ()| f(val);
-                create_single_transform_descriptor::<I, O, ()>(input_key, on_lag, (), transform_fn)
+                let transform_fn = move |val: &I, _state: &mut (), _: &()| f(val);
+                create_single_transform_descriptor::<I, O, (), ()>(
+                    input_key,
+                    on_lag,
+                    (),
+                    SharedDecls::none(),
+                    transform_fn,
+                )
             }),
             _phantom_i: PhantomData,
         }
@@ -62,6 +72,127 @@ where
             input_key: self.input_key,
             initial_state: initial,
             _phantom: PhantomData,
+        }
+    }
+
+    /// Declares a record read with `.shared()`. Use `ShareableExt::shared`
+    /// from `aimdb-data-contracts`, which admits only keys that declare a
+    /// `Shareable` contract.
+    #[doc(hidden)]
+    pub fn __shared<K>(self, key: K) -> SharedTransformBuilder<I, O, Shared<K::Contract>>
+    where
+        K: TypedKey,
+    {
+        SharedTransformBuilder {
+            input_key: self.input_key,
+            shared: SharedDecls::none().push(key),
+            _phantom: PhantomData,
+        }
+    }
+}
+
+/// A single-input transform that reads records with `.shared()`.
+///
+/// `H` is the handles it receives: `Shared<A>` for one declaration, a tuple
+/// in declaration order for several. They are bound during `build()`; only
+/// the input triggers the transform.
+pub struct SharedTransformBuilder<I, O, H> {
+    input_key: String,
+    shared: SharedDecls<H>,
+    _phantom: PhantomData<(I, O)>,
+}
+
+impl<I, O, H> SharedTransformBuilder<I, O, H>
+where
+    I: Send + Sync + Clone + Debug + 'static,
+    O: Send + Sync + Clone + Debug + 'static,
+    H: Send + Sync + 'static,
+{
+    /// Declares one more record read with `.shared()`; see
+    /// [`TransformBuilder::__shared`].
+    #[doc(hidden)]
+    pub fn __shared<K>(self, key: K) -> SharedTransformBuilder<I, O, H::Out>
+    where
+        K: TypedKey,
+        H: PushShared<K::Contract>,
+    {
+        SharedTransformBuilder {
+            input_key: self.input_key,
+            shared: self.shared.push(key),
+            _phantom: PhantomData,
+        }
+    }
+
+    /// Stateless 1:1 map; the handles are the last argument. Returning
+    /// `None` skips output for this input value.
+    pub fn map<F>(self, f: F) -> TransformPipeline<I, O>
+    where
+        F: Fn(&I, &H) -> Option<O> + Send + Sync + 'static,
+    {
+        let shared = self.shared;
+        TransformPipeline {
+            input_key: self.input_key,
+            on_lag: OnLag::default(),
+            spawn_factory: Box::new(move |input_key, on_lag| {
+                let transform_fn = move |val: &I, _state: &mut (), h: &H| f(val, h);
+                create_single_transform_descriptor::<I, O, (), H>(
+                    input_key,
+                    on_lag,
+                    (),
+                    shared,
+                    transform_fn,
+                )
+            }),
+            _phantom_i: PhantomData,
+        }
+    }
+
+    /// Begin configuring a stateful transform. `S` is the user-defined state type.
+    pub fn with_state<S: Send + Sync + 'static>(
+        self,
+        initial: S,
+    ) -> SharedStatefulTransformBuilder<I, O, S, H> {
+        SharedStatefulTransformBuilder {
+            input_key: self.input_key,
+            initial_state: initial,
+            shared: self.shared,
+            _phantom: PhantomData,
+        }
+    }
+}
+
+/// A stateful single-input transform that reads records with `.shared()`.
+pub struct SharedStatefulTransformBuilder<I, O, S, H> {
+    input_key: String,
+    initial_state: S,
+    shared: SharedDecls<H>,
+    _phantom: PhantomData<(I, O)>,
+}
+
+impl<I, O, S, H> SharedStatefulTransformBuilder<I, O, S, H>
+where
+    I: Send + Sync + Clone + Debug + 'static,
+    O: Send + Sync + Clone + Debug + 'static,
+    S: Send + Sync + 'static,
+    H: Send + Sync + 'static,
+{
+    /// Called for each input value with mutable state; the handles are the
+    /// last argument. Returns optional output.
+    pub fn on_value<F>(self, f: F) -> TransformPipeline<I, O>
+    where
+        F: Fn(&I, &mut S, &H) -> Option<O> + Send + Sync + 'static,
+    {
+        let initial = self.initial_state;
+        let shared = self.shared;
+        TransformPipeline {
+            input_key: self.input_key,
+            on_lag: OnLag::default(),
+            spawn_factory: Box::new(move |input_key, on_lag| {
+                create_single_transform_descriptor::<I, O, S, H>(
+                    input_key, on_lag, initial, shared, f,
+                )
+            }),
+            _phantom_i: PhantomData,
         }
     }
 }
@@ -89,7 +220,14 @@ where
             input_key: self.input_key,
             on_lag: OnLag::default(),
             spawn_factory: Box::new(move |input_key, on_lag| {
-                create_single_transform_descriptor::<I, O, S>(input_key, on_lag, initial, f)
+                let transform_fn = move |val: &I, state: &mut S, _: &()| f(val, state);
+                create_single_transform_descriptor::<I, O, S, ()>(
+                    input_key,
+                    on_lag,
+                    initial,
+                    SharedDecls::none(),
+                    transform_fn,
+                )
             }),
             _phantom_i: PhantomData,
         }
@@ -129,40 +267,55 @@ where
     }
 }
 
-fn create_single_transform_descriptor<I, O, S>(
+fn create_single_transform_descriptor<I, O, S, H>(
     input_key: String,
     on_lag: OnLag,
     initial_state: S,
-    transform_fn: impl Fn(&I, &mut S) -> Option<O> + Send + Sync + 'static,
+    shared: SharedDecls<H>,
+    transform_fn: impl Fn(&I, &mut S, &H) -> Option<O> + Send + Sync + 'static,
 ) -> TransformDescriptor<O>
 where
     I: Send + Sync + Clone + Debug + 'static,
     O: Send + Sync + Clone + Debug + 'static,
     S: Send + Sync + 'static,
+    H: Send + Sync + 'static,
 {
     let input_key_clone = input_key.clone();
     let input_keys = vec![input_key];
+    let (shared, bind) = shared.into_parts();
 
     TransformDescriptor {
         input_keys,
         input_types: vec![(TypeId::of::<I>(), type_name::<I>())],
-        build_fn: Box::new(
-            move |producer, db, output_key, profiling| CollectedTransform {
-                // Subscribe now, during `build()`: a ring reader taken on the
-                // task's first poll would miss values written before it.
-                task_future: Box::pin(run_single_transform::<I, O, S>(
-                    subscribe_input::<I>(&db, &input_key_clone),
+        shared,
+        build_fn: Box::new(move |producer, db, output_key, profiling| {
+            // Subscribe and bind now, during `build()`: a ring reader taken on
+            // the task's first poll would miss values written before it.
+            let input = subscribe_input::<I>(&db, &input_key_clone);
+            let task_future: crate::typed_record::BoxFuture<'static, ()> = match bind(&db) {
+                Ok(handles) => Box::pin(run_single_transform::<I, O, S>(
+                    input,
                     input_key_clone,
                     output_key.to_string(),
                     producer,
                     initial_state,
-                    transform_fn,
+                    move |val: &I, state: &mut S| transform_fn(val, state, &handles),
                     on_lag,
                     profiling,
                 )),
+                Err(_e) => {
+                    report(TransformEvent::SharedResolutionFailed {
+                        output: output_key,
+                        error: &_e,
+                    });
+                    Box::pin(async {})
+                }
+            };
+            CollectedTransform {
+                task_future,
                 fanin_futures: alloc::vec::Vec::new(),
-            },
-        ),
+            }
+        }),
     }
 }
 

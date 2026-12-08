@@ -393,6 +393,7 @@ version = "0.8.0"
 dependencies = [
  "aimdb-client",
  "aimdb-core",
+ "aimdb-data-contracts",
  "aimdb-uds-connector",
  "embedded-io-async 0.7.0",
  "futures",

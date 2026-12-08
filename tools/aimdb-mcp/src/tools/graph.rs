@@ -45,6 +45,7 @@ struct GraphTopoOrderParams {
 ///   - `has_outbound_link`: Whether an outbound connector is configured
 ///   - `outbound_links`: The address of each outbound link (e.g. "mqtt://plant/boiler/flow_avg")
 ///   - `schema`: `{ name, version }` of the record's data contract, or null
+///   - `shared`: Records its transform reads with `.shared()` (never triggers)
 pub async fn graph_nodes(args: Option<Value>) -> McpResult<Value> {
     debug!("🔗 graph_nodes called with args: {:?}", args.as_ref());
 
@@ -80,7 +81,7 @@ pub async fn graph_nodes(args: Option<Value>) -> McpResult<Value> {
 /// - Array of GraphEdge objects with:
 ///   - `from`: Source record key (None for external origins)
 ///   - `to`: Target record key (None for side-effects)
-///   - `edge_type`: Classification of the edge
+///   - `edge_type`: Classification of the edge; `shared` for a `.shared()` read
 pub async fn graph_edges(args: Option<Value>) -> McpResult<Value> {
     debug!("🔗 graph_edges called with args: {:?}", args.as_ref());
 

@@ -7,7 +7,7 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Trait definitions for AimDB data contracts: SchemaType, Streamable, Observable, Linkable, Simulatable, Migratable, Settable"
+description = "Trait definitions for AimDB data contracts: SchemaType, Streamable, Observable, Linkable, Simulatable, Migratable, Settable, Shareable"
 keywords = ["aimdb", "iot", "edge", "schema", "contracts"]
 categories = ["embedded", "no-std"]
 
@@ -37,6 +37,9 @@ observable = ["alloc", "aimdb-core"]
 # Feature-gated for tier symmetry with the other wire contracts. A pure trait —
 # no dependencies of its own.
 settable = []
+# Records other stages read as current state with `.shared()` (design 064).
+# The extension trait needs core's transform builders.
+shareable = ["alloc", "aimdb-core"]
 # Dev-tier — enable in a contracts crate's `[dev-dependencies]` only. The
 # `aimdb.lock` check that `catalog!` generates for the crate's own tests:
 # traces each contract's wire shape through serde and compares its hash

@@ -498,6 +498,21 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
             .unwrap_or_default()
     }
 
+    /// Returns each record the transform reads with `.shared()`: key and the
+    /// type it is read as, in declaration order. Empty if no transform is
+    /// registered.
+    pub fn transform_shared(&self) -> Vec<(String, core::any::TypeId, &'static str)> {
+        lock(&self.transform)
+            .as_ref()
+            .map(|t| {
+                t.shared
+                    .iter()
+                    .map(|d| (d.key.clone(), d.type_id, d.type_name))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Attaches transform profiling for [`Self::collect_transform_futures`].
     ///
     /// A join gets its metrics attached to `producer` directly; a single-input
@@ -1176,6 +1191,10 @@ impl<T: Send + Sync + 'static + Debug + Clone> AnyRecord for TypedRecord<T> {
 
     fn transform_input_types(&self) -> Vec<(String, core::any::TypeId, &'static str)> {
         TypedRecord::transform_input_types(self)
+    }
+
+    fn transform_shared(&self) -> Vec<(String, core::any::TypeId, &'static str)> {
+        TypedRecord::transform_shared(self)
     }
 
     fn type_name(&self) -> &'static str {
