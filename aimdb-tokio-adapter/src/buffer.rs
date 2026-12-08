@@ -461,12 +461,22 @@ impl<T: Clone + Send + Sync + 'static> BufferReader<T> for TokioBufferReader<T> 
                 #[cfg(feature = "observability")]
                 metrics,
             } => {
+                // Take part in Tokio's cooperative budget, as the broadcast
+                // and watch readers do inside `recv`/`changed`. With the
+                // budget spent this returns `Pending` (Tokio wakes the task)
+                // before the slot is touched, so the value stays. Without it a
+                // task polling several readers in a fixed order would see a
+                // ready ring return `Pending` while a mailbox still returned
+                // `Ready`. Outside a Tokio runtime this always proceeds.
+                let coop = std::task::ready!(tokio::task::coop::poll_proceed(cx));
                 let mut guard = state.lock().unwrap();
                 if let Some(value) = guard.slot.take() {
+                    coop.made_progress();
                     #[cfg(feature = "observability")]
                     metrics.increment_consumed();
                     Poll::Ready(Ok(value))
                 } else if guard.closed {
+                    coop.made_progress();
                     // Producer-side buffer dropped while this reader was
                     // parked — resolve instead of hanging.
                     Poll::Ready(Err(DbError::BufferClosed {
@@ -497,6 +507,7 @@ impl<T: Clone + Send + Sync + 'static> BufferReader<T> for TokioBufferReader<T> 
                             *waker_key = Some(key);
                         }
                     }
+                    // Dropping `coop` without `made_progress` restores the unit.
                     Poll::Pending
                 }
             }
@@ -1228,6 +1239,69 @@ mod tests {
             .await
             .expect("reader hung — stale waker_key after push drained wakers")
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_mailbox_pending_once_coop_budget_spent() {
+        // Tokio's per-poll budget is 128. A ring holding more than that is
+        // drained in one poll until it returns `Pending` with a value still
+        // queued; the mailbox, polled next in the same poll, must then be
+        // `Pending` too (fixed-order priority stays intact) and keep its value.
+        let ring = TokioBuffer::<i32>::new(&BufferCfg::SpmcRing { capacity: 512 });
+        let mut ring_reader = ring.subscribe();
+        for i in 0..300 {
+            ring.push(i);
+        }
+        let mailbox = TokioBuffer::<i32>::new(&BufferCfg::Mailbox);
+        let mut mailbox_reader = rdr(&mailbox);
+        mailbox.push(7);
+
+        let (drained, mailbox_poll) = core::future::poll_fn(|cx| {
+            let mut drained = 0;
+            while let Poll::Ready(v) = ring_reader.poll_recv(cx) {
+                v.unwrap();
+                drained += 1;
+            }
+            Poll::Ready((drained, mailbox_reader.0.poll_recv(cx)))
+        })
+        .await;
+
+        assert!(drained < 300, "ring must stop once the budget is spent");
+        assert!(
+            mailbox_poll.is_pending(),
+            "mailbox must return Pending once the budget is spent"
+        );
+        // After the task yields, the value is still there.
+        tokio::task::yield_now().await;
+        assert_eq!(mailbox_reader.recv().await.unwrap(), 7);
+    }
+
+    #[tokio::test]
+    async fn test_mailbox_ready_with_budget_left() {
+        let mailbox = TokioBuffer::<i32>::new(&BufferCfg::Mailbox);
+        let mut reader = rdr(&mailbox);
+        mailbox.push(3);
+        let poll = core::future::poll_fn(|cx| Poll::Ready(reader.0.poll_recv(cx))).await;
+        assert!(matches!(poll, Poll::Ready(Ok(3))));
+    }
+
+    #[tokio::test]
+    async fn test_mailbox_always_ready_loop_yields() {
+        // A mailbox read that is always ready must still spend budget, so a
+        // loop over it yields like ring and SingleLatest readers do.
+        let mailbox = TokioBuffer::<i32>::new(&BufferCfg::Mailbox);
+        let mut reader = rdr(&mailbox);
+        let polls = core::future::poll_fn(|cx| {
+            for n in 0..1000 {
+                mailbox.push(n);
+                if reader.0.poll_recv(cx).is_pending() {
+                    return Poll::Ready(Some(n));
+                }
+            }
+            Poll::Ready(None)
+        })
+        .await;
+        assert!(polls.is_some(), "mailbox reader never ran out of budget");
     }
 
     // ========================================================================
