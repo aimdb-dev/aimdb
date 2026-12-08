@@ -136,6 +136,12 @@ mod observable;
 #[cfg(feature = "observable")]
 pub use observable::{log_tap, ObservableRegistrarExt};
 
+#[cfg(feature = "shareable")]
+mod shareable;
+
+#[cfg(feature = "shareable")]
+pub use shareable::{Shareable, ShareableExt};
+
 #[cfg(feature = "simulatable")]
 mod simulatable;
 

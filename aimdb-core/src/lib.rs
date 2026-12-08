@@ -226,4 +226,4 @@ pub use graph::{DependencyGraph, EdgeType, GraphEdge, GraphNode, RecordOrigin};
 
 // Transform API exports
 pub use transform::{JoinBuilder, JoinEventRx, JoinPipeline, JoinTrigger};
-pub use transform::{OnLag, TransformBuilder, TransformPipeline};
+pub use transform::{OnLag, Shared, TransformBuilder, TransformPipeline};

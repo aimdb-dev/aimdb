@@ -125,6 +125,11 @@ pub trait AnyRecord: Send + Sync {
     /// input records' types.
     fn transform_input_types(&self) -> Vec<(String, core::any::TypeId, &'static str)>;
 
+    /// Returns each record the transform reads with `.shared()`: key and the
+    /// type it is read as (empty if no transform is registered). `build()`
+    /// checks them and the dependency graph shows them as shared edges.
+    fn transform_shared(&self) -> Vec<(String, core::any::TypeId, &'static str)>;
+
     /// Returns the name of the record's value type, for error messages.
     fn type_name(&self) -> &'static str;
 

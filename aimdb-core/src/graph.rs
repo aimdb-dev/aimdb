@@ -78,6 +78,10 @@ pub struct GraphNode {
     pub outbound_links: Vec<String>,
     /// The schema the record carries, if one was set
     pub schema: Option<SchemaInfo>,
+    /// Records this record's transform reads with `.shared()`, in
+    /// declaration order. They never trigger it and are not part of the
+    /// start order.
+    pub shared: Vec<String>,
 }
 
 // ============================================================================
@@ -102,11 +106,20 @@ pub struct GraphEdge {
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum EdgeType {
     Source,
-    Link { protocol: String },
+    Link {
+        protocol: String,
+    },
     Transform,
     TransformJoin,
-    Tap { index: usize },
-    LinkOut { protocol: String },
+    Tap {
+        index: usize,
+    },
+    LinkOut {
+        protocol: String,
+    },
+    /// A `.shared()` read: from the record read to the record whose
+    /// transform reads it. Not a trigger and not part of the start order.
+    Shared,
 }
 
 // ============================================================================
@@ -315,6 +328,15 @@ impl DependencyGraph {
                     }
                 }
 
+                // One edge per `.shared()` read, from the record read
+                for shared in &info.shared {
+                    edges.push(GraphEdge {
+                        from: Some(shared.clone()),
+                        to: Some(info.key.clone()),
+                        edge_type: EdgeType::Shared,
+                    });
+                }
+
                 // One edge per outbound link, named by its scheme
                 for address in &info.outbound_links {
                     let protocol = address.split_once("://").map_or("", |(scheme, _)| scheme);
@@ -383,6 +405,7 @@ mod tests {
             has_outbound_link: false,
             outbound_links: Vec::new(),
             schema: None,
+            shared: Vec::new(),
         }
     }
 
@@ -520,5 +543,38 @@ mod tests {
             })
             .collect();
         assert_eq!(protocols, ["mqtt", "knx"]);
+    }
+
+    /// One shared edge per `.shared()` read, from the record read; shared
+    /// reads add no start-order dependency, so reading downstream state is
+    /// not a cycle.
+    #[test]
+    fn shared_edges_are_not_in_the_start_order() {
+        let mut level = node(
+            "level",
+            RecordOrigin::Transform {
+                input: "tick".to_string(),
+            },
+        );
+        level.shared = vec!["mode".to_string()];
+        let nodes = vec![
+            node(
+                "mode",
+                RecordOrigin::Transform {
+                    input: "level".to_string(),
+                },
+            ),
+            level,
+            node("tick", RecordOrigin::Source),
+        ];
+        let graph = DependencyGraph::build_and_validate(nodes).unwrap();
+        assert_eq!(graph.topo_order(), ["tick", "level", "mode"]);
+        let shared: Vec<_> = graph
+            .edges()
+            .iter()
+            .filter(|e| matches!(e.edge_type, EdgeType::Shared))
+            .map(|e| (e.from.as_deref(), e.to.as_deref()))
+            .collect();
+        assert_eq!(shared, [(Some("mode"), Some("level"))]);
     }
 }
