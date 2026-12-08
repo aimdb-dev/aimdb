@@ -941,6 +941,24 @@ impl AimDbBuilder {
             }
         };
 
+        // Read skew (design 064 §2.5): a stage reading two records derived
+        // from a common record can see them from different writes of it.
+        // With a `.shared()` read that is an error; a join over trigger
+        // inputs alone predates the check and is logged as a warning.
+        for risk in dependency_graph.read_skew_risks() {
+            if risk.via_shared {
+                errors.push(ConfigError::new(
+                    risk.stage.as_str(),
+                    None,
+                    alloc::format!("{risk}"),
+                ));
+            } else {
+                // Formatted first: `defmt` takes `&str`, not `Display`.
+                let message = alloc::format!("{risk}");
+                log_warn!("⚠️ record '{}': {}", risk.stage.as_str(), message.as_str());
+            }
+        }
+
         // All validation done — report every collected mistake at once. The
         // runtime binding lives here so a missing one is reported alongside
         // every other finding instead of short-circuiting them.

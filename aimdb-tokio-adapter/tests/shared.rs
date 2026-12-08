@@ -246,10 +246,11 @@ async fn two_keys_of_one_type_bind_to_their_own_records() {
     );
 }
 
-/// A shared edge is not a trigger edge: it adds no start-order dependency,
-/// so a stage may read the state its own output feeds.
+/// A shared edge is not a trigger edge: reading state derived from the
+/// stage's own output is no cycle. It is read skew, though: the state lags
+/// behind the trigger it derives from, so `build()` rejects it for that.
 #[tokio::test]
-async fn a_shared_edge_is_not_part_of_the_start_order() {
+async fn reading_state_derived_from_its_own_output_is_read_skew_not_a_cycle() {
     const LEVEL: Name<u32> = Name::new("s.level");
     let mut b = builder();
     tick_record(&mut b);
@@ -267,10 +268,69 @@ async fn a_shared_edge_is_not_part_of_the_start_order() {
                 .map(|tick, mode| Some(tick + u32::from(mode.latest().is_some())))
         });
     });
+    let errors = messages(b.build().await);
+    assert_eq!(
+        errors,
+        [
+            "record 's.level': reads 's.tick' and 's.mode', both derived from 's.tick': \
+          they can come from different writes of 's.tick' (read skew). Read one record \
+          that holds both values, derived from 's.tick'"
+        ]
+    );
+}
+
+/// Two records derived from one root, read together with `.shared()`.
+fn siblings(b: &mut AimDbBuilder) {
+    const ROOT: Name<u32> = Name::new("s.root");
+    b.configure(ROOT, |r| {
+        r.buffer(BufferCfg::SingleLatest);
+    });
+    for key in [MODE, OTHER] {
+        b.configure(key, |r| {
+            r.buffer(BufferCfg::SingleLatest)
+                .single_writer()
+                .transform(ROOT, |t| {
+                    t.map(|v| Some(if *v > 0 { Mode::On } else { Mode::Off }))
+                });
+        });
+    }
+    tick_record(b);
+}
+
+#[tokio::test]
+async fn reading_two_siblings_with_shared_is_read_skew() {
+    let mut b = builder();
+    siblings(&mut b);
+    b.configure(OUT, |r| {
+        r.buffer(RING)
+            .transform(TICK, |t| t.shared(MODE).shared(OTHER).map(|_, _| None));
+    });
+    let errors = messages(b.build().await);
+    assert!(
+        errors.iter().any(|e| e.starts_with(
+            "record 's.out': reads 's.mode' and 's.other', both derived from 's.root'"
+        ) && e.contains("(read skew)")),
+        "{errors:?}"
+    );
+}
+
+/// A join over the same siblings predates the check: it builds, with a
+/// warning in the log.
+#[tokio::test]
+async fn a_join_over_siblings_still_builds() {
+    let mut b = builder();
+    siblings(&mut b);
+    b.configure(OUT, |r| {
+        r.buffer(RING).transform_join(|j| {
+            j.input(MODE)
+                .input(OTHER)
+                .on_triggers(|mut rx, _out| async move { while rx.recv().await.is_ok() {} })
+        });
+    });
     let (db, _runner) = b.build().await.unwrap();
-    let order = db.inner().dependency_graph().topo_order().to_vec();
-    let pos = |k: &str| order.iter().position(|o| o == k).unwrap();
-    assert!(pos("s.tick") < pos("s.level") && pos("s.level") < pos("s.mode"));
+    let risks = db.inner().dependency_graph().read_skew_risks();
+    assert_eq!(risks.len(), 1, "{risks:?}");
+    assert!(!risks[0].via_shared);
 }
 
 #[tokio::test]

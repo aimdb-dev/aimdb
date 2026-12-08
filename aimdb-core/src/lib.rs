@@ -222,7 +222,7 @@ pub use record_id::{
 };
 
 // Graph exports (dependency graph for record topology)
-pub use graph::{DependencyGraph, EdgeType, GraphEdge, GraphNode, RecordOrigin};
+pub use graph::{DependencyGraph, EdgeType, GraphEdge, GraphNode, ReadSkewRisk, RecordOrigin};
 
 // Transform API exports
 pub use transform::{JoinBuilder, JoinEventRx, JoinPipeline, JoinTrigger};
