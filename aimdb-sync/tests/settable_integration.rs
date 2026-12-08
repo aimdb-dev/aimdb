@@ -40,7 +40,7 @@ fn set_value_constructs_produces_and_is_consumed() {
 
     builder.configure(key_temperature_1, |reg| {
         reg.buffer(BufferCfg::SpmcRing { capacity: 10 })
-            .tap(|_ctx, _consumer| async move {});
+            .tap(|_ctx, _reader| async move {});
     });
 
     let handle = builder.attach().expect("failed to attach");
@@ -71,7 +71,7 @@ fn set_value_at_stamps_the_explicit_timestamp() {
 
     builder.configure(key_temperature_2, |reg| {
         reg.buffer(BufferCfg::SpmcRing { capacity: 10 })
-            .tap(|_ctx, _consumer| async move {});
+            .tap(|_ctx, _reader| async move {});
     });
 
     let handle = builder.attach().expect("failed to attach");

@@ -47,12 +47,12 @@
 //! // High-frequency sensor data
 //! reg.buffer(BufferCfg::SpmcRing { capacity: 2048 })
 //!    .source(|ctx, producer| async move { /* … */ })
-//!    .tap(|ctx, consumer| async move { /* … */ });
+//!    .tap(|ctx, mut reader| async move { /* … */ });
 //!
 //! // Configuration updates
 //! reg.buffer(BufferCfg::SingleLatest)
 //!    .source(|ctx, producer| async move { /* … */ })
-//!    .tap(|ctx, consumer| async move { /* … */ });
+//!    .tap(|ctx, mut reader| async move { /* … */ });
 //! ```
 
 // Module structure

@@ -38,9 +38,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 producer.produce(Led { color: Color::Blue });
                 ctx.time().sleep_millis(100).await;
             })
-            .tap(|ctx, consumer| async move {
+            .tap(|ctx, mut reader| async move {
                 // Now we create the consumer — it will only see the last value in the Mailbox
-                let mut reader = consumer.subscribe();
                 ctx.time().sleep_millis(100).await;
 
                 match reader.recv().await {

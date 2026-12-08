@@ -21,7 +21,7 @@ fn attach() -> AimDbHandle {
     let mut builder = AimDbBuilder::new().runtime(Arc::new(TokioAdapter));
     builder.configure(key_sensor_reading_1, |reg| {
         reg.buffer(BufferCfg::SpmcRing { capacity: 64 })
-            .tap(|_ctx, _consumer| async move {});
+            .tap(|_ctx, _reader| async move {});
     });
     builder.attach().expect("attach")
 }
@@ -162,7 +162,7 @@ fn is_closed_never_waits_for_a_shutdown_in_flight() {
     let mut builder = AimDbBuilder::new().runtime(Arc::new(TokioAdapter));
     builder.configure(key, |reg| {
         reg.buffer(BufferCfg::SpmcRing { capacity: 64 })
-            .tap(move |_ctx, _consumer| {
+            .tap(move |_ctx, _reader| {
                 let hold = HoldShutdown {
                     entered: entered_tx.clone(),
                     release: Arc::clone(&release_rx),

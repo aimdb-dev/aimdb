@@ -28,7 +28,7 @@ fn test_consumer_get() {
 
     builder.configure(key_test_data_1, |reg| {
         reg.buffer(BufferCfg::SpmcRing { capacity: 10 })
-            .tap(|_ctx, _consumer| async move {
+            .tap(|_ctx, _reader| async move {
                 // No-op tap just to satisfy validation
             });
     });
@@ -93,7 +93,7 @@ fn test_consumer_get_ordering() {
 
     builder.configure(key_test_data_2, |reg| {
         reg.buffer(BufferCfg::SpmcRing { capacity: 10 })
-            .tap(|_ctx, _consumer| async move {
+            .tap(|_ctx, _reader| async move {
                 // No-op tap just to satisfy validation
             });
     });
@@ -173,7 +173,7 @@ fn test_consumer_shutdown() {
 
     builder.configure(key_test_data_3, |reg| {
         reg.buffer(BufferCfg::SpmcRing { capacity: 10 })
-            .tap(|_ctx, _consumer| async move {
+            .tap(|_ctx, _reader| async move {
                 // No-op tap just to satisfy validation
             });
     });
@@ -219,7 +219,7 @@ fn test_consumer_get_with_timeout() {
 
     builder.configure(key_test_data_4, |reg| {
         reg.buffer(BufferCfg::SpmcRing { capacity: 10 })
-            .tap(|_ctx, _consumer| async move {
+            .tap(|_ctx, _reader| async move {
                 // No-op tap just to satisfy validation
             });
     });
@@ -298,7 +298,7 @@ fn test_consumer_try_get() {
 
     builder.configure(key_test_data_5, |reg| {
         reg.buffer(BufferCfg::SpmcRing { capacity: 10 })
-            .tap(|_ctx, _consumer| async move {
+            .tap(|_ctx, _reader| async move {
                 // No-op tap just to satisfy validation
             });
     });

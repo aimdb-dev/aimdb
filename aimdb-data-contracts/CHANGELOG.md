@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking — taps receive a `Reader<T>`
+
+- `log_tap` takes the `Reader<T>` a `.tap()` now receives, instead of a `Consumer<T>` (#564).
+
 ### Breaking — no `std` feature
 
 - **The `std` feature is removed; the crate is always `no_std`.** The default feature set is now `["alloc"]` (was `["std"]`). A crate that enables `aimdb-data-contracts/std` must drop it. If your contract types use std collections such as `HashMap`, turn on `std` in your own `serde` dependency. This crate no longer does it for you.

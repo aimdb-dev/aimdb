@@ -230,11 +230,16 @@ where
     /// Register a side-effect observer that taps into the data stream.
     ///
     /// The closure receives the [`RuntimeContext`](crate::RuntimeContext) and a
-    /// pre-resolved [`Consumer<T>`]; it is collected at `build()` time and
+    /// [`Reader<T>`](crate::Reader) subscribed during `build()`, so the tap
+    /// sees every value written after `build()` returns, even before the
+    /// runner first polls it. The closure is collected at `build()` time and
     /// driven by the `AimDbRunner`. Multiple taps per record are allowed.
+    ///
+    /// On Embassy the reader holds one of the buffer's fixed subscriber slots
+    /// (`SUBS` for a ring, `WATCH_N` for SingleLatest) from `build()` on.
     pub fn tap<F, Fut>(&mut self, f: F) -> &mut Self
     where
-        F: FnOnce(crate::RuntimeContext, crate::Consumer<T>) -> Fut + Send + 'static,
+        F: FnOnce(crate::RuntimeContext, crate::Reader<T>) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
         T: Sync,
     {

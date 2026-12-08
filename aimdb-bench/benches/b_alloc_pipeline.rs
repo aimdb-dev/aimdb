@@ -162,8 +162,7 @@ where
                     }
                 })
                 .with_name("bench_source")
-                .tap(move |_ctx, consumer| async move {
-                    let mut reader = consumer.subscribe();
+                .tap(move |_ctx, mut reader| async move {
                     tap_ready_tx
                         .take()
                         .expect("tap readiness sender already used")

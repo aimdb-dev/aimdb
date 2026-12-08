@@ -2,7 +2,8 @@
 //!
 //! A ring reader starts where it subscribes. If a transform, join or tap took
 //! its reader on its first poll, a value written after `build()` but before
-//! the runner got to that stage would be missed. Each test writes before the
+//! the runner got to that stage would be missed. A tap now receives its
+//! `Reader<T>` directly, subscribed during `build()`. Each test writes before the
 //! runner starts, so it needs no sleeps, retries or startup barrier; the
 //! timeouts only turn a regression into a failure instead of a hang.
 
@@ -10,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aimdb_core::buffer::BufferCfg;
-use aimdb_core::{AimDbBuilder, DbError, Name};
+use aimdb_core::{AimDbBuilder, Name};
 use aimdb_tokio_adapter::{TokioAdapter, TokioRecordRegistrarExt};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -42,8 +43,7 @@ async fn transform_and_tap_see_a_value_written_before_the_runner_starts() {
 
     let mut b = builder();
     b.configure(input, |reg| {
-        reg.buffer(RING).tap(move |_ctx, consumer| async move {
-            let mut reader = consumer.subscribe();
+        reg.buffer(RING).tap(move |_ctx, mut reader| async move {
             while let Ok(v) = reader.recv().await {
                 let _ = tap_tx.send(v.value.0);
             }
@@ -113,56 +113,4 @@ async fn join_sees_values_written_to_each_input_before_the_runner_starts() {
     // Cross-input ordering is unspecified.
     seen.sort();
     assert_eq!(seen, vec![(0, Some(1)), (1, Some(2))]);
-}
-
-#[tokio::test]
-async fn tap_hands_out_its_reserved_reader_once() {
-    let input = Name::<Input>::new("reserved::input");
-    let (report_tx, mut report_rx) = mpsc::unbounded_channel();
-    let (after_tx, mut after_rx) = mpsc::unbounded_channel();
-
-    let mut b = builder();
-    b.configure(input, |reg| {
-        reg.buffer(RING).tap(move |_ctx, consumer| async move {
-            // A clone shares the reservation: its first subscribe takes it.
-            let mut first = consumer.clone().subscribe();
-            // Later subscriptions start where they subscribe.
-            let mut second = consumer.subscribe();
-
-            let before_runner = first.recv().await.unwrap().value.0;
-            let second_was_empty = matches!(second.try_recv(), Err(DbError::BufferEmpty));
-            report_tx.send((before_runner, second_was_empty)).unwrap();
-
-            let after = (
-                first.recv().await.unwrap().value.0,
-                second.recv().await.unwrap().value.0,
-            );
-            after_tx.send(after).unwrap();
-        });
-    });
-
-    let (db, runner) = b.build().await.unwrap();
-    db.produce(input, Input(1)).unwrap();
-    tokio::spawn(runner.run());
-
-    let (before_runner, second_was_empty) = timeout(WAIT, report_rx.recv())
-        .await
-        .expect("tap missed the first value")
-        .unwrap();
-    assert_eq!(
-        before_runner, 1,
-        "the reserved reader holds the first value"
-    );
-    assert!(
-        second_was_empty,
-        "a later subscription starts at its own subscription point"
-    );
-
-    db.produce(input, Input(2)).unwrap();
-    let after = timeout(WAIT, after_rx.recv()).await.unwrap().unwrap();
-    assert_eq!(
-        after,
-        (2, 2),
-        "both readers see a value written after they subscribed"
-    );
 }

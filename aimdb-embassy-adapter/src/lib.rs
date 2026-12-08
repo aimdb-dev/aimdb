@@ -261,9 +261,12 @@ where
     ///
     /// # Counting CONSUMERS
     ///
-    /// `CONSUMERS` must cover **every** entity that calls `.subscribe()` on this record:
-    /// - Each `.tap()` consumer: +1
+    /// `CONSUMERS` must cover **every** reader on this record. `build()` takes
+    /// the readers for taps, transforms and joins, so they hold their slots
+    /// from then on:
+    /// - Each `.tap()`: +1
     /// - Each `.link_to()` outbound connector: +1
+    /// - Each `.transform()` that reads this record: +1
     /// - Each `transform_join` that lists this record as an input: +1
     ///
     /// Exhausting the slot count is a silent failure at runtime (the subscriber exits

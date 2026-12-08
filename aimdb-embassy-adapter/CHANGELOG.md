@@ -11,8 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Taps, transforms and join inputs take their ring (`SUBS`) or SingleLatest
   (`WATCH_N`) subscriber slot during `build()`, not on their first poll
-  (#564). A tap now holds its slot even if it only calls `latest()` and never
-  subscribes; count it when sizing `SUBS` / `WATCH_N`.
+  (#564). A tap's `Reader<T>` holds its slot from then on.
 
 ### Removed (breaking)
 

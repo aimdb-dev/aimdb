@@ -24,13 +24,12 @@ use crate::Observable;
 /// `.tap()` calls.
 pub async fn log_tap<T>(
     ctx: aimdb_core::RuntimeContext,
-    consumer: aimdb_core::typed_api::Consumer<T>,
+    mut reader: aimdb_core::Reader<T>,
     node_id: &str,
 ) where
     T: Observable + Send + Sync + Clone + core::fmt::Debug + 'static,
 {
     let log = ctx.log();
-    let mut reader = consumer.subscribe();
 
     while let Ok(sample) = reader.recv().await {
         let value = sample.value;
@@ -116,8 +115,7 @@ where
         S: ContractDeclared,
     {
         let gauge = self.signal_gauge(T::SIGNAL, T::UNIT);
-        self.tap(move |_ctx, consumer| async move {
-            let mut reader = consumer.subscribe();
+        self.tap(move |_ctx, mut reader| async move {
             while let Ok(sample) = reader.recv().await {
                 gauge.update(sample.value.signal().into());
             }
@@ -126,7 +124,7 @@ where
     }
 
     fn log(&mut self, node_id: &'static str) -> &mut Self {
-        self.tap(move |ctx, consumer| log_tap(ctx, consumer, node_id))
+        self.tap(move |ctx, reader| log_tap(ctx, reader, node_id))
             .with_name("log")
     }
 }

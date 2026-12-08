@@ -17,7 +17,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use aimdb_core::{buffer::BufferCfg, AimDbBuilder, Consumer, RuntimeContext};
+use aimdb_core::{buffer::BufferCfg, AimDbBuilder, Reader, RuntimeContext};
 use aimdb_sync::AimDbBuilderSyncExt;
 use aimdb_tokio_adapter::{TokioAdapter, TokioRecordRegistrarExt};
 
@@ -89,17 +89,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-async fn sensor_observer_fast(ctx: RuntimeContext, consumer: Consumer<Temperature>) {
-    let mut reader = consumer.subscribe();
-
+async fn sensor_observer_fast(ctx: RuntimeContext, mut reader: Reader<Temperature>) {
     while let Ok(temp) = reader.recv().await {
         ctx.log()
             .info(&format!("[fast] observed temperature {}", temp.value));
     }
 }
 
-async fn sensor_observer_slow(ctx: RuntimeContext, consumer: Consumer<Temperature>) {
-    let mut reader = consumer.subscribe();
+async fn sensor_observer_slow(ctx: RuntimeContext, mut reader: Reader<Temperature>) {
     let time = ctx.time();
 
     while let Ok(temp) = reader.recv().await {

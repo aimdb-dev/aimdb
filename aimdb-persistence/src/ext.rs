@@ -53,9 +53,7 @@ where
         };
         // Subscribe to the typed buffer as a tap (side-effect observer).
         // The runtime context isn't needed — persistence is runtime-agnostic.
-        self.tap(move |_ctx, consumer| async move {
-            let mut reader = consumer.subscribe();
-
+        self.tap(move |_ctx, mut reader| async move {
             loop {
                 // The backend stores its own persist time, not the write stamp
                 // (design 058 §5.1).

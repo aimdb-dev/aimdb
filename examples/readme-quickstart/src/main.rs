@@ -22,9 +22,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     time.sleep_secs(1).await;
                 }
             })
-            .tap(|ctx, consumer| {
+            .tap(|ctx, mut reader| {
                 // Subscribe during build so the ring captures the first reading.
-                let mut reader = consumer.subscribe();
                 async move {
                     while let Ok(t) = reader.recv().await {
                         ctx.log().info(&format!("temp: {:.1}°C", t.value.celsius));

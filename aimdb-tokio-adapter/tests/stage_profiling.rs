@@ -39,8 +39,7 @@ async fn source_and_tap_stages_are_timed_and_named() {
                 }
             })
             .with_name("sensor_reader")
-            .tap(|ctx, consumer| async move {
-                let mut reader = consumer.subscribe();
+            .tap(|ctx, mut reader| async move {
                 while let Ok(reading) = reader.recv().await {
                     // Simulate per-value processing work (wall-clock).
                     let _ = reading.value.value;
@@ -142,8 +141,7 @@ async fn transform_stage_is_timed_and_is_the_bottleneck() {
                 })
             })
             .with_name("slow_doubler")
-            .tap(|_ctx, consumer| async move {
-                let mut reader = consumer.subscribe();
+            .tap(|_ctx, mut reader| async move {
                 while let Ok(doubled) = reader.recv().await {
                     let _ = doubled.value.value;
                 }
@@ -200,8 +198,7 @@ async fn with_name_is_a_no_op_friendly_builder() {
     let mut builder = AimDbBuilder::new().runtime(adapter);
     builder.configure(key_profiling_unused_1, |reg| {
         reg.buffer(BufferCfg::SingleLatest)
-            .tap(|_ctx, consumer| async move {
-                let mut reader = consumer.subscribe();
+            .tap(|_ctx, mut reader| async move {
                 let _ = reader.recv().await;
             })
             .with_name("idle_tap");

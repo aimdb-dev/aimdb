@@ -56,8 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Configure a ring buffer with capacity for 10 values
         reg.buffer(BufferCfg::SpmcRing { capacity: 10 })
             // Add a simple consumer that logs values
-            .tap(|_ctx, consumer| async move {
-                let mut reader = consumer.subscribe();
+            .tap(|_ctx, mut reader| async move {
                 while let Ok(temp) = reader.recv().await {
                     println!("   [Database] Received: {:.1}°C", temp.value.celsius);
                 }

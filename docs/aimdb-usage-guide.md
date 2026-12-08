@@ -155,8 +155,7 @@ async fn main() -> DbResult<()> {
                 }
             })
             // React to sensor data changes
-            .tap(|_, consumer| async move {
-                let mut reader = consumer.subscribe();
+            .tap(|_, mut reader| async move {
                 while let Ok(data) = reader.recv().await {
                     // Every value carries the time it was written.
                     println!(
@@ -303,8 +302,7 @@ async fn main(_spawner: Spawner) {
     builder.configure(record_2, |reg| {
         reg.buffer_sized::<1, 1>(EmbassyBufferType::SingleLatest)
             .input(button)
-            .tap(|_, consumer| async move {
-                let mut reader = consumer.subscribe();
+            .tap(|_, mut reader| async move {
                 while let Ok(press) = reader.recv().await {
                     defmt::info!("🔘 Button pressed! Count: {}", press.value.count);
                 }
@@ -380,8 +378,7 @@ async fn main() -> DbResult<()> {
                 Ok(LightState { is_on })
             })
             .finish()
-            .tap(|_, consumer| async move {
-                let mut reader = consumer.subscribe();
+            .tap(|_, mut reader| async move {
                 while let Ok(state) = reader.recv().await {
                     println!("💡 Light: {}", if state.value.is_on { "ON" } else { "OFF" });
                 }
@@ -460,8 +457,7 @@ async fn main() -> DbResult<()> {
         reg.buffer(BufferCfg::SingleLatest)
             .input(subscribe(mqtt, "sensor/room1").with_qos(1))
             .output(publish(mqtt, "sensor/room1/latest").with_qos(1))
-            .tap(|_, consumer| async move {
-                let mut reader = consumer.subscribe();
+            .tap(|_, mut reader| async move {
                 while let Ok(reading) = reader.recv().await {
                     println!("📊 Temp: {:.1}°C, Humidity: {:.1}%",
                              reading.value.temperature, reading.value.humidity);
@@ -943,7 +939,7 @@ stamp with the value. Readers yield a `Stamped<T>`: the value is `.value`, the
 write time `.stamp()`.
 
 ```rust
-let mut reader = consumer.subscribe();
+let mut reader = db.subscribe(key)?;
 while let Ok(sample) = reader.recv().await {
     let age = db.now().since(sample.stamp()); // how long ago it was written
     println!("{:?} (written {:?} ago)", sample.value, age);

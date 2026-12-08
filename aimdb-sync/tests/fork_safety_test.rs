@@ -32,7 +32,7 @@ fn attach() -> aimdb_sync::AimDbHandle {
     let mut builder = AimDbBuilder::new().runtime(Arc::new(TokioAdapter));
     builder.configure(key_sensor_reading_1, |reg| {
         reg.buffer(BufferCfg::SpmcRing { capacity: 8 })
-            .tap(|_ctx, _consumer| async move {});
+            .tap(|_ctx, _reader| async move {});
     });
     builder.attach().expect("attach")
 }
