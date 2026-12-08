@@ -57,8 +57,8 @@ impl<T: Clone + Send> Reader<T> {
     /// Follows the [`BufferReader::poll_recv`] contract: on `Pending` the
     /// waker in `cx` is registered (the latest one wins), and spurious
     /// wake-ups are allowed. `Pending` does not always mean the buffer is
-    /// empty: on Tokio a broadcast reader also returns it, with a self-wake,
-    /// once the task's cooperative budget is spent.
+    /// empty: on Tokio every reader also returns it, with a self-wake, once
+    /// the task's cooperative budget is spent.
     pub fn poll_recv(&mut self, cx: &mut Context<'_>) -> Poll<Result<Stamped<T>, DbError>> {
         self.inner.poll_recv(cx)
     }
