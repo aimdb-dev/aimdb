@@ -2,10 +2,12 @@
 
 **Status:** 📝 Proposed (phase 1). Prototype findings, December 2026.
 
-**Implementation baseline:** `main` at `b4817ff`, with the §6.1
-prerequisites merged. `WaitSet`, `Waited` and `Deadline` are proposed APIs
-(§6.2); everything else used here already exists. The prototypes of §8
-ran at `ec6e94b`, before the prerequisites.
+**Implementation baseline:** `main` at `973240e`, with the §6.1
+prerequisites merged. `WaitSet`, `Waited`, `Deadline`, the `Shareable`
+contract with `.shared()`, and the glitch check are proposed APIs (§6.2);
+everything else used here already exists. The first two prototypes of §8
+ran at `ec6e94b`, before the prerequisites; the third ran on the
+throwaway branch `prototype/064-waitset` at `4c0667c`.
 
 **Prerequisites:** #549, #530, #550, #551 and #529 (§6.1) are
 implemented. #559 (§6.1) is open.
@@ -13,8 +15,9 @@ implemented. #559 (§6.1) is open.
 **Goal:** An application can make its tasks behave according to a system
 mode, and can sequence work (configure, wait, request, retry, abort) in
 one testable controller, using ordinary records. Phase 1 adds the small,
-generic core APIs that remove the boilerplate the prototypes needed. It
-adds no orchestration framework.
+generic core APIs that remove the boilerplate the prototypes needed, and
+lets mode-aware tasks be ordinary pipeline stages. It adds no
+orchestration framework.
 
 **Scope:** §1–§5 describe the pattern. §6 lists what phase 1 implements
 in core and what stays application code. §7 shows the resulting user
@@ -30,24 +33,30 @@ Orchestration answers two questions:
   trigger arrives and act differently per mode. An image acquisition task
   rejects a trigger while the system is still `Preparing`. Tasks are
   *state-aware*, not stateful: their only input from orchestration is the
-  current mode, and their reaction is a pure function of mode and trigger.
-- **What happens next, and who decides?** A **controller** owns the mode.
-  It reads events, keeps its current phase, writes the mode and writes
-  commands. Even a system without multi-step sequences needs this small
-  controller, because something has to move the system from `Preparing`
-  to `Ready` (wait for each device's acknowledgement, time out, fault).
+  current public state, and their reaction is a pure function of that
+  state and the trigger.
+- **What happens next, and who decides?** A **controller** owns the
+  phase. It reads events, keeps its current phase, writes the phase and
+  writes commands. The mode and the other public state are derived from
+  the phase by transforms (§3.3). Even a system without multi-step
+  sequences needs this small controller, because something has to move
+  the system from `Preparing` to `Ready` (wait for each device's
+  acknowledgement, time out, fault).
 
 Phase and mode are separate:
 
-| | Phase (`ctl.phase`) | Mode (`sys.mode`) |
+| | Phase (`ctl.phase`) | Public state (`sys.mode`, `sys.state`) |
 | --- | --- | --- |
-| Owner | The controller | The controller, derived as `mode_of(phase)` |
+| Written by | The controller | A transform of the phase: `mode_of(phase)`, `state_of(phase)` |
 | Granularity | Fine: `Configuring { attempt: 2 }`, `Aborting(job_7)` | Coarse: a few application-defined values |
-| Readers | Dashboards, restore | Every mode-aware task |
-| Stability | Private to the controller; may change freely | Public contract between controller and tasks |
+| Readers | The transforms that derive the public state; dashboards, restore | Every mode-aware task, with `.shared()` (§2.2) |
+| Stability | Private to the controller; may change freely | Public contract between controller and tasks: `Shareable` |
 
 Tasks never read the phase. The controller may change its phases without
-touching any task, as long as `mode_of` keeps the mode contract.
+touching any task, as long as `mode_of` and `state_of` keep the public
+contract. The mode alone is often enough; when a task needs the mode
+together with other values that must agree with it, such as the
+configuration in effect, they are one public record (`sys.state`, §2.5).
 
 ## 2. Mode and mode-aware tasks
 
@@ -60,11 +69,15 @@ pub enum Mode { Preparing, Ready, Fault }        // application-defined
 
 - `sys.mode` is a `SingleLatest` record. A mode is state: a task that
   subscribes or starts late reads the current one.
-- It has one writer, the controller, enforced with `single_writer` (#550, §6.1).
+- It has one writer, the transform that derives it from the phase,
+  enforced with `single_writer` (#550, §6.1).
+- It is a `Shareable` contract declared with a `Key<Mode>`, so tasks can
+  read it with `.shared()` (§2.2, §6.2).
 - The record holds the mode and nothing else. It carries no counter or
   epoch: the controller's own replies and request identities already
   absorb a stale mode read (§2.4). The controller's entry counter lives
-  in `ctl.phase`, not here.
+  in `ctl.phase`, not here. Values that must agree with the mode go into
+  a separate public record together with it (§2.5).
 - The set of modes is application-defined. Core does not define one: a
   fixed set would force one lifecycle on every application.
 
@@ -80,10 +93,27 @@ pub fn admit(mode: Option<Mode>) -> Result<(), Rejected> {
 }
 ```
 
-A task awaits its own trigger, reads the current mode with
-`Consumer::latest()` (#549, §6.1), and calls `admit`. It needs no second
-reader, no merged poll and no cached copy. Before the first mode is
-written, `latest()` returns `None`; treat that as not ready.
+A mode-aware task is a transform of its trigger. It declares the mode
+with `.shared(MODE)` and reads its current value when a trigger arrives
+(§6.2). The mode never triggers the task; only the trigger does:
+
+```rust
+b.configure(RESULT, |r| {
+    r.buffer(BufferCfg::SpmcRing { capacity: 16 })
+        .transform(TRIGGER, |t| t.shared(MODE).map(|trigger, shared| {
+            Some(match admit(shared.latest(MODE).map(|m| m.value)) {
+                Ok(()) => acquire(trigger),
+                Err(reason) => AcqResult::Rejected { id: trigger.id, reason },
+            })
+        }));
+});
+```
+
+It needs no second reader, no merged poll and no cached copy, and the
+dependency graph shows what it reads. Before the first mode is written,
+`latest()` returns `None`; treat that as not ready. A task outside the
+graph (spawned with its own handles) reads the mode with
+`Consumer::latest()` (#549, §6.1) instead.
 
 ### 2.3 A rejection is a reply
 
@@ -118,26 +148,63 @@ are handled differently:
 - **Commands from the controller** are correlated by request identity.
   The controller issued them only in a phase that allows them, and it
   handles every reply through its policy:
-  - Within one instance the controller writes the mode before the command
-    (§3.3), so a task that reads the command and then `latest()` sees at
-    least the mode the command was issued under.
-  - Across devices, mode and commands travel on separate topics and can
-    arrive in either order. A command that arrives before its mode is
+  - The mode and a command are separate records with no order between
+    them, within one instance as across devices: the mode is derived from
+    the phase by a transform (§3.3), and across devices mode and commands
+    travel on separate topics. A command that arrives before its mode is
     rejected as `NotReady`; the controller sees "rejected as not ready
     while I am `Ready`" and retries, like any other reply it can act on.
+    A task that must see the command and the state it was issued under
+    together gets both from one record (§2.5).
   - A command executed after the mode changed produces a reply the
     controller no longer waits for; it ignores it by request identity.
     If a command must not run once the controller has moved on, the
     controller writes an explicit abort command. It never relies on the
     task inferring that from the mode.
 
+### 2.5 Values that must agree: no glitches
+
+Records derived from the same record are **siblings**: `sys.mode`,
+`sys.state` and `cam.cfg` are all transforms of `ctl.phase`. Their
+transforms run independently, so the siblings of one phase are written in
+any order. A stage that reads two of them can see the mode of one phase
+with the configuration of another, a combination that never existed. It
+happens only with some timings, so it does not reproduce in tests: a
+**glitch**.
+
+- **Values that must agree are one record.** `sys.state` holds the mode
+  and the configuration in effect, both computed from one phase value by
+  `state_of(phase)`. A stage that needs both reads only `sys.state`.
+- **The root holds what must agree.** `state_of` can only compute what the
+  phase holds: `Ready { attempt }` names the configuration in effect.
+- **Reading the root also works** but makes it public: a stage reading
+  `ctl.phase` directly is consistent, and the phase is no longer private
+  (§1).
+- **`build()` rejects the glitch shape.** A stage whose reads (its trigger
+  inputs and its `.shared()` records) have a common ancestor fails to
+  build if a `.shared()` read is involved; a join over trigger inputs
+  alone is reported as a warning (§6.2):
+
+```text
+record 'acq.result': reads 'sys.mode' and 'cam.cfg', both derived from
+'ctl.phase': it can see them from different writes of 'ctl.phase' (a
+glitch). Read 'ctl.phase' itself and derive both from it, or make
+'sys.mode' and 'cam.cfg' one record
+```
+
+The check prevents combinations that never existed. It does not make a
+read current: a shared read is the value at the moment of reading, and the
+state can change right after (§2.4). A decision that must change when the
+state changes needs the state as a trigger, not a shared read.
+
 ## 3. Controller
 
 ### 3.1 Policy as pure functions
 
 Keep the policy in one Rust controller. Write it as pure functions: the
-next phase for an event, the timeout of the active phase, the mode of a
-phase, and the phase to resume after a restore. The controller only moves
+next phase for an event, the timeout of the active phase, the public
+state of a phase (`mode_of`, `state_of`), the configuration it sends, and
+the phase to resume after a restore. The controller only moves
 values between records and those functions, so the policy can be tested
 without records or a runtime (§7.5).
 
@@ -145,40 +212,65 @@ without records or a runtime (§7.5).
 
 | Record | Meaning | Buffer |
 | --- | --- | --- |
-| Mode (`sys.mode`) | Current mode | `SingleLatest`, single writer |
-| Phase (`ctl.phase`) | Current phase, its data, and an entry counter | `SingleLatest`, single writer |
-| Context and configuration (`ctl.context`, `dev.cfg`) | Current parameters, and the desired configuration of a device | `SingleLatest` |
+| Phase (`ctl.phase`) | Current phase, its data, and an entry counter | `SingleLatest`, single writer: the controller |
+| Public state (`sys.mode`, `sys.state`) | Current mode, and the mode with the values that must agree with it | `SingleLatest`, single writer: a transform of the phase; `Shareable` |
+| Context and configuration (`ctl.context`, `dev.cfg`) | Current parameters, and the desired configuration of a device | `SingleLatest`; a configuration may be a transform of the phase |
 | Events (`work.item`, `dev.cfg.applied`, `job.result`) | Incoming work, configuration acknowledgements, and request results | Separate `SpmcRing` records |
 | Requests (`job.request`, `job.abort`) | Individual requests, each carrying the data its consumer needs | Separate `SpmcRing` records, single writer |
 
 A configuration is state: a device task that subscribes late still reads
 the current one. Requests and replies are events, and each needs a ring.
 
-### 3.3 One entry, separate writes
+### 3.3 One entry: write the phase and the commands, derive the state
 
 The controller handles one input event or active-state timeout at a time.
 On every state entry, including a self-transition, it:
 
 1. increments the entry counter and writes the phase snapshot;
-2. writes the mode if `mode_of` changed;
-3. issues each command for that entry;
-4. arms one deadline for the entry's timeout.
+2. issues each command for that entry that must happen once;
+3. arms one deadline for the entry's timeout.
 
 It finishes these writes before handling another event. Events that do
 not change the phase do not re-arm the deadline. Leaving a state drops
 its deadline, which cancels the timeout. Context updates are read when
 evaluating an event and never cause a transition.
 
-The mode is written before the commands, so a co-located task that reads
-a command and then `latest()` sees at least the mode it was issued under
-(§2.4).
+**Derive state, write commands.** Records that are state are transforms of
+the phase, declared on the record they write:
+
+```rust
+b.configure(MODE, |r| {
+    r.buffer(BufferCfg::SingleLatest).single_writer()
+        .transform(PHASE, |t| t.with_state(None).on_value(|phase, last| {
+            let mode = mode_of(*phase);
+            (*last != Some(mode)).then(|| *last.insert(mode))   // only on change
+        }));
+});
+b.configure(CAM_CFG, |r| {
+    r.buffer(BufferCfg::SingleLatest).single_writer()
+        .transform(PHASE, |t| t.map(|phase| cfg_of(*phase)));
+});
+```
+
+A transform of a `SingleLatest` record can skip values: if the phase
+changes twice before the transform runs, it sees only the second. For
+state that is correct, because only the newest value matters: the mode,
+the public state, and a device configuration, whose newest value wins
+(§3.2). Anything that must happen **once per entry** is a command on a
+ring, and the controller writes it itself in step 2. Deriving it from the
+phase would lose it, as the first prototype did (§8).
 
 For example, entering `Aborting(job_7)` writes the new snapshot to
 `ctl.phase` and writes `Abort(job_7)` directly to `job.abort`. If the
-next event moves the controller to `Idle`, a dashboard may see only
-`Idle`. An abort consumer subscribed before the write can still read the
-request while its ring entry is retained. Deriving commands from a
-subscription to the phase or mode record loses that property.
+next event moves the controller to `Idle`, a dashboard and every
+transform of the phase may see only `Idle`. An abort consumer subscribed
+before the write can still read the request while its ring entry is
+retained.
+
+The derived records of one phase are written in any order, and
+independently of the commands. A stage that needs values that agree reads
+one record (§2.5); a command handler that finds the mode not yet updated
+rejects, and the controller retries (§2.4).
 
 If a consumer needs to observe every phase entry, add a separate
 `StateEntered { step, phase }` ring and publish to it from the same entry
@@ -188,15 +280,16 @@ Only the entry stream carries those intermediate values.
 ### 3.4 Running the controller
 
 The controller runs as its own task. It does not hold an `AimDb` handle:
-it is built from a bundle of typed handles (a producer per record it
-writes, a reader per record it reads), taken before the task is spawned.
+it is built from a bundle of typed handles (a producer for the phase and
+for each command record, a reader per record it reads), taken before the
+task is spawned.
 Taking the readers first means no input written after that point can be
 missed; a missing or mistyped record fails at startup; and the bundle
 lists exactly what the controller reads and writes.
 
 The controller's crate also declares its records: one `register` function
-names each record, its type and its buffer, and a placement decides where
-the device-side records live. With `Local` they are declared in the
+names each record, its type, its buffer and, for derived state, its
+transform, and a placement decides where the device-side records live. With `Local` they are declared in the
 controller's instance, next to the device tasks. With `Linked` the
 commands and the mode are linked out and the replies linked in, and a
 `register_peer` function declares the same records in the device's
@@ -355,8 +448,9 @@ and waits on a `ctl.decision.reply` ring. It treats advice like any reply:
   other inputs: otherwise whoever can write advice could fault the
   controller by flooding it. The input's mapping in `WaitSet` decides this
   per input.
-- The controller still writes every command and the mode. Advice selects
-  among transitions; it never writes a command record.
+- The controller still writes every command and the phase, from which
+  the mode is derived. Advice selects among transitions; it never writes
+  a command record.
 
 An advisor on another machine reaches the two records through the
 remote-access interface (`aimdb-client` or a tool built on it). Only the
@@ -366,14 +460,15 @@ controller, its handles and its timing stay on the device.
 ### 5.2 Restart
 
 The latest phase value is a restore point. On restore, the controller
-enters the restored phase like any other, so it writes
-`mode_of(restored_phase)`. Restoring the phase does not
+enters the restored phase like any other, so it writes the phase, and the
+transforms derive `mode_of(restored_phase)` and the rest of the public
+state. Restoring the phase does not
 restore the physical world, so each phase that issues a request needs a
 restart policy:
 
 | Restored phase | Policy | Reason |
 | --- | --- | --- |
-| Waiting for a configuration acknowledgement | Resume; write the configuration again | Configuration is state; writing it again is harmless |
+| Waiting for a configuration acknowledgement | Resume; the configuration is derived again from the phase | Configuration is state; writing it again is harmless |
 | Waiting for a request's result | Fault; issue no request | Whether the request was executed is unknown |
 | Waiting for advice | Resume; ask again | Advice has no effect until accepted |
 | No command pending | Resume | Nothing to repeat |
@@ -392,8 +487,10 @@ repeats as harmless.
   told it lagged and loses the overwritten requests, so size each request
   ring for the longest pause of its consumer.
 - Completing the writes before handling another event orders the
-  controller's work. Each record becomes visible independently. A crash
-  can occur between the snapshot, mode and command writes.
+  controller's work. Each record becomes visible independently, and the
+  derived records follow the phase on their own. A crash can occur
+  between the snapshot and command writes, and before the transforms
+  have derived the public state.
 - A reply must identify the request it answers, for example by work item
   and attempt. Equal timestamps can occur, so timestamp comparison alone
   cannot establish that a reply was written after state entry.
@@ -401,7 +498,8 @@ repeats as harmless.
   of completion comes from the device protocol. Restoring a phase
   snapshot alone cannot establish whether a physical action occurred.
 - A mode read is a snapshot. It gates; it never proves that a transition
-  happened or that a peer has seen it (§2.4).
+  happened or that a peer has seen it (§2.4). Two reads of records with a
+  common ancestor can come from different writes of that ancestor (§2.5).
 - The AimX server takes a `write` payload as the record itself and never
   unwraps it (#529, §6.1), so a linked type with a field named `value`
   arrives unchanged. Link serializers emit the record itself. When
@@ -423,16 +521,22 @@ orchestration. None of them encodes modes, phases or policy.
 | Single writer | Registrar `.single_writer()` | Build fails if the record has more than one writer among `.source()`, transform output, inbound link and remote write access. `AimDb::producer` on such a record fails if any writer exists or a producer was already handed out. | "One writer" as a code-review rule | #550 (after #530) |
 | One declaration per key | none (build check) | A second `configure` of a key fails `build()` with `key already declared; declare each record once`, even with the same type and buffer configuration, and its closure does not run (063 §5.5). One declaration owns the record's type, buffer and writers (§3.4). | Declaration order silently deciding the buffer | #551 (PR #555) |
 | Linked `value` field | none (fix) | The AimX server takes a `write` payload as the record itself and never unwraps it (design 047), so a type with a field named `value` arrives unchanged. | Wrapping or renaming fields by hand | #529 (PR #522) |
-| Mailbox in Tokio's budget | none (fix) | The Tokio `Mailbox` reader takes part in the task's cooperative budget, like the ring (`broadcast`) and `SingleLatest` (`watch`) readers: once the budget is spent it returns `Pending` and keeps its value. Without this, a `WaitSet` whose higher-priority ring is held back by the budget hands a lower-priority mailbox's value out first. | Ordering a `WaitSet` around the adapter | #559 (open) |
+| Mailbox in Tokio's budget | none (fix; prototyped, §8) | The Tokio `Mailbox` reader takes part in the task's cooperative budget, like the ring (`broadcast`) and `SingleLatest` (`watch`) readers: once the budget is spent it returns `Pending` and keeps its value. Without this, a `WaitSet` whose higher-priority ring is held back by the budget hands a lower-priority mailbox's value out first. | Ordering a `WaitSet` around the adapter | #559 (open) |
 
 ### 6.2 Implemented in phase 1
 
-Also generic record behaviour; neither encodes modes, phases or policy.
+Also generic record behaviour; none of it encodes modes, phases or
+policy.
 
 | Item | API | Behaviour | Replaces in user code |
 | --- | --- | --- | --- |
 | Input merge | `WaitSet<E>`: `new()`, `on(reader, map)`, `async wait(&mut Deadline) -> Waited<E>`; `enum Waited<E> { Event(E), Timeout, Closed }` | Polls the deadline first, then the inputs in registration order: an expired deadline returns `Timeout` even with inputs ready (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no deadline is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
 | Entry deadline | `Deadline::new(&RuntimeContext, Option<Duration>)`, `Deadline::none()`, `is_armed()` | Wraps `RuntimeContext::sleep`. Fires once, then behaves as unarmed. Dropping it cancels the timeout: it is never reported. On Wasm the underlying `setTimeout` still runs to its end; nothing polls it. | An `Option<BoxFuture>` polled by hand |
+| Shareable contract | `pub trait Shareable: SchemaType {}` in `aimdb-data-contracts`, feature `shareable`, with `#[diagnostic::on_unimplemented]` | A marker: the type's values are meant to be read as current state by other stages. A contract, like `Linkable` or `Observable`: implementing it unlocks one verb, `.shared()` (041 §2). | Readable-by-anyone records with no declaration |
+| Shared read | `ShareableExt::shared(key)` on `TransformBuilder` and `JoinBuilder`; `Shared::latest(key) -> Option<Stamped<T>>`; `JoinEventRx::latest(key)` | `.shared(KEY)` compiles only for a key that declares its contract (`Key<T>`, `#[record_key(contract = T)]`) with `T: Shareable`. A shared record never triggers the stage. After `.shared()`, a single-input transform's `map` takes `(&I, &Shared)` and `on_value` takes `(&I, &mut S, &Shared)`; a join reads with `rx.latest(KEY)`. Consumers are resolved when the stage's task starts. `latest` of a key the stage did not declare returns `None` and logs an error. Core holds the mechanism (`__shared`, hidden); only the contracts crate exposes the verb, so core never names a contract. | A join that caches the mode from its own input; a spawned task with a `Consumer` |
+| Shared-read checks | none (build check) | `build()` fails unless each shared record exists, has the type read, is `SingleLatest` and is `.single_writer()`: it has one current value and a known writer. | Reading a ring or a record anyone writes as "current state" |
+| Shared edges in the graph | `GraphNode::shared: Vec<String>`, `EdgeType::Shared` | Each shared read is an edge from the shared record to the reading stage's record. It is not part of the start order, so it cannot form a cycle. | Hidden dependencies |
+| Glitch check | `DependencyGraph::glitch_risks() -> Vec<GlitchRisk>`; `GlitchRisk { stage, reads, common, via_shared }` | For every stage, the lineage of each read (trigger inputs and shared records, following trigger and shared edges, including the record itself). Two reads whose lineages intersect are a risk (§2.5). `build()` turns a risk involving a shared read into an error naming the common ancestor; a join over trigger inputs alone is logged as a warning, since joins predate the check. Runs once at build, on every target. | Glitches found by debugging |
 
 Naming: `WaitSet` follows the DDS and ROS 2 term for waiting on several
 conditions with a timeout. Unlike a DDS WaitSet, `wait` returns one
@@ -446,71 +550,159 @@ is one-shot and may be unarmed, and does not clash with
 function; `Waited` avoids `std::task::Wake`, which core implements for
 its wakers.
 
-Tests: Tokio integration tests for `WaitSet` and `Deadline` covering
-priority, skipping, lag, close, `Closed`, an expired deadline winning
-over a ready input, deadline fire-once and cancel on drop. `WaitSet` and `Deadline` also build for `thumbv8m.main-none-eabihf`
-and `wasm32-unknown-unknown`.
+Naming: `Shareable` follows the contract names (`Linkable`,
+`Observable`, `Settable`); `.shared()` is the verb it unlocks. Rejected:
+`.reading()` (every record can be read by subscribing), `.given()` and
+`.lookup()`.
+
+Tests:
+
+- Tokio integration tests for `WaitSet` and `Deadline` covering priority,
+  skipping, lag, close, `Closed`, an expired deadline winning over a ready
+  input, deadline fire-once and cancel on drop.
+- Tokio integration tests for `.shared()`: a shared record does not
+  trigger and its newest value is read; the graph edge; the build
+  errors for a missing, ring or multi-writer shared record and for a
+  glitch; `None` for an undeclared key; the single-input form.
+- Graph unit tests for `glitch_risks`: siblings, a record with its own
+  derivative, a trigger with a shared sibling, a diamond through an
+  upstream shared read, the root alone, independent reads, and a join
+  (warning only).
+- `compile_fail` doctests: `.shared()` with a non-`Shareable` contract,
+  and with a `Name<T>` key.
+- `WaitSet`, `Deadline` and the shared-read code also build for
+  `thumbv8m.main-none-eabihf` and `wasm32-unknown-unknown`.
 
 ### 6.3 Stays application code
 
 | Concern | Where it lives |
 | --- | --- |
-| The mode enum and `mode_of` | The controller's crate |
+| The mode enum, public state types, `mode_of` and `state_of`, and `impl Shareable` for them | The controller's crate |
+| The transforms that derive the public state and configurations from the phase | The controller's `register` (§3.4) |
 | `admit`, rejection types, reject-or-queue choice | Each task or device crate |
 | Phases, events, `next`, `timeout`, restart policy | The controller's crate, as pure functions |
 | The entry loop (§3.3) built on `WaitSet` and `Deadline` | The controller's crate |
+| Which values must agree, and the compound record that holds them (§2.5) | The record contracts |
 | Request identity and attempts in command and reply types | The record contracts |
 | `register` / `register_peer` and placement | The controller's crate |
 | Heartbeat or connection-state records for other instances | The application, until phase 2 |
 | Durability and liveliness across devices (§4) | The connector, for example a DDS QoS mapping |
 | Decision requests, advice bounds and fallback | The controller's crate |
 
+### 6.4 Considered and rejected
+
+| Alternative | Why not |
+| --- | --- |
+| Mode-aware task as a join with the mode as a second input, caching the last mode | The mode triggers the task for nothing, and the task keeps a copy of a value the record already holds (#549) |
+| Tasks declared on the builder (`b.task(name).reads(..).writes(..)`), reading and writing any records | Works around the pipeline: a stage writes one record. It hides how the task combines its reads, so the glitch check cannot reason about it |
+| Any record readable by any stage, no declaration | A hidden global: the graph does not show the dependency and nothing limits the writers |
+| The controller writes the mode and configurations itself, mode before commands | Correct, but every reader then depends on the controller's write order rather than on the graph. Deriving them states the dependency, and §2.5 replaces the order with "one record for values that must agree" |
+| The phase as the public `Shareable` record | Consistent, but every change of the controller's phases reaches every task (§1) |
+| Glitch-free propagation in topological order | Needs a scheduler across all stages; does not fit independent async stages, and not Embassy |
+| Consistency checked at run time (derived values carry their root's write) | Costs metadata and run time and needs an answer for "not consistent yet"; reconsider only if the static check proves too strict |
+
+### 6.5 Known limits
+
+- `latest(KEY)` for a key the stage did not declare compiles and returns
+  `None` at run time. A typed handle returned by `.shared()` would catch
+  it at compile time, at the cost of a less fluent builder.
+- `.shared()` exists on transforms and joins, not on `.source()` or
+  `.tap()`.
+- The graph sees only declared stages. A spawned task, the controller
+  included, is outside the glitch check.
+- There is no opt-out from the glitch error. Add an explicitly named one
+  only for a real case.
+
 ## 7. Reference shape after phase 1
 
 A camera system: the controller configures the camera, waits for its
 acknowledgement with up to three attempts, then moves to `Ready` or
 `Fault`. An acquisition task acquires on external triggers only while
-the system is `Ready`.
+the system is `Ready`, with the exposure of the configuration in effect.
+`examples/orchestration-camera` on the prototype branch runs this shape,
+with a README that explains it as SIPOC tables, a transition table and
+timelines.
 
 ### 7.1 Records
 
 ```rust
-pub const MODE:    Name<Mode>         = Name::new("sys.mode");
-pub const CAM_CFG: Name<CameraCfg>    = Name::new("cam.cfg");
-pub const CAM_ACK: Name<CfgApplied>   = Name::new("cam.cfg.applied");
-pub const TRIGGER: Name<AcqTrigger>   = Name::new("acq.trigger");
-pub const RESULT:  Name<AcqResult>    = Name::new("acq.result");
+pub const PHASE:     Name<Phase>      = Name::new("ctl.phase");   // private
+pub const MODE:      Key<Mode>        = Key::new("sys.mode");     // Shareable
+pub const SYS_STATE: Key<SysState>    = Key::new("sys.state");    // Shareable
+pub const CAM_CFG:   Name<CameraCfg>  = Name::new("cam.cfg");
+pub const CAM_ACK:   Name<CfgApplied> = Name::new("cam.cfg.applied");
+pub const TRIGGER:   Name<AcqTrigger> = Name::new("acq.trigger");
+pub const RESULT:    Name<AcqResult>  = Name::new("acq.result");
+
+/// The mode and the configuration in effect, from one phase value (§2.5).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SysState { pub mode: Mode, pub applied: Option<CameraCfg> }
+
+impl SchemaType for Mode { const NAME: &'static str = "sys.mode"; }
+impl Shareable for Mode {}
+impl SchemaType for SysState { const NAME: &'static str = "sys.state"; }
+impl Shareable for SysState {}
 
 pub fn register(b: &mut AimDbBuilder<R>) {
-    b.configure(MODE,    |r| r.buffer(BufferCfg::SingleLatest).single_writer());
-    b.configure(CAM_CFG, |r| r.buffer(BufferCfg::SingleLatest).single_writer());
+    b.configure(PHASE, |r| r.buffer(BufferCfg::SingleLatest).single_writer());
+    // Derived state (§3.3): one writer each, its transform.
+    b.configure(MODE, |r| r.buffer(BufferCfg::SingleLatest).single_writer()
+        .transform(PHASE, |t| t.with_state(None).on_value(|p, last| {
+            let m = mode_of(*p);
+            (*last != Some(m)).then(|| *last.insert(m))
+        })));
+    b.configure(SYS_STATE, |r| r.buffer(BufferCfg::SingleLatest).single_writer()
+        .transform(PHASE, |t| t.with_state(None).on_value(|p, last| {
+            let s = state_of(*p);
+            (last.as_ref() != Some(&s)).then(|| last.insert(s).clone())
+        })));
+    b.configure(CAM_CFG, |r| r.buffer(BufferCfg::SingleLatest).single_writer()
+        .transform(PHASE, |t| t.map(|p| cfg_of(*p))));
+    // Events.
     b.configure(CAM_ACK, |r| r.buffer(BufferCfg::SpmcRing { capacity: 8 }));
     b.configure(TRIGGER, |r| r.buffer(BufferCfg::SpmcRing { capacity: 8 }));
-    b.configure(RESULT,  |r| r.buffer(BufferCfg::SpmcRing { capacity: 16 }));
+    b.configure(RESULT,  |r| r.buffer(BufferCfg::SpmcRing { capacity: 16 })
+        .transform(TRIGGER, |t| t.shared(SYS_STATE).map(acquire)));     // §7.4
 }
 ```
+
+The camera's device task, a transform of `cam.cfg` writing `cam.cfg.applied`
+in the prototype, and the trigger source are left out.
 
 ### 7.2 Policy
 
 ```rust
-#[derive(Clone, Copy, Debug)]
-pub enum Phase { Configuring { attempt: u8 }, Ready, Fault }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Phase {
+    Configuring { attempt: u8 },
+    Ready { attempt: u8 },          // the configuration in effect (§2.5)
+    Fault,
+}
 
 pub enum Event { CfgApplied { attempt: u8 }, Timeout, InputFault }
 
 pub fn mode_of(p: Phase) -> Mode {
     match p {
         Phase::Configuring { .. } => Mode::Preparing,
-        Phase::Ready => Mode::Ready,
+        Phase::Ready { .. } => Mode::Ready,
         Phase::Fault => Mode::Fault,
     }
+}
+
+pub fn state_of(p: Phase) -> SysState {
+    let applied = match p { Phase::Ready { attempt } => Some(cfg_for(attempt)), _ => None };
+    SysState { mode: mode_of(p), applied }
+}
+
+pub fn cfg_of(p: Phase) -> Option<CameraCfg> {   // the configuration a phase sends
+    match p { Phase::Configuring { attempt } => Some(cfg_for(attempt)), _ => None }
 }
 
 pub fn next(p: Phase, ev: Event) -> Option<Phase> {
     match (p, ev) {
         (_, Event::InputFault) => Some(Phase::Fault),
         (Phase::Configuring { attempt }, Event::CfgApplied { attempt: a }) if a == attempt =>
-            Some(Phase::Ready),
+            Some(Phase::Ready { attempt }),
         (Phase::Configuring { attempt }, Event::Timeout) if attempt < 2 =>
             Some(Phase::Configuring { attempt: attempt + 1 }),
         (Phase::Configuring { .. }, Event::Timeout) => Some(Phase::Fault),
@@ -531,8 +723,7 @@ pub fn cfg_for(attempt: u8) -> CameraCfg {
 
 ```rust
 pub struct CtlHandles {
-    pub mode: Producer<Mode>,
-    pub cfg: Producer<CameraCfg>,
+    pub phase: Producer<Phase>,
     pub ack: Reader<CfgApplied>,
 }
 
@@ -543,17 +734,10 @@ pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
     }));
 
     let mut phase = Phase::Configuring { attempt: 0 };
-    let mut last_mode = None;
     loop {
-        // Entry (§3.3): mode before commands, one deadline per entry.
-        let mode = mode_of(phase);
-        if last_mode != Some(mode) {
-            h.mode.produce(mode);
-            last_mode = Some(mode);
-        }
-        if let Phase::Configuring { attempt } = phase {
-            h.cfg.produce(cfg_for(attempt));
-        }
+        // Entry (§3.3): write the phase; mode, state and configuration
+        // are derived from it. One deadline per entry.
+        h.phase.produce(phase);
         let mut deadline = Deadline::new(&ctx, timeout(phase));
 
         phase = loop {
@@ -569,28 +753,31 @@ pub async fn controller(ctx: RuntimeContext, h: CtlHandles) {
 }
 ```
 
-(A real controller also writes `ctl.phase` with its entry counter; it is
-left out here for brevity. In `Fault` with every input closed, the loop
-should stop rather than re-enter `Fault`.)
+This controller issues no once-per-entry command: configuring is state.
+A controller with an abort or a request writes it to its ring right
+after the phase, with a producer in `CtlHandles` (§3.3). (A real
+controller also keeps an entry counter in `ctl.phase`; it is left out
+here for brevity. In `Fault` with every input closed, the loop should
+stop rather than re-enter `Fault`.)
 
 ### 7.4 Mode-aware task
 
 ```rust
-pub async fn acquisition(
-    trigger: Consumer<AcqTrigger>,
-    mode: Consumer<Mode>,
-    results: Producer<AcqResult>,
-) {
-    let mut triggers = trigger.subscribe();
-    while let Ok(t) = triggers.recv().await {
-        let result = match admit(mode.latest().map(|m| m.value)) {
-            Ok(()) => acquire(&t.value).await,
-            Err(reason) => AcqResult::Rejected { id: t.value.id, reason },
-        };
-        results.produce(result);
-    }
+/// Transform of `acq.trigger` into `acq.result`; reads `sys.state` (§2.2).
+fn acquire(trigger: &AcqTrigger, shared: &Shared) -> Option<AcqResult> {
+    let state = shared.latest(SYS_STATE).map(|s| s.value);
+    Some(match admit(state.as_ref().map(|s| s.mode)) {
+        Ok(()) => AcqResult::Acquired {
+            id: trigger.id,
+            exposure_us: state.and_then(|s| s.applied).map_or(0, |c| c.exposure_us),
+        },
+        Err(reason) => AcqResult::Rejected { id: trigger.id, reason },
+    })
 }
 ```
+
+Reading `sys.mode` and `cam.cfg` here instead would fail `build()` with
+the glitch error of §2.5.
 
 ### 7.5 Wiring and tests
 
@@ -600,13 +787,23 @@ records::register(&mut b);
 let (db, runner) = b.build().await?;
 
 let ctl = CtlHandles {
-    mode: db.producer(MODE)?,
-    cfg: db.producer(CAM_CFG)?,
+    phase: db.producer(PHASE)?,
     ack: db.consumer(CAM_ACK)?.subscribe(), // subscribe before spawning
 };
 spawn(controller(ctx.clone(), ctl));
-spawn(acquisition(db.consumer(TRIGGER)?, db.consumer(MODE)?, db.producer(RESULT)?));
 spawn(runner.run());
+```
+
+The dependency graph `build()` produced, as the prototype prints it:
+
+```text
+  ctl.phase        written by producer handed out at run time
+  sys.mode         written by transform of ctl.phase
+  sys.state        written by transform of ctl.phase
+  cam.cfg          written by transform of ctl.phase
+  cam.cfg.applied  written by transform of cam.cfg
+  acq.trigger      written by source
+  acq.result       written by transform of acq.trigger, reading sys.state (shared)
 ```
 
 ```rust
@@ -620,13 +817,14 @@ fn stale_ack_ignored_then_fault_after_three_timeouts() {
 }
 ```
 
-The application writes the policy, one controller loop and one line of
-mode check per task. Everything else is ordinary record usage.
+The application writes the policy, one controller loop, one transform per
+derived record and one mode check per task. Everything else is ordinary
+record usage, and every stage but the controller is in the graph.
 
 ## 8. Prototype evidence
 
-Two throwaway prototypes, not merged, ran on Tokio with simulated
-devices, before phase 1. They used a hand-written poll where §3.5 now
+Three throwaway prototypes, not merged, ran on Tokio with simulated
+devices. The first two ran before phase 1. They used a hand-written poll where §3.5 now
 uses `WaitSet`, and had no mode record. The scenario: a work item starts a
 sequence of configure, acknowledge, request and result, with up to three
 attempts, each with an adjusted configuration value; after the third
@@ -684,14 +882,41 @@ was seen over that link, but the prototype did not establish why: a link
 whose replies travel on a separate connection, or a device that writes
 before it is asked, may still race the inbound subscription.
 
+**The third prototype** implemented §6.2 in core on the branch
+`prototype/064-waitset` and ran the reference shape of §7 as
+`examples/orchestration-camera`, with a simulated camera that loses its
+first configuration (scenario 1) or takes 350 ms against a 300 ms step
+timeout (scenario 2):
+
+| Claim | Evidence |
+| --- | --- |
+| `WaitSet` and `Deadline` as specified | 9 Tokio integration tests: priority, skipping, lag, close, `Closed`, expired deadline first, fire-once, cancel on drop |
+| #559 is real | 300 values in a ring registered before a `Mailbox` holding one value, all ready: before the fix the mailbox's value came out at the 128th wait, the end of Tokio's budget, ahead of the ring. With the `Mailbox` reader in the budget (`tokio::task::coop::poll_proceed`), all 300 ring values came first |
+| A shared read never triggers | Writing the mode alone produced no output; the next trigger saw the newest mode, also after `Off`, `On`, `Off` in a row |
+| Shared-read checks | A ring shared record without `.single_writer()` failed `build()` with both reasons; a missing one failed with "no such record" |
+| Contract gate | `.shared()` with a contract that is not `Shareable`: `` `Reading` is not a `Shareable` contract ``; with a `Name<T>`: "this record's key declares no data contract" |
+| Derived siblings have no order | The mode and the configuration of the same phase were written in a different order in different runs |
+| The glitch check finds real cases | Its first run rejected the example's own acquisition, which read `sys.mode` and `cam.cfg`, with the message of §2.5. Reading `sys.state` built |
+| The root must hold what must agree | Fixing that glitch needed `Ready { attempt }`: the phase had not recorded which configuration was in effect |
+| Same behavior after each refactoring | Controller writing mode and configuration, then deriving them, then `sys.state`: scenario 1 reached `Ready` at about 345 ms and acquired at 1200 µs; scenario 2 ignored both stale acknowledgements and faulted at about 900 ms |
+| Policy without a runtime | 4 unit tests of `next`, `mode_of`, `state_of` and `cfg_of` |
+
+Unverified in the third prototype: cross-compilation of the shared-read
+and glitch-check code (core built without default features and the
+Embassy adapter checked on the host), allocation per shared read, and
+joins whose glitch warning would become an error.
+
 ## 9. Phase 2 (after phase 1 lands)
 
 Phase 2 starts once §6.2 is implemented and the reference shape of §7
 runs against it. Candidates, none committed:
 
+- **The controller as a stage.** A stage with a timeout (`.timeout()`)
+  that writes the phase, so the controller is declared on `ctl.phase` like
+  every other stage, and the graph and the glitch check cover it too.
 - **`aimdb-flow` crate.** A `Policy` trait (`next`, `timeout`, `enter`)
   and a `run` function that owns the entry loop of §3.3: entry counter,
-  mode-before-commands, one deadline per entry, cancel on exit. Kept out of
+  phase before commands, one deadline per entry, cancel on exit. Kept out of
   core because it encodes one orchestration style. Adopt it only if a
   real application (the camera system is the first candidate) shows the
   loop being rewritten or gotten wrong.
@@ -702,5 +927,9 @@ runs against it. Candidates, none committed:
 - **Link connection state as a record.** Each link publishes its state in
   a core record, so a controller reacts to a lost peer without a
   hand-made heartbeat (§4).
+- **Glitch check for joins as an error**, once existing joins over
+  siblings are migrated (§6.2).
+- **A typed shared handle**, so reading an undeclared key fails to compile
+  (§6.5).
 - Deferred with the framework: a controller test harness, state views in
   Architect, and reusable sub-sequences.
