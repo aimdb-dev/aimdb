@@ -22,8 +22,8 @@ orchestration framework.
 
 **Scope:** §1–§5 describe the pattern. §6 lists what phase 1 implements
 in core and what stays application code. §7 shows the resulting user
-code. §8 keeps the prototype evidence. §9 lists what phase 2 will look
-at once phase 1 is done.
+code. §8 keeps the prototype evidence. §9 lists follow-up questions that depend on how
+applications use these APIs.
 
 ## 1. Two layers
 
@@ -58,8 +58,7 @@ to go to. Every derivation reads every command; nothing is consumed, and a
 reader that falls behind is told so. A second derivation never takes
 commands from the first. The command ring is the only truth: every other
 orchestration record can be recomputed from it. §4 applies the same shape
-one level up, to several instances; phase 2 may package it as `aimdb-flow`
-(§9).
+one level up, to several instances.
 
 The command ring belongs to the controller and changes with its phases.
 An external system that needs every phase the instance went through (a
@@ -512,7 +511,7 @@ camera's acknowledgement flows back to the controller.
 | `Shareable`: readable by other stages | `Shareable`: allowed to leave the instance |
 
 Two guarantees stop at the instance boundary and have to be rebuilt. Both
-are open design points for phase 2 (§9):
+are open questions for a linked deployment (§9):
 
 - **The ring's guarantees.** Within an instance a ring reader sees every
   command or is told it lagged. A link can lose, duplicate or reorder
@@ -706,7 +705,7 @@ Tests:
 | Which values must agree, and the state variants that hold them (§2.5) | The record contracts |
 | Request identity and attempts in command and reply types | The record contracts |
 | `register` / `register_peer` and placement | The controller's crate |
-| Heartbeat or connection-state records for other instances | The application, until phase 2 |
+| Heartbeat or connection-state records for other instances | The application (§4, §9) |
 | Durability and liveliness across devices (§4) | The connector, for example a DDS QoS mapping |
 | Decision requests, advice bounds and fallback | The controller's crate |
 
@@ -1093,38 +1092,53 @@ The shared-read experiment used a typed consumer and a separately supplied
 graph. Binding the handle and the edge together in the builder (§6.2) is the
 proposed follow-up. The prototype did not exercise that builder API.
 
-## 9. Phase 2 (after phase 1 lands)
+## 9. Future work
 
-Phase 2 starts once §6.2 is implemented and the reference shape of §7
-runs against it. Candidates, none committed:
+Phase 1 stands on its own for a local controller. Each item below can be
+taken up independently when an application needs it.
 
-- **The controller as a stage.** A stage with a timeout (`.timeout()`)
-  that writes the commands, so the controller is declared on `ctl.cmd`
-  like every other stage, and the graph and the glitch check cover it
-  too.
-- **`aimdb-flow` crate.** The three parts of §1 as a package: a `Policy`
-  trait (`next`, `timeout`, `state_of`, the device commands of a phase),
-  a `run` function that owns the controller loop of §3.3 (step counter,
-  one command per phase entered, one deadline per phase, cancel on exit),
-  and a helper that declares the command ring, its derivations and an
-  optional journal. Kept out of core because
-  it encodes one orchestration style. Adopt it only if a real application
-  (the camera system is the first candidate) shows the loop or the
-  derivations being rewritten or gotten wrong.
-- **Health of derived stages.** A transform stopped by `OnLag::Stop`
-  publishes that in a record the controller reads, so it can enter
-  `Fault` (§6.5).
-- **Several instances** (§4): gaps in a linked command ring detected by
-  `step` and handled like lag, and exported states that name the command
-  they reflect.
-- **Link gaps reported as lag.** An inbound link that detects a gap
-  reports lag on the local ring, so the controller's lag rule covers
-  replies lost on a link and co-located and linked deployments behave the
-  same (§8, reply burst).
-- **Link connection state as a record.** Each link publishes its state in
-  a core record, so a controller reacts to a lost peer without a
-  hand-made heartbeat (§4).
-- **Glitch check for joins as an error**, once existing joins over
-  siblings are migrated (§6.2).
-- Deferred with the framework: a controller test harness, state views in
-  Architect, and reusable sub-sequences.
+### 9.1 Command and journal contracts
+
+**Keep `ctl.cmd` application-defined.** The controller and its derivations
+share the meaning of each phase. If a second controller repeats the
+`{ step, phase }` structure, a generic `Command<P>` could save some code
+while each controller keeps its own phase type. Sharing the wrapper alone
+would give a peer no way to interpret a camera's `Configuring` phase.
+
+**Let a journal reader drive the schema.** An application can already
+derive an optional `ctl.journal` for its readers (§1). Consider a common
+contract when, for example, one dashboard or audit tool needs to consume
+transitions from two different controllers. Establish which controller
+emitted each entry, how that reader orders entries across a restart, and
+which transitions it needs to distinguish. Each application can then map
+its private phases to those stable events.
+
+### 9.2 Coordination across instances
+
+Start with a linked workload and the decisions its coordinator must make
+(§4). For example, a device reconnects after missing command 12 and reports
+`Ready` as the coordinator issues command 14. Which command does that
+state acknowledge? How does the receiver detect the gap, and when can it
+resume? Define command identity across restarts, duplicate handling, and
+how exported state identifies the fleet command it reflects. Exercise the
+protocol with dropped, repeated and delayed messages before sharing it
+across applications.
+
+Two connector capabilities could support such a workload. An inbound link
+could report a detected gap as lag on its local ring (§8, reply burst).
+A connection-state record could let the controller react to a lost peer
+before its step times out (§4).
+
+### 9.3 Local implementation questions
+
+- If several applications repeat the controller loop or its wiring, extract
+  the common parts into an optional `aimdb-flow` crate. Repeated test setup
+  or phase sequences would give a controller harness or reusable
+  sub-sequences a concrete scope.
+- If a controller needs graph validation of its own reads, explore declaring
+  it as a stage on `ctl.cmd` with a deadline. State views in Architect can
+  be considered when operators need to inspect those transitions.
+- If a controller must act when a device-command transform stops, expose
+  the `OnLag::Stop` outcome in a health record it can read (§6.5).
+- Revisit treating glitch risks in trigger-only joins as build errors once
+  existing joins over siblings have been migrated (§6.2).
