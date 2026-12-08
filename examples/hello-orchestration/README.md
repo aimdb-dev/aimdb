@@ -16,13 +16,15 @@ dose.request (ring) ──► dose.result (ring), reads sys.state with .shared()
 | Part | What it shows |
 | --- | --- |
 | `next`, `timeout`, `state_of`, `cmd_of`, `admit` | The policy as pure functions, tested without a runtime |
-| `orchestrator`: one `Command { step, phase }` per phase entered | The orchestrator's only write; the state and the device command are derived from it |
+| `Orchestrator`: one `Command { step, phase }` per phase entered | The orchestrator's only write; the state and the device command are derived from it |
 | `WaitSet` on `pump.primed` and a `Deadline` per phase | Waiting for a reply or a timeout, whichever comes first |
 | `sys.state`: a transform of `ctl.cmd`, `SingleLatest`, `.single_writer()`, `#[derive(Shareable)]` | The public state: where the system is now, not that something happened |
 | `pump.cmd`: a transform of `ctl.cmd` with `OnLag::Stop` | Device commands on a ring: a lost command stops the transform instead of going unnoticed |
 | `dose.result`: `t.shared(SYS_STATE).map(...)` | A state-aware task, triggered only by requests; a rejection is a reply |
 
 The simulated pump misses the first `Prime`, so the first attempt times out after 300 ms and the second one succeeds. The orchestrator returns once it settles in `Ready` so the example ends; a real one keeps waiting.
+
+The output does not depend on timing. `Orchestrator::start` enters the first phase and `run` starts its deadline. The demo sends dose #1 between the two, so the state is still `Priming` when the request is answered. A real orchestrator calls both at once.
 
 ## How to run
 

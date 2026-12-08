@@ -202,48 +202,78 @@ fn register(b: &mut AimDbBuilder) {
 
 // ── Orchestrator ───────────────────────────────────────────────────────────
 
-/// Reads: `pump.primed`. Writes: `ctl.cmd`. Returns the phase it settles in.
+/// Reads: `pump.primed`. Writes: `ctl.cmd`.
 ///
-/// A real orchestrator keeps waiting in `Ready`, for example for a pump
-/// fault; this one returns so the example ends.
-async fn orchestrator(
+/// [`start`](Self::start) enters the first phase; [`run`](Self::run) waits
+/// and moves on. A real orchestrator calls both at once. The demo does
+/// something in between: until `run`, no deadline exists and the phase
+/// cannot change.
+struct Orchestrator {
     ctx: RuntimeContext,
     cmds: Producer<Command>,
-    primed: Reader<Primed>,
-) -> Phase {
-    let mut ws = WaitSet::new().on(primed, |r| {
-        Some(match r {
-            Ok(v) => Event::Primed {
-                attempt: v.value.attempt,
-            },
-            Err(_) => Event::InputFault, // lag or closed
-        })
-    });
+    inputs: WaitSet<Event>,
+    step: u32,
+    phase: Phase,
+}
 
-    let mut phase = Phase::Priming { attempt: 1 };
-    for step in 1.. {
-        println!("orchestrator: {phase:?}");
-        // One write per phase entered; state and device command follow from it.
-        cmds.produce(Command { step, phase });
-        if matches!(phase, Phase::Ready | Phase::Fault) {
-            return phase;
-        }
-
-        let mut deadline = Deadline::new(&ctx, timeout(phase));
-        phase = loop {
-            let event = match ws.wait(&mut deadline).await {
-                Waited::Event(e) => e,
-                Waited::Timeout => Event::Timeout,
-                Waited::Closed => Event::InputFault,
-            };
-            println!("orchestrator:   {event:?}");
-            if let Some(p) = next(phase, event) {
-                break p;
-            }
+impl Orchestrator {
+    /// Enters the first phase.
+    fn start(ctx: RuntimeContext, cmds: Producer<Command>, primed: Reader<Primed>) -> Self {
+        let inputs = WaitSet::new().on(primed, |r| {
+            Some(match r {
+                Ok(v) => Event::Primed {
+                    attempt: v.value.attempt,
+                },
+                Err(_) => Event::InputFault, // lag or closed
+            })
+        });
+        let mut o = Self {
+            ctx,
+            cmds,
+            inputs,
+            step: 0,
+            phase: Phase::Priming { attempt: 1 },
         };
-        // `deadline` drops here: leaving the phase cancels its timeout.
+        o.enter(o.phase);
+        o
     }
-    unreachable!()
+
+    /// One write per phase entered; the state and the device command follow
+    /// from it.
+    fn enter(&mut self, phase: Phase) {
+        println!("orchestrator: {phase:?}");
+        self.step += 1;
+        self.phase = phase;
+        self.cmds.produce(Command {
+            step: self.step,
+            phase,
+        });
+    }
+
+    /// Waits for events and deadlines until the phase settles; returns it.
+    ///
+    /// A real orchestrator keeps waiting in `Ready`, for example for a pump
+    /// fault; this one returns so the example ends.
+    async fn run(mut self) -> Phase {
+        while !matches!(self.phase, Phase::Ready | Phase::Fault) {
+            // One deadline per phase entered.
+            let mut deadline = Deadline::new(&self.ctx, timeout(self.phase));
+            let next_phase = loop {
+                let event = match self.inputs.wait(&mut deadline).await {
+                    Waited::Event(e) => e,
+                    Waited::Timeout => Event::Timeout,
+                    Waited::Closed => Event::InputFault,
+                };
+                println!("orchestrator:   {event:?}");
+                if let Some(p) = next(self.phase, event) {
+                    break p;
+                }
+            };
+            // `deadline` drops here: leaving the phase cancels its timeout.
+            self.enter(next_phase);
+        }
+        self.phase
+    }
 }
 
 // ── Demo ───────────────────────────────────────────────────────────────────
@@ -268,19 +298,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (db, runner) = b.build().await?;
     tokio::spawn(runner.run());
 
-    // Take every handle before the orchestrator runs, so nothing is missed.
+    // Take every handle before the orchestrator starts, so nothing is missed.
     let mut state = db.subscribe(SYS_STATE)?;
     let mut results = db.subscribe(DOSE_RESULT)?;
-    let orchestrator = tokio::spawn(orchestrator(
+    let orchestrator = Orchestrator::start(
         db.runtime_ctx(),
         db.producer(CTL_CMD)?,
         db.subscribe(PUMP_PRIMED)?,
-    ));
+    );
 
+    // The pump ignores the first prime and no deadline runs before `run`:
+    // the state stays `Priming` until dose #1 has been answered.
     state_becomes(&mut state, SysState::Priming).await;
     dose(&db, &mut results, 1).await;
 
-    let settled = orchestrator.await?;
+    let settled = orchestrator.run().await;
     state_becomes(&mut state, state_of(settled)).await;
     dose(&db, &mut results, 2).await;
 

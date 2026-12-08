@@ -462,6 +462,11 @@ impl DependencyGraph {
                 .map(|k| (k, false))
                 .chain(node.shared.iter().map(|k| (k, true)))
                 .collect();
+            // One read has nothing to disagree with; skip its ancestry walk,
+            // so a chain of single-input transforms stays linear.
+            if reads.len() < 2 {
+                continue;
+            }
             let lineages: Vec<_> = reads.iter().map(|(k, _)| lineage(k)).collect();
             for i in 0..reads.len() {
                 for j in i + 1..reads.len() {
