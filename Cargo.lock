@@ -2727,6 +2727,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hello-orchestration"
+version = "3.0.0"
+dependencies = [
+ "aimdb-core",
+ "aimdb-data-contracts",
+ "aimdb-tokio-adapter",
+ "tokio",
+]
+
+[[package]]
 name = "hello-single-latest"
 version = "3.0.0"
 dependencies = [
