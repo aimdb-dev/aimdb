@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `OnLag` and `TransformPipeline::on_lag(policy)` for single-input transforms (#565). `OnLag::Skip`, the default and the behavior so far, reports lag and goes on with the oldest value still held. `OnLag::Stop` reports a `LaggedStop` error and ends the transform on its first lag, for transforms deriving commands where a lost value is a lost command. Each transform's policy applies to its own reader only.
+
 ### Fixed
 
 - **Breaking:** transforms, join inputs and taps subscribe to their inputs during `build()`, not on their first poll (#564). A ring reader starts where it subscribes, so a value written after `build()` but before the stage first ran was silently missed. A `.tap()` closure now receives that `Reader<T>` instead of a `Consumer<T>`: replace `|ctx, consumer| { let mut reader = consumer.subscribe(); … }` with `|ctx, mut reader| { … }`, and `consumer: Consumer<T>` parameters with `mut reader: Reader<T>`. `Consumer<T>` itself, as returned by `db.consumer()`, is unchanged.

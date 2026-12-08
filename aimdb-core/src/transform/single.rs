@@ -10,7 +10,7 @@ use alloc::{
     vec,
 };
 
-use crate::transform::{CollectedTransform, TransformDescriptor, TransformProfiling};
+use crate::transform::{CollectedTransform, OnLag, TransformDescriptor, TransformProfiling};
 
 // ============================================================================
 // TransformBuilder → TransformPipeline
@@ -44,9 +44,10 @@ where
     {
         TransformPipeline {
             input_key: self.input_key,
-            spawn_factory: Box::new(move |input_key| {
+            on_lag: OnLag::default(),
+            spawn_factory: Box::new(move |input_key, on_lag| {
                 let transform_fn = move |val: &I, _state: &mut ()| f(val);
-                create_single_transform_descriptor::<I, O, ()>(input_key, (), transform_fn)
+                create_single_transform_descriptor::<I, O, ()>(input_key, on_lag, (), transform_fn)
             }),
             _phantom_i: PhantomData,
         }
@@ -86,8 +87,9 @@ where
         let initial = self.initial_state;
         TransformPipeline {
             input_key: self.input_key,
-            spawn_factory: Box::new(move |input_key| {
-                create_single_transform_descriptor::<I, O, S>(input_key, initial, f)
+            on_lag: OnLag::default(),
+            spawn_factory: Box::new(move |input_key, on_lag| {
+                create_single_transform_descriptor::<I, O, S>(input_key, on_lag, initial, f)
             }),
             _phantom_i: PhantomData,
         }
@@ -97,7 +99,10 @@ where
 /// Completed single-input transform pipeline, ready to be stored in `TypedRecord`.
 pub struct TransformPipeline<I, O: Send + Sync + Clone + Debug + 'static> {
     pub(crate) input_key: String,
-    pub(crate) spawn_factory: Box<dyn FnOnce(String) -> TransformDescriptor<O> + Send + Sync>,
+    pub(crate) on_lag: OnLag,
+    #[allow(clippy::type_complexity)]
+    pub(crate) spawn_factory:
+        Box<dyn FnOnce(String, OnLag) -> TransformDescriptor<O> + Send + Sync>,
     pub(crate) _phantom_i: PhantomData<I>,
 }
 
@@ -106,13 +111,27 @@ where
     I: Send + Sync + Clone + Debug + 'static,
     O: Send + Sync + Clone + Debug + 'static,
 {
+    /// What to do when the input reader reports lag. Default:
+    /// [`OnLag::Skip`].
+    ///
+    /// ```rust,ignore
+    /// // A device command derived from a command ring: a lost command must
+    /// // not go unnoticed.
+    /// reg.transform(CTL_CMD, |t| t.map(cmd_of).on_lag(OnLag::Stop));
+    /// ```
+    pub fn on_lag(mut self, policy: OnLag) -> Self {
+        self.on_lag = policy;
+        self
+    }
+
     pub(crate) fn into_descriptor(self) -> TransformDescriptor<O> {
-        (self.spawn_factory)(self.input_key)
+        (self.spawn_factory)(self.input_key, self.on_lag)
     }
 }
 
 fn create_single_transform_descriptor<I, O, S>(
     input_key: String,
+    on_lag: OnLag,
     initial_state: S,
     transform_fn: impl Fn(&I, &mut S) -> Option<O> + Send + Sync + 'static,
 ) -> TransformDescriptor<O>
@@ -138,6 +157,7 @@ where
                     producer,
                     initial_state,
                     transform_fn,
+                    on_lag,
                     profiling,
                 )),
                 fanin_futures: alloc::vec::Vec::new(),
@@ -162,7 +182,8 @@ where
 // Transform Task Runner
 // ============================================================================
 
-#[allow(unused_variables)]
+// One caller (the descriptor) plus tests; a struct would only rename the list.
+#[allow(unused_variables, clippy::too_many_arguments)]
 pub(crate) async fn run_single_transform<I, O, S>(
     input: crate::DbResult<crate::buffer::Reader<I>>,
     input_key: String,
@@ -170,6 +191,7 @@ pub(crate) async fn run_single_transform<I, O, S>(
     producer: crate::Producer<O>,
     mut state: S,
     transform_fn: impl Fn(&I, &mut S) -> Option<O> + Send + Sync + 'static,
+    on_lag: OnLag,
     profiling: TransformProfiling,
 ) where
     I: Send + Sync + Clone + Debug + 'static,
@@ -221,13 +243,22 @@ pub(crate) async fn run_single_transform<I, O, S>(
                     }
                 }
             }
-            Err(crate::DbError::BufferLagged { .. }) => {
-                report(TransformEvent::Lagged {
-                    input: &input_key,
-                    output: &output_key,
-                });
-                continue;
-            }
+            Err(crate::DbError::BufferLagged { .. }) => match on_lag {
+                OnLag::Skip => {
+                    report(TransformEvent::Lagged {
+                        input: &input_key,
+                        output: &output_key,
+                    });
+                    continue;
+                }
+                OnLag::Stop => {
+                    report(TransformEvent::LaggedStop {
+                        input: &input_key,
+                        output: &output_key,
+                    });
+                    break;
+                }
+            },
             Err(_) => {
                 report(TransformEvent::InputClosed {
                     input: &input_key,
@@ -276,6 +307,7 @@ mod event_tests {
                 producer,
                 (),
                 |_, _| None,
+                OnLag::Skip,
                 #[cfg(feature = "observability")]
                 None,
                 #[cfg(not(feature = "observability"))]
@@ -284,5 +316,130 @@ mod event_tests {
         )
         .await;
         assert!(seen.load(core::sync::atomic::Ordering::Relaxed));
+    }
+
+    /// A reader that returns a fixed script, then reports the buffer closed.
+    struct Scripted(std::collections::VecDeque<crate::DbResult<crate::Stamped<u32>>>);
+
+    impl crate::buffer::BufferReader<crate::Stamped<u32>> for Scripted {
+        fn poll_recv(
+            &mut self,
+            _cx: &mut core::task::Context<'_>,
+        ) -> core::task::Poll<crate::DbResult<crate::Stamped<u32>>> {
+            core::task::Poll::Ready(self.try_recv())
+        }
+        fn try_recv(&mut self) -> crate::DbResult<crate::Stamped<u32>> {
+            self.0
+                .pop_front()
+                .unwrap_or(Err(crate::DbError::BufferClosed {
+                    buffer_name: "scripted".into(),
+                }))
+        }
+    }
+
+    /// What a ring of capacity two shows a reader after five writes it did
+    /// not poll for: lag, then the two values still held. `6` stands for a
+    /// later write.
+    fn overflowed_ring() -> crate::buffer::Reader<u32> {
+        let value = |v: u32| {
+            Ok(crate::Stamped::new(
+                v,
+                crate::WriteMetadata::new(crate::Stamp::from_nanos(v as u64)),
+            ))
+        };
+        crate::buffer::Reader::new(Box::new(Scripted(
+            [
+                Err(crate::DbError::BufferLagged {
+                    lag_count: 3,
+                    buffer_name: "ring".into(),
+                }),
+                value(4),
+                value(5),
+                value(6),
+            ]
+            .into(),
+        )))
+    }
+
+    /// Runs a transform with `on_lag` over [`overflowed_ring`]; returns the
+    /// events it reported and the input values it processed.
+    async fn run_with(on_lag: OnLag) -> (std::vec::Vec<&'static str>, std::vec::Vec<u32>) {
+        use std::sync::Mutex;
+        let key = crate::Name::<u32>::new("output");
+        let mut builder = crate::AimDbBuilder::new()
+            .runtime(Arc::new(crate::executor::test_support::NoopRuntimeOps));
+        builder.configure(key, |_| {});
+        let (db, _runner) = builder.build().await.unwrap();
+        let producer = db.producer(key).unwrap();
+
+        let events = Arc::new(Mutex::new(std::vec::Vec::new()));
+        let processed = Arc::new(Mutex::new(std::vec::Vec::new()));
+        let observer = {
+            let events = events.clone();
+            Arc::new(move |event: &TransformEvent<'_>| {
+                events.lock().unwrap().push(match event {
+                    TransformEvent::Lagged { .. } => "Lagged",
+                    TransformEvent::LaggedStop { .. } => "LaggedStop",
+                    TransformEvent::InputClosed { .. } => "InputClosed",
+                    other => panic!("unexpected {other:?}"),
+                })
+            })
+        };
+        let seen = processed.clone();
+        let transform_fn = move |v: &u32, _: &mut ()| {
+            seen.lock().unwrap().push(*v);
+            None
+        };
+        super::super::events::capture::future(
+            observer,
+            run_single_transform::<u32, u32, ()>(
+                Ok(overflowed_ring()),
+                "ring".into(),
+                "output".into(),
+                producer,
+                (),
+                transform_fn,
+                on_lag,
+                #[cfg(feature = "observability")]
+                None,
+                #[cfg(not(feature = "observability"))]
+                (),
+            ),
+        )
+        .await;
+        let events = events.lock().unwrap().clone();
+        let processed = processed.lock().unwrap().clone();
+        (events, processed)
+    }
+
+    #[test]
+    fn skip_is_the_default() {
+        assert_eq!(OnLag::default(), OnLag::Skip);
+        let pipeline = TransformBuilder::<u32, u32>::new("in".into()).map(|v| Some(*v));
+        assert_eq!(pipeline.on_lag, OnLag::Skip);
+        assert_eq!(pipeline.on_lag(OnLag::Stop).on_lag, OnLag::Stop);
+    }
+
+    #[tokio::test]
+    async fn skip_reports_lag_and_goes_on_in_order() {
+        // The default is whatever a pipeline gets without `.on_lag()`.
+        let default = TransformBuilder::<u32, u32>::new("in".into())
+            .map(|v| Some(*v))
+            .on_lag;
+        for on_lag in [default, OnLag::Skip] {
+            let (events, processed) = run_with(on_lag).await;
+            assert_eq!(events, ["Lagged", "InputClosed"], "{on_lag:?}");
+            assert_eq!(processed, [4, 5, 6], "{on_lag:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_reports_lagged_stop_once_and_ends() {
+        let (events, processed) = run_with(OnLag::Stop).await;
+        assert_eq!(events, ["LaggedStop"]);
+        assert!(
+            processed.is_empty(),
+            "neither the retained values nor a later write"
+        );
     }
 }

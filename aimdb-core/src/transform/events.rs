@@ -33,6 +33,11 @@ pub(crate) enum TransformEvent<'a> {
         input: &'a str,
         output: &'a str,
     },
+    /// `OnLag::Stop`: the transform lagged and ends.
+    LaggedStop {
+        input: &'a str,
+        output: &'a str,
+    },
     InputClosed {
         input: &'a str,
         output: &'a str,
@@ -77,6 +82,12 @@ pub(crate) fn report(event: TransformEvent<'_>) {
         TransformEvent::Lagged { input, output } => log_warn!(
             target: target::SINGLE,
             "🔄 Transform '{}' → '{}' lagged behind, some values skipped",
+            input,
+            output
+        ),
+        TransformEvent::LaggedStop { input, output } => log_error!(
+            target: target::SINGLE,
+            "🔄 Transform '{}' → '{}' lagged behind with OnLag::Stop, values lost, task exiting",
             input,
             output
         ),
