@@ -44,7 +44,7 @@ AimDB makes that layer explicit, typed and versioned.
 | **Coordinated** | Tasks gate their work on a shared system state without polling or hidden globals. One orchestrator writes it, every stage reads it, and `build()` rejects reads that could disagree. | `Shareable`, `.shared()`, `WaitSet` |
 | **Testable before hardware** | Each contract can generate realistic data for itself, so you can build the hub and dashboard before a single board ships. Dev-only: CI proves release builds contain none of it. | `Simulatable`, `.simulate()` |
 
-[![AimDB live demo: a reading sent as old firmware power_reading @1 is upgraded to @2 by the hub and admitted](assets/demo.gif)](https://aimdb.dev/demo)
+[![AimDB live demo: a reading sent as old firmware power_reading @1 is upgraded to @2 by the hub and admitted](assets/demo-older-firmware.gif)](https://aimdb.dev/demo)
 
 > **Does your hub still read sensors on older firmware? [Check it in a minute](https://aimdb.dev/demo):** switch the simulated fleet off, send a reading as firmware `@1` from your phone or the page, and watch the hub upgrade it to `@2` and admit it. Send as `@3` and it is rejected, not guessed.
 
@@ -160,7 +160,7 @@ b.configure(DOSE_RESULT, |r| {
 cargo run -p hello-orchestration
 ```
 
-→ [`hello-orchestration`](examples/hello-orchestration) · [Design 064](docs/design/064-aimdb-orchestration.md)
+→ [`hello-orchestration`](examples/hello-orchestration)
 
 ## Use it from your language
 
