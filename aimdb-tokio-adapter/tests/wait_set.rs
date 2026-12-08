@@ -131,39 +131,26 @@ async fn expired_deadline_wins_over_a_ready_input() {
     assert_eq!(wait(&mut ws, &mut d).await, Waited::Event(Ev::High(1)));
 }
 
-#[tokio::test]
+/// A `SingleLatest` input that always holds a new value cannot hold a phase
+/// past its deadline. Paused time, so a slow machine cannot fail it.
+#[tokio::test(start_paused = true)]
 async fn a_busy_single_latest_input_cannot_hold_off_the_deadline() {
     let db = db().await;
     let ctx = db.runtime_ctx();
     let mut ws = WaitSet::new().on(db.consumer(LATEST).unwrap().subscribe(), |r| {
         r.ok().map(|v| Ev::Latest(v.value))
     });
-    let writer = {
-        let db = db.clone();
-        tokio::spawn(async move {
-            for v in 0u32..u32::MAX {
-                db.produce(LATEST, v).unwrap();
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
-        })
-    };
-    let start = tokio::time::Instant::now();
     let mut d = Deadline::new(&ctx, Some(Duration::from_millis(50)));
-    let mut events = 0;
-    loop {
-        match wait(&mut ws, &mut d).await {
-            Waited::Event(_) => events += 1,
-            Waited::Timeout => break,
-            Waited::Closed => panic!("closed"),
-        }
-    }
-    writer.abort();
-    assert!(events > 0, "the input was busy");
-    assert!(
-        start.elapsed() < Duration::from_millis(200),
-        "{:?}",
-        start.elapsed()
-    );
+
+    db.produce(LATEST, 1).unwrap();
+    assert_eq!(wait(&mut ws, &mut d).await, Waited::Event(Ev::Latest(1)));
+
+    // The input is ready again when the deadline expires: the deadline wins.
+    db.produce(LATEST, 2).unwrap();
+    tokio::time::advance(Duration::from_millis(50)).await;
+    assert_eq!(wait(&mut ws, &mut d).await, Waited::Timeout);
+    // The input kept its value.
+    assert_eq!(wait(&mut ws, &mut d).await, Waited::Event(Ev::Latest(2)));
 }
 
 #[tokio::test]
