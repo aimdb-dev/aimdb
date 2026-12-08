@@ -8,7 +8,7 @@ contract with `.shared()`, the glitch check, `OnLag` and subscription at
 `build()` are proposed APIs (§6.2); everything else used here already
 exists. The first two prototypes of §8 ran at `ec6e94b`, before the
 prerequisites; the third and fourth ran on the throwaway branch
-`prototype/064-waitset`, at `4c0667c` and `0e99fa2`.
+`prototype/064-waitset`, at `4c0667c` and `ab8db49`.
 
 **Prerequisites:** #549, #530, #550, #551 and #529 (§6.1) are
 implemented. #559 (§6.1) is open.
@@ -38,9 +38,9 @@ Orchestration answers two questions:
   pure function of that state and the trigger.
 - **What happens next, and who decides?** A **controller** owns the
   phase. It reads events, decides the next phase with a pure function,
-  and writes one record: an **entry ring** with one entry per phase it
-  enters. The public state and the commands are derived from that ring by
-  transforms (§3.3). Even a system without multi-step sequences needs
+  and writes one record: a **journal**, a ring with one entry per phase
+  it enters. The public state and the commands are derived from the
+  journal by transforms (§3.3). Even a system without multi-step sequences needs
   this small controller, because something has to move the system from
   `Preparing` to `Ready` (wait for each device's acknowledgement, time
   out, fault).
@@ -50,16 +50,20 @@ An orchestrated instance therefore has three parts:
 | Part | What it is | In the camera example (§7) |
 | --- | --- | --- |
 | Transition function | Pure functions: the next phase for an event, the timeout of a phase | `next`, `timeout` |
-| Entry ring | The one record the controller writes: `Entry { step, phase }` for each phase entered | `ctl.entered` |
-| Derivations | Transforms of the entry ring: state as `SingleLatest` projections, `Shareable`; commands as rings | `sys.state`; `cam.cmd` |
+| Journal | The one record the controller writes: `Entry { step, phase }` for each phase entered | `ctl.journal` |
+| Derivations | Transforms of the journal: state as `SingleLatest` projections, `Shareable`; commands as rings | `sys.state`; `cam.cmd` |
 
-The entry ring is the only truth: every other orchestration record can be
-recomputed from it. §4 applies the same shape one level up, to several
-instances; phase 2 may package it as `aimdb-flow` (§9).
+Each entry tells the instance which phase to go to, so the journal is
+the instance's command log. It is a journal, not a queue: every
+derivation reads every entry, nothing is consumed, and a reader that
+falls behind is told so. A second derivation never takes entries from the
+first. The journal is the only truth: every other orchestration record
+can be recomputed from it. §4 applies the same shape one level up, to
+several instances; phase 2 may package it as `aimdb-flow` (§9).
 
 Phase and public state are separate:
 
-| | Phase (in `ctl.entered`) | Public state (`sys.state`) |
+| | Phase (in `ctl.journal`) | Public state (`sys.state`) |
 | --- | --- | --- |
 | Written by | The controller, one entry per phase entered | A transform of the entries: `state_of(phase)` |
 | Granularity | Fine: `Configuring { attempt: 2 }`, `Aborting(job_7)` | Coarse: a few application-defined values, each carrying the data that must agree with it (`Ready(cfg)`) |
@@ -170,7 +174,7 @@ trigger are handled differently:
   They are derived only from entries of phases that issue them, and the
   controller handles every reply through its policy:
   - The state and a command are separate records with no order between
-    them: both are derived from the entry ring by independent transforms
+    them: both are derived from the journal by independent transforms
     (§3.3), and across devices they travel on separate topics. A command
     that arrives before its state is rejected as `NotReady`; the
     controller sees "rejected as not ready while I am `Ready`" and
@@ -186,7 +190,7 @@ trigger are handled differently:
 ### 2.5 Values that must agree: no glitches
 
 Records derived from the same record are **siblings**: `sys.state` and
-`cam.cmd` are both transforms of `ctl.entered`. Their transforms run
+`cam.cmd` are both transforms of `ctl.journal`. Their transforms run
 independently, so the siblings of one entry are written in any order. A
 stage that reads two of them can see one entry's value of the first with
 another entry's value of the second, a combination that never existed.
@@ -200,7 +204,7 @@ It happens only with some timings, so it does not reproduce in tests: a
 - **The root holds what must agree.** `state_of` can only compute what the
   phase holds: `Ready { attempt }` names the configuration in effect.
 - **Reading the root also works** but makes it public: a stage triggered
-  by `ctl.entered` itself is consistent, and the controller's entries are
+  by `ctl.journal` itself is consistent, and the controller's entries are
   no longer private (§1).
 - **`build()` rejects the glitch shape.** A stage whose reads (its trigger
   inputs and its `.shared()` records) have a common ancestor fails to
@@ -210,8 +214,8 @@ It happens only with some timings, so it does not reproduce in tests: a
 
 ```text
 record 'acq.result': reads 'sys.state' and 'sys.mode', both derived from
-'ctl.entered': it can see them from different writes of 'ctl.entered' (a
-glitch). Read 'ctl.entered' itself and derive both from it, or make
+'ctl.journal': it can see them from different writes of 'ctl.journal' (a
+glitch). Read 'ctl.journal' itself and derive both from it, or make
 'sys.state' and 'sys.mode' one record
 ```
 
@@ -235,7 +239,7 @@ without records or a runtime (§7.5).
 
 | Record | Meaning | Buffer |
 | --- | --- | --- |
-| Entries (`ctl.entered`) | One `Entry { step, phase }` per phase entered | `SpmcRing`, single writer: the controller |
+| Journal (`ctl.journal`) | One `Entry { step, phase }` per phase entered | `SpmcRing`, single writer: the controller |
 | Public state (`sys.state`) | The current state, with the values that must agree with it | `SingleLatest`, single writer: a transform of the entries; `Shareable` |
 | Commands (`cam.cmd`, `job.request`, `job.abort`) | Individual commands, each carrying the data its consumer needs | `SpmcRing`, single writer: a transform of the entries with `OnLag::Stop` |
 | Context (`ctl.context`) | Current parameters | `SingleLatest` |
@@ -253,7 +257,7 @@ The controller handles one input event or active-state timeout at a time.
 On every state entry, including a self-transition, it:
 
 1. increments the step counter and writes one entry,
-   `Entry { step, phase }`, to the entry ring;
+   `Entry { step, phase }`, to the journal;
 2. arms one deadline for the entry's timeout.
 
 Events that do not change the phase do not re-arm the deadline. Leaving a
@@ -261,13 +265,13 @@ state drops its deadline, which cancels the timeout. Context updates are
 read when evaluating an event and never cause a transition.
 
 **Derive state and commands from the ring.** Both are transforms of the
-entry ring, declared on the record they write:
+journal, declared on the record they write:
 
 ```rust
 // State: a projection. Skipping entries is fine; written only on change.
 b.configure(SYS_STATE, |r| {
     r.buffer(BufferCfg::SingleLatest).single_writer()
-        .transform(ENTERED, |t| t.with_state(None).on_value(|e, last| {
+        .transform(JOURNAL, |t| t.with_state(None).on_value(|e, last| {
             let state = state_of(e.phase);
             (*last != Some(state)).then(|| *last.insert(state))
         }));
@@ -275,7 +279,7 @@ b.configure(SYS_STATE, |r| {
 // Commands: a ring derived from the ring. Every entry, in order.
 b.configure(CAM_CMD, |r| {
     r.buffer(BufferCfg::SpmcRing { capacity: 8 }).single_writer()
-        .transform(ENTERED, |t| t.map(|e| cmd_of(e.phase)).on_lag(OnLag::Stop));
+        .transform(JOURNAL, |t| t.map(|e| cmd_of(e.phase)).on_lag(OnLag::Stop));
 });
 ```
 
@@ -285,10 +289,10 @@ b.configure(CAM_CMD, |r| {
   matters.
 - **Commands are a ring derived from the ring.** The command transform
   reads every entry, in order, so each entry issues its command once.
-  If it falls behind by more than the entry ring's capacity, entries are
+  If it falls behind by more than the journal's capacity, entries are
   overwritten and it cannot know which commands it lost: with
   `OnLag::Stop` it reports `LaggedStop` and stops instead of going on
-  (§6.2). Size the entry ring for the longest pause of its command
+  (§6.2). Size the journal for the longest pause of its command
   transforms. A stopped transform is only logged so far (§6.5).
 - **Never derive commands from state.** A transform of a `SingleLatest`
   record sees only the newest value when it runs. A command derived from
@@ -410,7 +414,7 @@ The properties the controller relies on:
 
 | Buffer | A reader sees | Use for | In the pattern |
 | --- | --- | --- | --- |
-| `SpmcRing` | Every value, in order, per reader; overflow reported as lag | Entries, commands, events | `ctl.entered`, `cam.cmd`, `cam.cfg.applied` |
+| `SpmcRing` | Every value, in order, per reader; overflow reported as lag | Entries, commands, events | `ctl.journal`, `cam.cmd`, `cam.cfg.applied` |
 | `SingleLatest` | The newest value; a late reader gets the current one | State | `sys.state` |
 | `Mailbox` | One slot, overwritten if not taken; each value taken by exactly one reader; no lag | Latest-wins work for one of several workers | Outbound work, for example frames for one of several GPU workers |
 
@@ -483,14 +487,14 @@ maps record kinds to transport guarantees. With a DDS connector:
   not survive a reconnect.
 
 **The same pattern one level up.** Several instances can be commanded the
-way one instance is (§1): a coordinator writes a fleet entry ring, each
+way one instance is (§1): a coordinator writes a fleet journal, each
 instance derives its own commands or entries from it, and each instance's
 `Shareable` state flows back to the coordinator, as the camera's
 acknowledgement flows back to the controller.
 
 | One instance | Several instances |
 | --- | --- |
-| The controller writes `ctl.entered` | A coordinator writes a fleet entry ring |
+| The controller writes `ctl.journal` | A coordinator writes a fleet journal |
 | `cam.cmd` is derived from the entries | Each instance derives its local commands from the fleet entries |
 | The camera replies with `cam.cfg.applied` | Each instance's `sys.state` flows back to the coordinator |
 | `Shareable`: readable by other stages | `Shareable`: allowed to leave the instance |
@@ -573,7 +577,7 @@ repeats as harmless.
   cannot know which event it lost. A slow consumer of a command ring is
   told it lagged and loses the overwritten commands, so size each command
   ring for the longest pause of its consumer. A command transform that
-  lags on the entry ring stops (`OnLag::Stop`, §3.3).
+  lags on the journal stops (`OnLag::Stop`, §3.3).
 - Each entry is one write, finished before the controller handles
   another event. The derived records follow it on their own, each
   becoming visible independently. A crash can occur after the entry and
@@ -658,7 +662,7 @@ Tests:
   derivative, a trigger with a shared sibling, a diamond through an
   upstream shared read, the root alone, independent reads, and a join
   (warning only).
-- Tokio integration tests for the entry ring: an entry written before the
+- Tokio integration tests for the journal: an entry written before the
   runner starts reaches a command transform and a tap; commands derived
   from the ring are never skipped while a projection may skip; a command
   transform lagging with `OnLag::Stop` stops, with `OnLag::Skip` goes on.
@@ -690,10 +694,11 @@ Tests:
 | State-aware task as a join with the state as a second input, caching the last state | The state triggers the task for nothing, and the task keeps a copy of a value the record already holds (#549) |
 | Tasks declared on the builder (`b.task(name).reads(..).writes(..)`), reading and writing any records | Works around the pipeline: a stage writes one record. It hides how the task combines its reads, so the glitch check cannot reason about it |
 | Any record readable by any stage, no declaration | A hidden global: the graph does not show the dependency and nothing limits the writers |
-| The controller writes the state, configurations and commands itself, in a fixed order (earlier versions of this design) | Several writes per entry, and every reader depends on the controller's write order rather than on the graph. Deriving them from one entry ring needs one write and states every dependency in the graph; §2.5 replaces the order with "one record for values that must agree" |
+| The controller writes the state, configurations and commands itself, in a fixed order (earlier versions of this design) | Several writes per entry, and every reader depends on the controller's write order rather than on the graph. Deriving them from one journal needs one write and states every dependency in the graph; §2.5 replaces the order with "one record for values that must agree" |
 | The controller writes the phase on `SingleLatest` and commands to their rings directly (the previous version of this design) | Two kinds of writes per entry, and the commands are outside the graph: nothing shows that a command and the state come from the same entry |
 | Commands derived from a `SingleLatest` phase or state | Loses commands: the transform sees only the newest value (§2.4, §8) |
 | `Mailbox` for commands | Drops an untaken command silently and reports no lag (§3.6) |
+| The journal named as a command queue (`ctl.cmd`), or after the controller's view (`ctl.entered`, the fourth prototype's first name) | A queue suggests each entry is taken once; every derivation reads every entry. `ctl.entered` reads well only from inside the controller |
 | A public mode record next to the public state | Two siblings a stage may read together; one record whose variants carry their data cannot disagree (§2.1) |
 | The entries or the phase as the public `Shareable` record | Consistent, but every change of the controller's phases reaches every task (§1) |
 | Glitch-free propagation in topological order | Needs a scheduler across all stages; does not fit independent async stages, and not Embassy |
@@ -728,14 +733,14 @@ prototype branch runs this shape, with a README that explains it as SIPOC
 tables, a transition table and timelines.
 
 ```text
-controller ──► ctl.entered ──┬──► sys.state  (SingleLatest)  state, Shareable
+controller ──► ctl.journal ──┬──► sys.state  (SingleLatest)  state, Shareable
                (ring)        └──► cam.cmd    (ring)          commands, OnLag::Stop
 ```
 
 ### 7.1 Records
 
 ```rust
-pub const ENTERED:   Name<Entry>      = Name::new("ctl.entered");     // private
+pub const JOURNAL:   Name<Entry>      = Name::new("ctl.journal");     // private
 pub const SYS_STATE: Key<SysState>    = Key::new("sys.state");        // Shareable
 pub const CAM_CMD:   Name<CameraCmd>  = Name::new("cam.cmd");
 pub const CAM_ACK:   Name<CfgApplied> = Name::new("cam.cfg.applied");
@@ -759,16 +764,16 @@ impl Shareable for SysState {}
 
 pub fn register(b: &mut AimDbBuilder<R>) {
     // The entries: the one record the controller writes.
-    b.configure(ENTERED, |r| r.buffer(BufferCfg::SpmcRing { capacity: 16 }).single_writer());
+    b.configure(JOURNAL, |r| r.buffer(BufferCfg::SpmcRing { capacity: 16 }).single_writer());
     // State: a projection of the entries, written only on change (§3.3).
     b.configure(SYS_STATE, |r| r.buffer(BufferCfg::SingleLatest).single_writer()
-        .transform(ENTERED, |t| t.with_state(None).on_value(|e, last| {
+        .transform(JOURNAL, |t| t.with_state(None).on_value(|e, last| {
             let state = state_of(e.phase);
             (*last != Some(state)).then(|| *last.insert(state))
         })));
     // Commands: a ring derived from the ring; a lost entry stops it.
     b.configure(CAM_CMD, |r| r.buffer(BufferCfg::SpmcRing { capacity: 8 }).single_writer()
-        .transform(ENTERED, |t| t.map(|e| cmd_of(e.phase)).on_lag(OnLag::Stop)));
+        .transform(JOURNAL, |t| t.map(|e| cmd_of(e.phase)).on_lag(OnLag::Stop)));
     // Events.
     b.configure(CAM_ACK, |r| r.buffer(BufferCfg::SpmcRing { capacity: 8 }));
     b.configure(TRIGGER, |r| r.buffer(BufferCfg::SpmcRing { capacity: 8 }));
@@ -837,8 +842,8 @@ pub fn state_of(p: Phase) -> SysState {
 ### 7.3 Controller
 
 ```rust
-/// Reads: `cam.cfg.applied`. Writes: `ctl.entered`.
-pub async fn controller(ctx: RuntimeContext, entered: Producer<Entry>, acks: Reader<CfgApplied>) {
+/// Reads: `cam.cfg.applied`. Writes: `ctl.journal`.
+pub async fn controller(ctx: RuntimeContext, journal: Producer<Entry>, acks: Reader<CfgApplied>) {
     let mut ws = WaitSet::new().on(acks, |r| Some(match r {
         Ok(v) => Event::CfgApplied { attempt: v.value.attempt },
         Err(_) => Event::InputFault, // lag or closed
@@ -847,7 +852,7 @@ pub async fn controller(ctx: RuntimeContext, entered: Producer<Entry>, acks: Rea
     let mut phase = Phase::Configuring { attempt: 0 };
     for step in 1..=u32::MAX {
         // Entry (§3.3): one write. State and commands are derived from it.
-        entered.produce(Entry { step, phase });
+        journal.produce(Entry { step, phase });
         let mut deadline = Deadline::new(&ctx, timeout(phase));
 
         phase = loop {
@@ -880,7 +885,7 @@ fn acquire(trigger: &AcqTrigger, shared: &Shared) -> Option<AcqResult> {
 }
 ```
 
-Reading a second record derived from `ctl.entered` here as well would
+Reading a second record derived from `ctl.journal` here as well would
 fail `build()` with the glitch error of §2.5.
 
 ### 7.5 Wiring and tests
@@ -893,7 +898,7 @@ let (db, runner) = b.build().await?;   // every stage subscribes here (§3.3)
 spawn(runner.run());
 spawn(controller(
     db.runtime_ctx(),
-    db.producer(ENTERED)?,
+    db.producer(JOURNAL)?,
     db.consumer(CAM_ACK)?.subscribe(), // subscribe before spawning
 ));
 ```
@@ -901,9 +906,9 @@ spawn(controller(
 The dependency graph `build()` produced, as the prototype prints it:
 
 ```text
-  ctl.entered      written by producer handed out at run time
-  sys.state        written by transform of ctl.entered
-  cam.cmd          written by transform of ctl.entered
+  ctl.journal      written by producer handed out at run time
+  sys.state        written by transform of ctl.journal
+  cam.cmd          written by transform of ctl.journal
   cam.cfg.applied  written by transform of cam.cmd
   acq.trigger      written by source
   acq.result       written by transform of acq.trigger, reading sys.state (shared)
@@ -998,7 +1003,7 @@ before it is asked, may still race the inbound subscription.
 `prototype/064-waitset` and ran an earlier reference shape as
 `examples/orchestration-camera`, with a simulated camera that loses its
 first configuration (scenario 1) or takes 350 ms against a 300 ms step
-timeout (scenario 2). It predates the entry ring: its controller wrote a
+timeout (scenario 2). It predates the journal: its controller wrote a
 `SingleLatest` phase record, `ctl.phase`, and `sys.mode`, `sys.state` and
 `cam.cfg` were derived from it:
 
@@ -1020,24 +1025,24 @@ and glitch-check code (core built without default features and the
 Embassy adapter checked on the host), allocation per shared read, and
 joins whose glitch warning would become an error.
 
-**The fourth prototype** moved the example to the entry ring of §3.3, on
-the same branch (`9206d14` to `0e99fa2`), and added `OnLag` and
+**The fourth prototype** moved the example to the journal of §3.3, on
+the same branch (`9206d14` to `ab8db49`), and added `OnLag` and
 subscription at `build()` to core. The reference shape of §7 is its code:
 
 | Claim | Evidence |
 | --- | --- |
 | Stages subscribed too late | An entry written right after the runner started: on the third prototype's core, the command derived from it never arrived (`abort lost: Elapsed`); with subscription at `build()` it arrived. In the example, the `cam.cmd` tap missed the first `Configure` the same way until taps subscribed at build |
 | Commands from the ring are never skipped | 30 × (`Aborting(job)`, `Idle`) written back to back: all 30 abort commands arrived, in order. A `SingleLatest` projection of the same entries saw 1 of 60 entries and 0 of 30 aborts |
-| `OnLag::Stop` | 20 entries into an entry ring of 4 before the run: with `Stop` the command transform reported `LaggedStop` and wrote nothing more; with `Skip` it went on and wrote the next command |
+| `OnLag::Stop` | 20 entries into a journal of 4 before the run: with `Stop` the command transform reported `LaggedStop` and wrote nothing more; with `Skip` it went on and wrote the next command |
 | Every command reaches a busy device, in order | Scenario 2: `Configure` 0, 1 and 2, then `Reset`, all reached the camera, which was busy when each was written, through the `cam.cmd` ring |
 | One public state record is enough | `ctl.phase` and `sys.mode` had no stage reading them and were removed; `SysState` became `Preparing`, `Ready(cfg)` or `Fault`. Both scenarios behaved as before |
-| The glitch check still applies | A stage reading `sys.state` and `sys.mode`, both derived from `ctl.entered`, failed `build()` with the message of §2.5 |
+| The glitch check still applies | A stage reading `sys.state` and `sys.mode`, both derived from `ctl.journal`, failed `build()` with the message of §2.5 |
 | Same behavior | Scenario 1 reached `Ready` at about 343 ms and acquired at 1200 µs; scenario 2 ignored both stale acknowledgements, faulted at about 902 ms and reset the camera at about 1054 ms |
 | No regressions | The tests of core, the Tokio adapter, sync, persistence, the std connectors and the examples passed; clippy with `-D warnings` and core without default features were clean. Two connector doctests that need features the test run did not enable failed; the MQTT one fails without the change too |
 
 Unverified in the fourth prototype: cross-compilation of the `OnLag` and
 subscription changes, the subscriber slots taps take at build on
-Embassy, restore from an entry ring (§5.2), and entries crossing to
+Embassy, restore from a journal (§5.2), and entries crossing to
 another instance (§4).
 
 ## 9. Phase 2 (after phase 1 lands)
@@ -1046,21 +1051,21 @@ Phase 2 starts once §6.2 is implemented and the reference shape of §7
 runs against it. Candidates, none committed:
 
 - **The controller as a stage.** A stage with a timeout (`.timeout()`)
-  that writes the entries, so the controller is declared on `ctl.entered`
+  that writes the entries, so the controller is declared on `ctl.journal`
   like every other stage, and the graph and the glitch check cover it
   too.
 - **`aimdb-flow` crate.** The three parts of §1 as a package: a `Policy`
   trait (`next`, `timeout`, `state_of`, the commands of an entry), a `run`
   function that owns the entry loop of §3.3 (step counter, one entry per
   phase, one deadline per entry, cancel on exit), and a helper that
-  declares the entry ring and its derivations. Kept out of core because
+  declares the journal and its derivations. Kept out of core because
   it encodes one orchestration style. Adopt it only if a real application
   (the camera system is the first candidate) shows the loop or the
   derivations being rewritten or gotten wrong.
 - **Health of derived stages.** A transform stopped by `OnLag::Stop`
   publishes that in a record the controller reads, so it can enter
   `Fault` (§6.5).
-- **Several instances** (§4): gaps in a linked entry ring detected by
+- **Several instances** (§4): gaps in a linked journal detected by
   `step` and handled like lag, and exported states that name the entry
   they reflect.
 - **Link gaps reported as lag.** An inbound link that detects a gap
