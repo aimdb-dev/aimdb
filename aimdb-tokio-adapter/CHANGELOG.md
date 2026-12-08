@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Mailbox readers take part in Tokio's cooperative budget**, like ring and
+  SingleLatest readers. Once the task's budget is spent, `poll_recv` returns
+  `Pending` (with a wake) and keeps the value, so a task polling several
+  readers in a fixed order keeps its priority, and an always-ready mailbox
+  loop yields. `try_recv` is unchanged (#559).
+
 ### Changed (breaking)
 
 - **No longer forces Tokio's multi-thread scheduler.** The `tokio`
