@@ -6,12 +6,14 @@ use core::fmt;
 
 /// Buffer configuration for a record type
 ///
-/// Selects buffering strategy: SPMC Ring (backlog), SingleLatest (state sync), or Mailbox (commands).
+/// Selects buffering strategy: SPMC Ring (backlog), SingleLatest (state sync), or
+/// Mailbox (latest-wins work for one of several readers).
 ///
 /// # Quick Selection Guide
 /// - **High-frequency data (>10 Hz)**: `SpmcRing` with tuned capacity
+/// - **Commands and events that must all arrive**: `SpmcRing` (lag is reported)
 /// - **State/config updates**: `SingleLatest` (only latest matters)
-/// - **Commands/one-shot events**: `Mailbox`
+/// - **Latest-wins work for one of several workers**: `Mailbox`
 ///
 /// # Examples
 /// ```rust
@@ -19,7 +21,8 @@ use core::fmt;
 ///
 /// let telemetry = BufferCfg::SpmcRing { capacity: 2048 };  // High-freq data
 /// let config = BufferCfg::SingleLatest;                     // State sync
-/// let commands = BufferCfg::Mailbox;                        // Commands
+/// let commands = BufferCfg::SpmcRing { capacity: 8 };      // Commands
+/// let gpu_jobs = BufferCfg::Mailbox;                        // Latest-wins work
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -54,8 +57,10 @@ pub enum BufferCfg {
     /// Single-slot mailbox with overwrite
     ///
     /// New value overwrites old if not consumed: delivery is at-most-once
-    /// per value — an unconsumed value is lost on overwrite. Use for
-    /// commands where the latest command wins.
+    /// per value — an unconsumed value is lost on overwrite, and no lag is
+    /// reported. Use for work where only the newest item matters, such as
+    /// frames handed to one of several workers. Not for commands that must
+    /// all arrive: use `SpmcRing` for those.
     ///
     /// With multiple subscribers, consumption is competitive: each value is
     /// taken by exactly one subscriber, nondeterministically. Unlike

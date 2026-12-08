@@ -380,9 +380,11 @@ Consumed since design 039, works no_std. Stretch (recorded, not in scope): auto-
 Added by design 064 §2.2, §2.5 and §6.2; the specification lives there.
 In this design's terms:
 
-- **Promise:** values of the type are current state (a mode, the state
+- **Promise:** values of the type are current state (for example a
+  system state derived from a controller's entries, carrying the values
   that must agree with it), meant to be read by other stages, not
-  consumed as events. `pub trait Shareable: SchemaType {}` with
+  consumed as events. Design 064 §4 proposes it as the export contract
+  between instances as well. `pub trait Shareable: SchemaType {}` with
   `#[diagnostic::on_unimplemented]`, behind the `shareable` feature.
 - **Verb:** `ShareableExt::shared(key)` on `TransformBuilder` and
   `JoinBuilder`. Like the `Linkable` verbs, it exists only for a key that
