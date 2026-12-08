@@ -41,11 +41,12 @@ AimDB makes that layer explicit, typed and versioned.
 | **Stable** | Every record has a typed contract. Producers and consumers can't disagree about the shape of the data. | `SchemaType`, compile-time checks |
 | **Evolvable** | Old and new nodes run side by side. The hub upgrades v1 payloads to v2 on arrival and can downgrade for older peers. | `migration_chain!`, works `no_std` |
 | **Centrally managed** | One shared contracts crate defines every record, key and link. The same CLI or AI client inspects and manages any node, from the cloud hub to an MCU on a serial port. | `RecordKey`, `aimdb` CLI, MCP server |
+| **Coordinated** | Tasks gate their work on a shared system state without polling or hidden globals. One orchestrator writes it, every stage reads it, and `build()` rejects reads that could disagree. | `Shareable`, `.shared()`, `WaitSet` |
 | **Testable before hardware** | Each contract can generate realistic data for itself, so you can build the hub and dashboard before a single board ships. Dev-only: CI proves release builds contain none of it. | `Simulatable`, `.simulate()` |
 
-[![AimDB live demo](assets/demo.gif)](https://aimdb.dev/demo)
+[![AimDB live demo: a reading sent as old firmware power_reading @1 is upgraded to @2 by the hub and admitted](assets/demo.gif)](https://aimdb.dev/demo)
 
-> **[Try it in a minute](https://aimdb.dev/demo):** send a reading from your phone, watch the hub migrate it, then switch the simulated fleet off and see only your device.
+> **Does your hub still read sensors on older firmware? [Check it in a minute](https://aimdb.dev/demo):** switch the simulated fleet off, send a reading as firmware `@1` from your phone or the page, and watch the hub upgrade it to `@2` and admit it. Send as `@3` and it is rejected, not guessed.
 
 ## See it in three steps
 
@@ -66,7 +67,7 @@ impl SchemaType for TemperatureV2 {
 }
 
 #[derive(RecordKey, Clone, Copy, PartialEq, Eq, Debug)]
-#[key_prefix = "temp."]
+#[record_key(contract = TemperatureV2, prefix = "temp.")]
 pub enum TempKey {
     #[key = "alpha"]
     #[link_address = "mqtt://sensors/alpha/temperature"]
@@ -121,6 +122,45 @@ aimdb --connect serial:///dev/ttyACM0?baud=115200 record list
 ```
 
 Or point an AI client at the built-in [MCP server](tools/aimdb-mcp/) (also [listed on Glama](https://glama.ai/mcp/servers/aimdb-dev/aimdb)) and ask: *"What is the current temperature at station alpha?"*
+
+## Coordinate tasks with a shared state
+
+A dosing pump must be primed before it doses. An orchestrator primes it and retries on timeout. The system state is an ordinary record, and the dose task reads it without being triggered by it:
+
+```rust,ignore
+// The public state: one writer, one current value, readable by other stages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Shareable)]
+enum SysState { Priming, Ready, Fault }
+impl SchemaType for SysState { const NAME: &'static str = "sys_state"; }
+
+const SYS_STATE: Key<SysState> = Key::new("sys.state");
+
+b.configure(SYS_STATE, |r| {
+    r.buffer(BufferCfg::SingleLatest)
+        .single_writer()
+        .transform(CTL_CMD, |t| t.map(|c| Some(state_of(c.phase))));
+});
+
+// Triggered by dose requests only. A rejection is a reply, not a dropped request.
+b.configure(DOSE_RESULT, |r| {
+    r.buffer(RING).transform(DOSE_REQUEST, |t| {
+        t.shared(SYS_STATE).map(|req, state| {
+            Some(match admit(state.latest().map(|s| s.value)) {
+                Ok(()) => DoseResult::Dosed { id: req.id, ml: req.ml },
+                Err(reason) => DoseResult::Rejected { id: req.id, reason },
+            })
+        })
+    });
+});
+```
+
+`build()` fails unless the shared record exists, is `SingleLatest` and has a single writer. It also fails when a stage reads two records derived from the same command, which could come from different writes (read skew). The orchestrator waits for the pump's reply or its deadline with `WaitSet` and `Deadline`, and its policy is pure functions you test without a runtime. It all builds for `no_std` with `alloc`, from Cortex-M to WASM.
+
+```bash
+cargo run -p hello-orchestration
+```
+
+→ [`hello-orchestration`](examples/hello-orchestration) · [Design 064](docs/design/064-aimdb-orchestration.md)
 
 ## Use it from your language
 
