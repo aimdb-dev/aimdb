@@ -2,16 +2,16 @@
 
 **Status:** 📝 Proposed (phase 1). Prototype findings, December 2026.
 
-**Implementation baseline:** `main` at `973240e`, with the §6.1
-prerequisites merged. `WaitSet`, `Waited`, `Deadline`, the `Shareable`
-contract with `.shared()`, the glitch check, `OnLag` and subscription at
-`build()` are proposed APIs (§6.2); everything else used here already
-exists. The first two prototypes of §8 ran at `ec6e94b`, before the
+**Implementation baseline:** `main` at `e8de5aa`, with the §6.1
+prerequisites and two §6.2 items merged: subscription at `build()` (#567)
+and `OnLag` (#569). `WaitSet`, `Waited`, `Deadline`, the `Shareable`
+contract with `.shared()` and the glitch check are proposed APIs (§6.2);
+everything else used here already exists. The first two prototypes of §8 ran at `ec6e94b`, before the
 prerequisites; the third and fourth ran on the throwaway branch
 `prototype/064-waitset`, at `4c0667c` and `ab8db49`.
 
-**Prerequisites:** #549, #530, #550, #551 and #529 (§6.1) are
-implemented. #559 (§6.1) is open.
+**Prerequisites:** #549, #530, #550, #551, #529 and #559 (§6.1) are
+implemented.
 
 **Goal:** An application can make its tasks behave according to a system
 state, and can sequence work (configure, wait, request, retry, abort) in
@@ -623,12 +623,13 @@ orchestration. None of them encodes modes, phases or policy.
 | Single writer | Registrar `.single_writer()` | Build fails if the record has more than one writer among `.source()`, transform output, inbound link and remote write access. `AimDb::producer` on such a record fails if any writer exists or a producer was already handed out. | "One writer" as a code-review rule | #550 (after #530) |
 | One declaration per key | none (build check) | A second `configure` of a key fails `build()` with `key already declared; declare each record once`, even with the same type and buffer configuration, and its closure does not run (063 §5.5). One declaration owns the record's type, buffer and writers (§3.4). | Declaration order silently deciding the buffer | #551 (PR #555) |
 | Linked `value` field | none (fix) | The AimX server takes a `write` payload as the record itself and never unwraps it (design 047), so a type with a field named `value` arrives unchanged. | Wrapping or renaming fields by hand | #529 (PR #522) |
-| Mailbox in Tokio's budget | none (fix; prototyped, §8) | The Tokio `Mailbox` reader takes part in the task's cooperative budget, like the ring (`broadcast`) and `SingleLatest` (`watch`) readers: once the budget is spent it returns `Pending` and keeps its value. Without this, a `WaitSet` whose higher-priority ring is held back by the budget hands a lower-priority mailbox's value out first. | Ordering a `WaitSet` around the adapter | #559 (open) |
+| Mailbox in Tokio's budget | none (fix; prototyped, §8) | The Tokio `Mailbox` reader takes part in the task's cooperative budget, like the ring (`broadcast`) and `SingleLatest` (`watch`) readers: once the budget is spent it returns `Pending` and keeps its value. Without this, a `WaitSet` whose higher-priority ring is held back by the budget hands a lower-priority mailbox's value out first. | Ordering a `WaitSet` around the adapter | #559 (PR #566) |
 
 ### 6.2 Implemented in phase 1
 
 Also generic record behaviour; none of it encodes modes, phases or
-policy.
+policy. Subscription at build (#567) and the lag policy (#569) are
+merged; the rest is open.
 
 | Item | API | Behaviour | Replaces in user code |
 | --- | --- | --- | --- |
