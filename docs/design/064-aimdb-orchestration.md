@@ -125,14 +125,15 @@ pub fn admit(state: Option<SysState>) -> Result<CameraCfg, Rejected> {
 `admit` returns what the task works with, so a task cannot act in `Ready`
 with anything but the configuration in effect. A state-aware task is a
 transform of its trigger. It declares the state with `.shared(SYS_STATE)`
-and reads its current value when a trigger arrives (§6.2). The state never
+and receives a typed handle bound to that record at build. When a trigger
+arrives, the task reads the current value through that handle (§6.2). The state never
 triggers the task; only the trigger does:
 
 ```rust
 b.configure(RESULT, |r| {
     r.buffer(BufferCfg::SpmcRing { capacity: 16 })
-        .transform(TRIGGER, |t| t.shared(SYS_STATE).map(|trigger, shared| {
-            Some(match admit(shared.latest(SYS_STATE).map(|s| s.value)) {
+        .transform(TRIGGER, |t| t.shared(SYS_STATE).map(|trigger, state| {
+            Some(match admit(state.latest().map(|s| s.value)) {
                 Ok(cfg) => acquire(trigger, cfg),
                 Err(reason) => AcqResult::Rejected { id: trigger.id, reason },
             })
@@ -633,15 +634,22 @@ policy.
 | Item | API | Behaviour | Replaces in user code |
 | --- | --- | --- | --- |
 | Input merge | `WaitSet<E>`: `new()`, `on(reader, map)`, `async wait(&mut Deadline) -> Waited<E>`; `enum Waited<E> { Event(E), Timeout, Closed }` | Polls the deadline first, then the inputs in registration order: an expired deadline returns `Timeout` even with inputs ready (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no deadline is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
-| Phase deadline | `Deadline::new(&RuntimeContext, Option<Duration>)`, `Deadline::none()`, `is_armed()` | Wraps `RuntimeContext::sleep`. Fires once, then behaves as unarmed. Dropping it cancels the timeout: it is never reported. On Wasm the underlying `setTimeout` still runs to its end; nothing polls it. | An `Option<BoxFuture>` polled by hand |
+| Phase deadline | `Deadline::new(&RuntimeContext, Option<Duration>)`, `Deadline::none()`, `is_armed()` | Uses `ctx.time().now()` for elapsed time and `ctx.time().sleep(duration)` to wake the waiter (§8). Fires once, then behaves as unarmed. Dropping it cancels the timeout: it is never reported. On Wasm the underlying `setTimeout` still runs to its end; nothing polls it. | An `Option<BoxFuture>` polled by hand |
 | Shareable contract | `pub trait Shareable: SchemaType {}` in `aimdb-data-contracts`, feature `shareable`, with `#[diagnostic::on_unimplemented]` | A marker: the type's values are meant to be read as current state by other stages. A contract, like `Linkable` or `Observable`: implementing it unlocks one verb, `.shared()` (041 §2). | Readable-by-anyone records with no declaration |
-| Shared read | `ShareableExt::shared(key)` on `TransformBuilder` and `JoinBuilder`; `Shared::latest(key) -> Option<Stamped<T>>`; `JoinEventRx::latest(key)` | `.shared(KEY)` compiles only for a key that declares its contract (`Key<T>`, `#[record_key(contract = T)]`) with `T: Shareable`. A shared record never triggers the stage. After `.shared()`, a single-input transform's `map` takes `(&I, &Shared)` and `on_value` takes `(&I, &mut S, &Shared)`; a join reads with `rx.latest(KEY)`. Shared records are resolved at `build()`. `latest` of a key the stage did not declare returns `None` and logs an error. Core holds the mechanism (`__shared`, hidden); only the contracts crate exposes the verb, so core never names a contract. | A join that caches the state from its own input; a spawned task with a `Consumer` |
+| Shared read | `ShareableExt::shared(key)` on `TransformBuilder` and `JoinBuilder`. The bound handle exposes `Shared<T>::latest() -> Option<Stamped<T>>`. | A declaration requires a contract key (`Key<T>` or `#[record_key(contract = T)]`) with `T: Shareable`. At build, resolve each declaration once, bind the typed handle and derive the graph edge from that binding. Only trigger inputs wake the stage. Core holds the binding mechanism and the contracts crate exposes the verb. | A join that caches the state from its own input, or a spawned task with a `Consumer` |
 | Shared-read checks | none (build check) | `build()` fails unless each shared record exists, has the type read, is `SingleLatest` and is `.single_writer()`: it has one current value and a known writer. | Reading a ring or a record anyone writes as "current state" |
 | Shared edges in the graph | `GraphNode::shared: Vec<String>`, `EdgeType::Shared` | Each shared read is an edge from the shared record to the reading stage's record. It is not part of the start order, so it cannot form a cycle. | Hidden dependencies |
 | Lag policy | `enum OnLag { Skip, Stop }` (default `Skip`); `TransformPipeline::on_lag(policy)` on single-input transforms | `Skip` reports lag and goes on with the oldest value still held: right for state, the next value corrects it. `Stop` reports `LaggedStop` as an error and ends the transform: right for device commands derived from a ring, where a lost command is a lost device command (§3.3). | A hand-written transform task that checks lag |
 | Subscription at build | none (fix) | Single-input transforms, join inputs and taps subscribe to their inputs inside `build()`, before any task runs, so a value written between `build()` and the stage's first poll is delivered. A tap's `Consumer` hands the reader taken at build to its first `subscribe()`. Before, they subscribed when their task first ran, and a command written right after start could be lost (§8). | Waiting for stages to start before writing |
 | `BufferCfg` documentation | none (docs) | The selection guide stops recommending `Mailbox` for commands and describes it as latest-wins work for one of several readers (§3.6). | |
 | Glitch check | `DependencyGraph::glitch_risks() -> Vec<GlitchRisk>`; `GlitchRisk { stage, reads, common, via_shared }` | For every stage, the lineage of each read (trigger inputs and shared records, following trigger and shared edges, including the record itself). Two reads whose lineages intersect are a risk (§2.5). `build()` turns a risk involving a shared read into an error naming the common ancestor; a join over trigger inputs alone is logged as a warning, since joins predate the check. Runs once at build, on every target. | Glitches found by debugging |
+
+With one shared declaration, the transform receives its handle as the final
+argument to `map` or `on_value` (§2.2). A join receives the handle alongside
+its trigger receiver and producer. With several declarations the callback
+receives a tuple of handles in declaration order. Each handle reads only its
+bound record. An empty `latest()` therefore means that record has yet to
+receive its first value. The callback has no keyed lookup.
 
 Naming: `WaitSet` follows the DDS and ROS 2 term for waiting on several
 conditions with a timeout. Unlike a DDS WaitSet, `wait` returns one
@@ -664,11 +672,13 @@ Tests:
 
 - Tokio integration tests for `WaitSet` and `Deadline` covering priority,
   skipping, lag, close, `Closed`, an expired deadline winning over a ready
-  input, deadline fire-once and cancel on drop.
+  input, deadline fire-once and cancel on drop. Include the paused-clock
+  boundary and the filtered burst spanning a yield from §8.
 - Tokio integration tests for `.shared()`: a shared record does not
   trigger and its newest value is read; the graph edge; the build
   errors for a missing, ring or multi-writer shared record and for a
-  glitch; `None` for an undeclared key; the single-input form.
+  glitch; `None` before the first write. Cover transforms and joins, including
+  two declared keys of the same type bound to distinct values and graph edges.
 - Graph unit tests for `glitch_risks`: siblings, a record with its own
   derivative, a trigger with a shared sibling, a diamond through an
   upstream shared read, the root alone, independent reads, and a join
@@ -679,7 +689,8 @@ Tests:
   skip; a device command transform lagging with `OnLag::Stop` stops, with
   `OnLag::Skip` goes on.
 - `compile_fail` doctests: `.shared()` with a non-`Shareable` contract,
-  and with a `Name<T>` key.
+  and with a `Name<T>` key. Attempting to pass an undeclared key to a
+  handle’s `latest()` must also fail to compile.
 - `WaitSet`, `Deadline` and the shared-read code also build for
   `thumbv8m.main-none-eabihf` and `wasm32-unknown-unknown`.
 
@@ -718,9 +729,6 @@ Tests:
 
 ### 6.5 Known limits
 
-- `latest(KEY)` for a key the stage did not declare compiles and returns
-  `None` at run time. A typed handle returned by `.shared()` would catch
-  it at compile time, at the cost of a less fluent builder.
 - `.shared()` exists on transforms and joins, not on `.source()` or
   `.tap()`.
 - The graph sees only declared stages. A spawned task, the controller
@@ -890,9 +898,9 @@ re-enter `Fault`.)
 
 ```rust
 /// Transform of `acq.trigger` into `acq.result`; reads `sys.state` (§2.2).
-fn acquire(trigger: &AcqTrigger, shared: &Shared) -> Option<AcqResult> {
+fn acquire(trigger: &AcqTrigger, state: &Shared<SysState>) -> Option<AcqResult> {
     let id = trigger.id;
-    Some(match admit(shared.latest(SYS_STATE).map(|s| s.value)) {
+    Some(match admit(state.latest().map(|s| s.value)) {
         Ok(cfg) => AcqResult::Acquired { id, exposure_us: cfg.exposure_us },
         Err(reason) => AcqResult::Rejected { id, reason },
     })
@@ -1043,7 +1051,7 @@ joins whose glitch warning would become an error.
 
 **The fourth prototype** moved the example to the command ring of §3.3, on
 the same branch (`9206d14` to `ab8db49`), and added `OnLag` and
-subscription at `build()` to core. The reference shape of §7 is its code:
+subscription at `build()` to core. Section 7 follows its wiring and uses the proposed bound handle for shared reads:
 
 | Claim | Evidence |
 | --- | --- |
@@ -1060,6 +1068,30 @@ Unverified in the fourth prototype: cross-compilation of the `OnLag` and
 subscription changes, the subscriber slots taps take at build on
 Embassy, restore from a ring (§5.2), and commands crossing to
 another instance (§4).
+
+**An independent Tokio prototype** exercised the command ring with AimDB core
+and the Tokio adapter at `973240e`. Two findings concern the implementation
+of `wait`:
+
+- **Expiry at the poll boundary.** With time paused, the test queued the
+  matching acknowledgement on the final configuration attempt, then advanced
+  time to expiry before the controller ran. Polling the sleep first still
+  allowed the acknowledgement through. The solution records the start with
+  `ctx.time().now()`, arms one `ctx.time().sleep(duration)`, and checks elapsed
+  instance time before polling readers. With that check the final attempt
+  took the timeout and entered `Fault`. The sleep wakes an idle waiter.
+- **Cooperation while filtering.** The application chooses which values to
+  skip and sets input priority. When the mapper returns `None`, `WaitSet`
+  owns the loop that polls the reader again. The prototype bounded that loop:
+  after 32 consecutive skips in a poll it woke the task and returned `Pending`.
+  The next poll checked the deadline and started at the highest-priority input.
+  With 40 filtered replies followed by one accepted reply and a lower-priority
+  trigger already queued, the waiter delivered the reply and then the trigger.
+  The batch size was an implementation choice internal to the prototype.
+
+The shared-read experiment used a typed consumer and a separately supplied
+graph. Binding the handle and the edge together in the builder (§6.2) is the
+proposed follow-up. The prototype did not exercise that builder API.
 
 ## 9. Phase 2 (after phase 1 lands)
 
@@ -1094,7 +1126,5 @@ runs against it. Candidates, none committed:
   hand-made heartbeat (§4).
 - **Glitch check for joins as an error**, once existing joins over
   siblings are migrated (§6.2).
-- **A typed shared handle**, so reading an undeclared key fails to compile
-  (§6.5).
 - Deferred with the framework: a controller test harness, state views in
   Architect, and reusable sub-sequences.
