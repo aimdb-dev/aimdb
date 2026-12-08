@@ -393,6 +393,7 @@ version = "0.8.0"
 dependencies = [
  "aimdb-client",
  "aimdb-core",
+ "aimdb-data-contracts",
  "aimdb-uds-connector",
  "embedded-io-async 0.7.0",
  "futures",
@@ -2721,6 +2722,16 @@ name = "hello-mailbox-async"
 version = "3.0.0"
 dependencies = [
  "aimdb-core",
+ "aimdb-tokio-adapter",
+ "tokio",
+]
+
+[[package]]
+name = "hello-orchestration"
+version = "3.0.0"
+dependencies = [
+ "aimdb-core",
+ "aimdb-data-contracts",
  "aimdb-tokio-adapter",
  "tokio",
 ]

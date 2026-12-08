@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `OnLag` and `TransformPipeline::on_lag(policy)` for single-input transforms (#565). `OnLag::Skip`, the default and the behavior so far, reports lag and goes on with the oldest value still held. `OnLag::Stop` reports a `LaggedStop` error and ends the transform on its first lag, for transforms deriving commands where a lost value is a lost command. Each transform's policy applies to its own reader only.
+- `WaitSet`, `Waited` and `Deadline` (design 064 §3.5): wait on several `Reader`s and one timeout at once. Inputs are handled in the order they were added and nothing is taken from inputs not chosen. An expired deadline wins over ready inputs, and `Waited::Closed` reports that every input closed with no deadline armed. Runtime-neutral, `no_std` + `alloc`.
+- `.shared()` reads (design 064 §2.2): a transform or join reads another record's current value through a `Shared<T>` handle bound during `build()`, without being triggered by it. The declaring verb is `ShareableExt::shared` in `aimdb-data-contracts`. `build()` fails unless the record read exists, holds that type, has a `SingleLatest` buffer and is `.single_writer()`. The dependency graph shows each read as a `Shared` edge, outside the start order.
+- Read-skew check (design 064 §2.5): `DependencyGraph::read_skew_risks()` finds stages that read two records derived from a common record, which can come from different writes of it. `build()` fails when a `.shared()` read is involved and logs a warning for a join over trigger inputs alone. The buffer docs no longer recommend `Mailbox` for commands: commands that must all arrive belong on an SPMC ring.
+
+### Breaking — graph metadata
+
+- `GraphNode` gains `shared: Vec<String>` and `EdgeType` gains `Shared` (design 064). Code that builds a `GraphNode` or matches `EdgeType` exhaustively must add them.
 
 ### Fixed
 

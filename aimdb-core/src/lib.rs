@@ -131,6 +131,7 @@ pub mod transform;
 pub mod transport;
 pub mod typed_api;
 pub mod typed_record;
+pub mod wait;
 
 // Public API exports
 pub use context::RuntimeContext;
@@ -162,6 +163,7 @@ pub use typed_api::{
 #[cfg(feature = "remote")]
 pub use typed_record::JsonRecordAccess;
 pub use typed_record::{AnyRecord, AnyRecordExt, TypedRecord};
+pub use wait::{Deadline, WaitSet, Waited};
 
 // JSON codec (feature `remote`, no_std + alloc compatible)
 #[cfg(feature = "remote")]
@@ -220,8 +222,8 @@ pub use record_id::{
 };
 
 // Graph exports (dependency graph for record topology)
-pub use graph::{DependencyGraph, EdgeType, GraphEdge, GraphNode, RecordOrigin};
+pub use graph::{DependencyGraph, EdgeType, GraphEdge, GraphNode, ReadSkewRisk, RecordOrigin};
 
 // Transform API exports
 pub use transform::{JoinBuilder, JoinEventRx, JoinPipeline, JoinTrigger};
-pub use transform::{OnLag, TransformBuilder, TransformPipeline};
+pub use transform::{OnLag, Shared, TransformBuilder, TransformPipeline};

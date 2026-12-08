@@ -82,6 +82,8 @@ aimdb-client = { path = "../aimdb-client" }
 aimdb-uds-connector = { path = "../aimdb-uds-connector" }
 serde = { workspace = true, features = ["derive", "std"] }
 serde_json = { workspace = true, features = ["std"] }
+# `Shareable` and `.shared()` for the shared-read tests.
+aimdb-data-contracts = { path = "../aimdb-data-contracts", features = ["shareable"] }
 
 # `aimdb-core`'s log macros carry a `#[cfg(feature = "defmt")]` arm that
 # expands here; this crate never builds with defmt, so it only names it.

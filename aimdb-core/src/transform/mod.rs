@@ -20,10 +20,17 @@ use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use crate::typed_record::BoxFuture;
 
 pub mod join;
+mod shared;
 pub mod single;
 
+pub use shared::{PushShared, Shared};
+pub(crate) use shared::{SharedDecl, SharedDecls};
+
 // Public re-exports
-pub use single::{StatefulTransformBuilder, TransformBuilder, TransformPipeline};
+pub use single::{
+    SharedStatefulTransformBuilder, SharedTransformBuilder, StatefulTransformBuilder,
+    TransformBuilder, TransformPipeline,
+};
 
 /// What a single-input transform does when its reader reports lag.
 ///
@@ -45,7 +52,7 @@ pub enum OnLag {
 
 #[cfg(feature = "observability")]
 use crate::{profiling::Clock, StageMetrics};
-pub use join::{JoinBuilder, JoinEventRx, JoinPipeline, JoinTrigger};
+pub use join::{JoinBuilder, JoinEventRx, JoinPipeline, JoinTrigger, SharedJoinBuilder};
 
 // ============================================================================
 // TransformDescriptor — stored per output record in TypedRecord
@@ -75,6 +82,11 @@ where
     /// Type each input is read as, parallel to `input_keys`. `build()` checks
     /// that every input record holds this type.
     pub input_types: Vec<(TypeId, &'static str)>,
+
+    /// Records read with `.shared()`, in declaration order. They never
+    /// trigger the stage; `build()` checks each and the dependency graph
+    /// shows each as a shared edge. `build_fn` binds their handles.
+    pub shared: Vec<SharedDecl>,
 
     /// Build the transform's futures.
     ///

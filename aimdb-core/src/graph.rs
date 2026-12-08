@@ -78,6 +78,10 @@ pub struct GraphNode {
     pub outbound_links: Vec<String>,
     /// The schema the record carries, if one was set
     pub schema: Option<SchemaInfo>,
+    /// Records this record's transform reads with `.shared()`, in
+    /// declaration order. They never trigger it and are not part of the
+    /// start order.
+    pub shared: Vec<String>,
 }
 
 // ============================================================================
@@ -102,11 +106,56 @@ pub struct GraphEdge {
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum EdgeType {
     Source,
-    Link { protocol: String },
+    Link {
+        protocol: String,
+    },
     Transform,
     TransformJoin,
-    Tap { index: usize },
-    LinkOut { protocol: String },
+    Tap {
+        index: usize,
+    },
+    LinkOut {
+        protocol: String,
+    },
+    /// A `.shared()` read: from the record read to the record whose
+    /// transform reads it. Not a trigger and not part of the start order.
+    Shared,
+}
+
+// ============================================================================
+// Read skew
+// ============================================================================
+
+/// A stage that reads two records derived from a common record; see
+/// [`DependencyGraph::read_skew_risks`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadSkewRisk {
+    /// The record whose transform or join reads both.
+    pub stage: String,
+    /// The two records it reads, in the order the stage declares them:
+    /// trigger inputs first, then `.shared()` reads.
+    pub reads: (String, String),
+    /// The records both derive from, in start order: the first is the
+    /// common root. It may be one of `reads`, when one derives from the
+    /// other.
+    pub common: Vec<String>,
+    /// Whether at least one of the two is a `.shared()` read. `build()`
+    /// rejects those; a join over trigger inputs alone is logged as a
+    /// warning.
+    pub via_shared: bool,
+}
+
+impl core::fmt::Display for ReadSkewRisk {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let (a, b) = &self.reads;
+        let root = &self.common[0];
+        write!(
+            f,
+            "reads '{a}' and '{b}', both derived from '{root}': they can come from \
+             different writes of '{root}' (read skew). Read one record that holds \
+             both values, derived from '{root}'"
+        )
+    }
 }
 
 // ============================================================================
@@ -315,6 +364,15 @@ impl DependencyGraph {
                     }
                 }
 
+                // One edge per `.shared()` read, from the record read
+                for shared in &info.shared {
+                    edges.push(GraphEdge {
+                        from: Some(shared.clone()),
+                        to: Some(info.key.clone()),
+                        edge_type: EdgeType::Shared,
+                    });
+                }
+
                 // One edge per outbound link, named by its scheme
                 for address in &info.outbound_links {
                     let protocol = address.split_once("://").map_or("", |(scheme, _)| scheme);
@@ -345,6 +403,89 @@ impl DependencyGraph {
             edges,
             topo_order,
         })
+    }
+
+    /// Stages that read two records derived from a common record: a read
+    /// skew risk (design 064 §2.5).
+    ///
+    /// A stage reads its trigger inputs and its `.shared()` records. When two
+    /// of them derive from the same record, or one derives from the other,
+    /// their transforms run independently, so the stage can see one updated
+    /// from a new write of that record and the other still from an old one:
+    /// a combination that never existed. Which it sees depends on task
+    /// timing, so tests rarely catch it. The shape is visible here before
+    /// anything runs.
+    ///
+    /// Derivation follows trigger and `.shared()` edges alike: a value
+    /// computed with a shared read depends on it.
+    pub fn read_skew_risks(&self) -> Vec<ReadSkewRisk> {
+        let by_key: hashbrown::HashMap<&str, &GraphNode> =
+            self.nodes.iter().map(|n| (n.key.as_str(), n)).collect();
+        // What a record is computed from.
+        let parents = |key: &str| -> Vec<&str> {
+            let Some(node) = by_key.get(key) else {
+                return Vec::new();
+            };
+            let mut parents: Vec<&str> = match &node.origin {
+                RecordOrigin::Transform { input } => alloc::vec![input.as_str()],
+                RecordOrigin::TransformJoin { inputs } => {
+                    inputs.iter().map(String::as_str).collect()
+                }
+                _ => Vec::new(),
+            };
+            parents.extend(node.shared.iter().map(String::as_str));
+            parents
+        };
+        // The record itself and everything it derives from.
+        let lineage = |key: &str| -> hashbrown::HashSet<String> {
+            let mut seen = hashbrown::HashSet::new();
+            let mut stack = alloc::vec![key.to_string()];
+            while let Some(k) = stack.pop() {
+                let next = parents(&k);
+                if seen.insert(k) {
+                    stack.extend(next.into_iter().map(String::from));
+                }
+            }
+            seen
+        };
+        let start_position = |key: &String| self.topo_order.iter().position(|t| t == key);
+
+        let mut risks = Vec::new();
+        for node in &self.nodes {
+            let triggers: Vec<&String> = match &node.origin {
+                RecordOrigin::Transform { input } => alloc::vec![input],
+                RecordOrigin::TransformJoin { inputs } => inputs.iter().collect(),
+                _ => continue,
+            };
+            let reads: Vec<(&String, bool)> = triggers
+                .into_iter()
+                .map(|k| (k, false))
+                .chain(node.shared.iter().map(|k| (k, true)))
+                .collect();
+            // One read has nothing to disagree with; skip its ancestry walk,
+            // so a chain of single-input transforms stays linear.
+            if reads.len() < 2 {
+                continue;
+            }
+            let lineages: Vec<_> = reads.iter().map(|(k, _)| lineage(k)).collect();
+            for i in 0..reads.len() {
+                for j in i + 1..reads.len() {
+                    let mut common: Vec<String> =
+                        lineages[i].intersection(&lineages[j]).cloned().collect();
+                    if common.is_empty() {
+                        continue;
+                    }
+                    common.sort_by_key(start_position);
+                    risks.push(ReadSkewRisk {
+                        stage: node.key.clone(),
+                        reads: (reads[i].0.clone(), reads[j].0.clone()),
+                        common,
+                        via_shared: reads[i].1 || reads[j].1,
+                    });
+                }
+            }
+        }
+        risks
     }
 
     /// Get a node by key
@@ -383,6 +524,7 @@ mod tests {
             has_outbound_link: false,
             outbound_links: Vec::new(),
             schema: None,
+            shared: Vec::new(),
         }
     }
 
@@ -520,5 +662,187 @@ mod tests {
             })
             .collect();
         assert_eq!(protocols, ["mqtt", "knx"]);
+    }
+
+    /// One shared edge per `.shared()` read, from the record read; shared
+    /// reads add no start-order dependency, so reading downstream state is
+    /// not a cycle.
+    #[test]
+    fn shared_edges_are_not_in_the_start_order() {
+        let mut level = node(
+            "level",
+            RecordOrigin::Transform {
+                input: "tick".to_string(),
+            },
+        );
+        level.shared = vec!["mode".to_string()];
+        let nodes = vec![
+            node(
+                "mode",
+                RecordOrigin::Transform {
+                    input: "level".to_string(),
+                },
+            ),
+            level,
+            node("tick", RecordOrigin::Source),
+        ];
+        let graph = DependencyGraph::build_and_validate(nodes).unwrap();
+        assert_eq!(graph.topo_order(), ["tick", "level", "mode"]);
+        let shared: Vec<_> = graph
+            .edges()
+            .iter()
+            .filter(|e| matches!(e.edge_type, EdgeType::Shared))
+            .map(|e| (e.from.as_deref(), e.to.as_deref()))
+            .collect();
+        assert_eq!(shared, [(Some("mode"), Some("level"))]);
+    }
+
+    // ------------------------------------------------------------------
+    // Read skew
+    // ------------------------------------------------------------------
+
+    fn transform(key: &str, input: &str, shared: &[&str]) -> GraphNode {
+        let mut n = node(
+            key,
+            RecordOrigin::Transform {
+                input: input.to_string(),
+            },
+        );
+        n.shared = shared.iter().map(|s| s.to_string()).collect();
+        n
+    }
+
+    fn join(key: &str, inputs: &[&str]) -> GraphNode {
+        node(
+            key,
+            RecordOrigin::TransformJoin {
+                inputs: inputs.iter().map(|s| s.to_string()).collect(),
+            },
+        )
+    }
+
+    fn risks(nodes: Vec<GraphNode>) -> Vec<ReadSkewRisk> {
+        DependencyGraph::build_and_validate(nodes)
+            .unwrap()
+            .read_skew_risks()
+    }
+
+    /// Two siblings of one root, both read with `.shared()`.
+    #[test]
+    fn two_shared_siblings_of_one_root_are_a_risk() {
+        let r = risks(vec![
+            node("phase", RecordOrigin::Passive),
+            transform("mode", "phase", &[]),
+            transform("cfg", "phase", &[]),
+            node("trigger", RecordOrigin::Source),
+            transform("result", "trigger", &["mode", "cfg"]),
+        ]);
+        assert_eq!(
+            r,
+            [ReadSkewRisk {
+                stage: "result".into(),
+                reads: ("mode".into(), "cfg".into()),
+                common: vec!["phase".into()],
+                via_shared: true,
+            }]
+        );
+        assert_eq!(
+            r[0].to_string(),
+            "reads 'mode' and 'cfg', both derived from 'phase': they can come from \
+             different writes of 'phase' (read skew). Read one record that holds both \
+             values, derived from 'phase'"
+        );
+    }
+
+    /// A record and one derived from it: the derived one can lag behind.
+    #[test]
+    fn a_record_and_its_own_derivative_are_a_risk() {
+        let r = risks(vec![
+            node("phase", RecordOrigin::Passive),
+            transform("mode", "phase", &[]),
+            node("trigger", RecordOrigin::Source),
+            transform("result", "trigger", &["phase", "mode"]),
+        ]);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert_eq!(r[0].common, ["phase"]);
+    }
+
+    /// The trigger itself can share a root with a shared read.
+    #[test]
+    fn a_trigger_and_a_shared_sibling_are_a_risk() {
+        let r = risks(vec![
+            node("phase", RecordOrigin::Passive),
+            transform("mode", "phase", &[]),
+            transform("cfg", "phase", &[]),
+            transform("result", "cfg", &["mode"]),
+        ]);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert_eq!(r[0].reads, ("cfg".into(), "mode".into()));
+        assert!(r[0].via_shared);
+    }
+
+    /// Derivation follows shared reads too: `b` is computed with `root`.
+    #[test]
+    fn a_diamond_through_an_upstream_shared_read_is_a_risk() {
+        let r = risks(vec![
+            node("root", RecordOrigin::Passive),
+            node("tick", RecordOrigin::Source),
+            transform("a", "root", &[]),
+            transform("b", "tick", &["root"]),
+            node("trigger", RecordOrigin::Source),
+            transform("result", "trigger", &["a", "b"]),
+        ]);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert_eq!(r[0].reads, ("a".into(), "b".into()));
+        assert_eq!(r[0].common, ["root"]);
+    }
+
+    /// A stage reading state derived from its own output: the state and the
+    /// trigger share the trigger's lineage.
+    #[test]
+    fn reading_state_derived_from_its_own_output_is_a_risk() {
+        let r = risks(vec![
+            node("tick", RecordOrigin::Source),
+            transform("level", "tick", &["mode"]),
+            transform("mode", "level", &[]),
+        ]);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert_eq!(r[0].reads, ("tick".into(), "mode".into()));
+        assert_eq!(r[0].common, ["tick"]);
+    }
+
+    #[test]
+    fn reading_the_root_alone_is_not_a_risk() {
+        let r = risks(vec![
+            node("phase", RecordOrigin::Passive),
+            transform("mode", "phase", &[]),
+            node("trigger", RecordOrigin::Source),
+            transform("result", "trigger", &["phase"]),
+        ]);
+        assert!(r.is_empty(), "{r:?}");
+    }
+
+    #[test]
+    fn independent_reads_are_not_a_risk() {
+        let r = risks(vec![
+            node("mode", RecordOrigin::Passive),
+            node("cfg", RecordOrigin::Passive),
+            node("trigger", RecordOrigin::Source),
+            transform("result", "trigger", &["mode", "cfg"]),
+        ]);
+        assert!(r.is_empty(), "{r:?}");
+    }
+
+    /// A join over two siblings: the same risk, without a shared read.
+    #[test]
+    fn a_join_over_siblings_is_a_risk_without_shared() {
+        let r = risks(vec![
+            node("phase", RecordOrigin::Passive),
+            transform("mode", "phase", &[]),
+            transform("cfg", "phase", &[]),
+            join("result", &["mode", "cfg"]),
+        ]);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert!(!r[0].via_shared);
     }
 }

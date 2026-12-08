@@ -1,17 +1,20 @@
 # 064 — Orchestration with AimDB records
 
-**Status:** 📝 Proposed (phase 1). Prototype findings, December 2026.
+**Status:** ✅ Implemented (phase 1). Future work in §9.
 
-**Implementation baseline:** `main` at `973240e`, with the §6.1
-prerequisites merged. `WaitSet`, `Waited`, `Deadline`, the `Shareable`
-contract with `.shared()`, the glitch check, `OnLag` and subscription at
-`build()` are proposed APIs (§6.2); everything else used here already
-exists. The first two prototypes of §8 ran at `ec6e94b`, before the
-prerequisites; the third and fourth ran on the throwaway branch
-`prototype/064-waitset`, at `4c0667c` and `ab8db49`.
+**Implementation:** the §6.1 prerequisites, then the §6.2 items:
+subscription at `build()` (#567), `OnLag` (#569), `WaitSet`, `Waited` and
+`Deadline` (#570), the `Shareable` contract with `.shared()` (#571) and
+`#[derive(Shareable)]` with `examples/hello-orchestration` (#572), and the
+read-skew check. The check was called the glitch check in earlier versions
+of this design and in the prototypes.
 
-**Prerequisites:** #549, #530, #550, #551 and #529 (§6.1) are
-implemented. #559 (§6.1) is open.
+**Prototypes:** findings from December 2026 (§8). The first two ran at
+`ec6e94b`, before the prerequisites; the third and fourth ran on the
+throwaway branch `prototype/064-waitset`, at `4c0667c` and `ab8db49`.
+
+**Prerequisites:** #549, #530, #550, #551, #529 and #559 (§6.1) are
+implemented.
 
 **Goal:** An application can make its tasks behave according to a system
 state, and can sequence work (configure, wait, request, retry, abort) in
@@ -194,7 +197,7 @@ trigger are handled differently:
     the controller enters a phase that issues an explicit abort. It never
     relies on the task inferring that from the state.
 
-### 2.5 Values that must agree: no glitches
+### 2.5 Values that must agree: no read skew
 
 Records derived from the same record are **siblings**: `sys.state` and
 `cam.cmd` are both transforms of `ctl.cmd`. Their transforms run
@@ -202,8 +205,8 @@ independently, so the siblings of one command are written in any order.
 A stage that reads two of them can see one command's value of the first
 with another command's value of the second, a combination that never
 existed.
-It happens only with some timings, so it does not reproduce in tests: a
-**glitch**.
+It happens only with some timings, so it does not reproduce in tests.
+Databases call this **read skew**: two reads that see different writes.
 
 - **Values that must agree are one record.** `sys.state` holds the state
   and the configuration in effect, both computed from one phase value by
@@ -214,17 +217,16 @@ It happens only with some timings, so it does not reproduce in tests: a
 - **Reading the root also works** but makes it public: a stage triggered
   by `ctl.cmd` itself is consistent, and the controller's commands are
   no longer private (§1).
-- **`build()` rejects the glitch shape.** A stage whose reads (its trigger
+- **`build()` rejects read skew.** A stage whose reads (its trigger
   inputs and its `.shared()` records) have a common ancestor fails to
   build if a `.shared()` read is involved; a join over trigger inputs
-  alone is reported as a warning (§6.2). In the fourth prototype, a stage
-  reading `sys.state` and a separate `sys.mode` record failed with:
+  alone is reported as a warning (§6.2). A stage reading `sys.state` and
+  a separate `sys.mode` record fails with:
 
 ```text
 record 'acq.result': reads 'sys.state' and 'sys.mode', both derived from
-'ctl.cmd': it can see them from different writes of 'ctl.cmd' (a
-glitch). Read 'ctl.cmd' itself and derive both from it, or make
-'sys.state' and 'sys.mode' one record
+'ctl.cmd': they can come from different writes of 'ctl.cmd' (read skew).
+Read one record that holds both values, derived from 'ctl.cmd'
 ```
 
 The check prevents combinations that never existed. It does not make a
@@ -518,7 +520,7 @@ are open questions for a linked deployment (§9):
   commands, depending on the transport. The receiver uses `step` to detect
   a gap and ignore a duplicate, and must treat a gap as `OnLag::Stop`
   treats lag.
-- **The glitch check.** There is no common graph across instances, and the
+- **The read-skew check.** There is no common graph across instances, and the
   states of two instances never come from one write. Every exported state
   names the command it reflects (its `step`), and the coordinator decides
   only on states that reflect the same fleet command: a check at run time
@@ -623,12 +625,14 @@ orchestration. None of them encodes modes, phases or policy.
 | Single writer | Registrar `.single_writer()` | Build fails if the record has more than one writer among `.source()`, transform output, inbound link and remote write access. `AimDb::producer` on such a record fails if any writer exists or a producer was already handed out. | "One writer" as a code-review rule | #550 (after #530) |
 | One declaration per key | none (build check) | A second `configure` of a key fails `build()` with `key already declared; declare each record once`, even with the same type and buffer configuration, and its closure does not run (063 §5.5). One declaration owns the record's type, buffer and writers (§3.4). | Declaration order silently deciding the buffer | #551 (PR #555) |
 | Linked `value` field | none (fix) | The AimX server takes a `write` payload as the record itself and never unwraps it (design 047), so a type with a field named `value` arrives unchanged. | Wrapping or renaming fields by hand | #529 (PR #522) |
-| Mailbox in Tokio's budget | none (fix; prototyped, §8) | The Tokio `Mailbox` reader takes part in the task's cooperative budget, like the ring (`broadcast`) and `SingleLatest` (`watch`) readers: once the budget is spent it returns `Pending` and keeps its value. Without this, a `WaitSet` whose higher-priority ring is held back by the budget hands a lower-priority mailbox's value out first. | Ordering a `WaitSet` around the adapter | #559 (open) |
+| Mailbox in Tokio's budget | none (fix; prototyped, §8) | The Tokio `Mailbox` reader takes part in the task's cooperative budget, like the ring (`broadcast`) and `SingleLatest` (`watch`) readers: once the budget is spent it returns `Pending` and keeps its value. Without this, a `WaitSet` whose higher-priority ring is held back by the budget hands a lower-priority mailbox's value out first. | Ordering a `WaitSet` around the adapter | #559 (PR #566) |
 
 ### 6.2 Implemented in phase 1
 
 Also generic record behaviour; none of it encodes modes, phases or
-policy.
+policy. All of it is implemented: subscription at build (#567), the lag
+policy (#569), `WaitSet` and `Deadline` (#570), shared reads (#571) and the
+read-skew check.
 
 | Item | API | Behaviour | Replaces in user code |
 | --- | --- | --- | --- |
@@ -641,7 +645,7 @@ policy.
 | Lag policy | `enum OnLag { Skip, Stop }` (default `Skip`); `TransformPipeline::on_lag(policy)` on single-input transforms | `Skip` reports lag and goes on with the oldest value still held: right for state, the next value corrects it. `Stop` reports `LaggedStop` as an error and ends the transform: right for device commands derived from a ring, where a lost command is a lost device command (§3.3). | A hand-written transform task that checks lag |
 | Subscription at build | none (fix) | Single-input transforms, join inputs and taps subscribe to their inputs inside `build()`, before any task runs, so a value written between `build()` and the stage's first poll is delivered. A tap receives that `Reader<T>` instead of a `Consumer<T>`: on the read side the stage gets the endpoint, as a source gets its `Producer<T>`. Before, they subscribed when their task first ran, and a command written right after start could be lost (§8). | Waiting for stages to start before writing |
 | `BufferCfg` documentation | none (docs) | The selection guide stops recommending `Mailbox` for commands and describes it as latest-wins work for one of several readers (§3.6). | |
-| Glitch check | `DependencyGraph::glitch_risks() -> Vec<GlitchRisk>`; `GlitchRisk { stage, reads, common, via_shared }` | For every stage, the lineage of each read (trigger inputs and shared records, following trigger and shared edges, including the record itself). Two reads whose lineages intersect are a risk (§2.5). `build()` turns a risk involving a shared read into an error naming the common ancestor; a join over trigger inputs alone is logged as a warning, since joins predate the check. Runs once at build, on every target. | Glitches found by debugging |
+| Read-skew check | `DependencyGraph::read_skew_risks() -> Vec<ReadSkewRisk>`; `ReadSkewRisk { stage, reads, common, via_shared }` | For every stage, the lineage of each read (trigger inputs and shared records, following trigger and shared edges, including the record itself). Two reads whose lineages intersect are a risk (§2.5). `build()` turns a risk involving a shared read into an error naming the common ancestor; a join over trigger inputs alone is logged as a warning, since joins predate the check. Runs once at build, on every target. | Read skew found by debugging |
 
 With one shared declaration, the transform receives its handle as the final
 argument to `map` or `on_value` (§2.2). A join receives the handle alongside
@@ -675,10 +679,10 @@ Tests:
   boundary and the filtered burst spanning a yield from §8.
 - Tokio integration tests for `.shared()`: a shared record does not
   trigger and its newest value is read; the graph edge; the build
-  errors for a missing, ring or multi-writer shared record and for a
-  glitch; `None` before the first write. Cover transforms and joins, including
+  errors for a missing, ring or multi-writer shared record and for read
+  skew; `None` before the first write. Cover transforms and joins, including
   two declared keys of the same type bound to distinct values and graph edges.
-- Graph unit tests for `glitch_risks`: siblings, a record with its own
+- Graph unit tests for `read_skew_risks`: siblings, a record with its own
   derivative, a trigger with a shared sibling, a diamond through an
   upstream shared read, the root alone, independent reads, and a join
   (warning only).
@@ -714,7 +718,7 @@ Tests:
 | Alternative | Why not |
 | --- | --- |
 | State-aware task as a join with the state as a second input, caching the last state | The state triggers the task for nothing, and the task keeps a copy of a value the record already holds (#549) |
-| Tasks declared on the builder (`b.task(name).reads(..).writes(..)`), reading and writing any records | Works around the pipeline: a stage writes one record. It hides how the task combines its reads, so the glitch check cannot reason about it |
+| Tasks declared on the builder (`b.task(name).reads(..).writes(..)`), reading and writing any records | Works around the pipeline: a stage writes one record. It hides how the task combines its reads, so the read-skew check cannot reason about it |
 | Any record readable by any stage, no declaration | A hidden global: the graph does not show the dependency and nothing limits the writers |
 | The controller writes the state, configurations and commands itself, in a fixed order (earlier versions of this design) | Several writes per phase entered, and every reader depends on the controller's write order rather than on the graph. Deriving them from one command ring needs one write and states every dependency in the graph; §2.5 replaces the order with "one record for values that must agree" |
 | The controller writes the phase on `SingleLatest` and commands to their rings directly (the previous version of this design) | Two kinds of writes per phase entered, and the device commands are outside the graph: nothing shows that a device command and the state come from the same phase |
@@ -723,7 +727,7 @@ Tests:
 | The command ring named `ctl.journal` or `ctl.entered` (names it had in the fourth prototype) | A journal is an output external systems rely on, stable and derived (§1), not the controller's own commands. `ctl.entered` reads well only from inside the controller |
 | A public mode record next to the public state | Two siblings a stage may read together; one record whose variants carry their data cannot disagree (§2.1) |
 | The commands or the phase as the public `Shareable` record | Consistent, but every change of the controller's phases reaches every task (§1) |
-| Glitch-free propagation in topological order | Needs a scheduler across all stages; does not fit independent async stages, and not Embassy |
+| Skew-free propagation in topological order | Needs a scheduler across all stages; does not fit independent async stages, and not Embassy |
 | Consistency checked at run time (derived values carry their root's write) | Costs metadata and run time and needs an answer for "not consistent yet"; reconsider only if the static check proves too strict |
 
 ### 6.5 Known limits
@@ -731,13 +735,13 @@ Tests:
 - `.shared()` exists on transforms and joins, not on `.source()` or
   `.tap()`.
 - The graph sees only declared stages. A spawned task, the controller
-  included, is outside the glitch check.
+  included, is outside the read-skew check.
 - A device command transform stopped by `OnLag::Stop` is only logged.
   Nothing in the system reacts to it yet, for example by entering `Fault`;
   that needs a health record the controller reads (§9).
 - On Embassy, a tap's reader, subscribed at `build()`, holds one of the
   buffer's fixed subscriber slots for the life of the database.
-- There is no opt-out from the glitch error. Add an explicitly named one
+- There is no opt-out from the read-skew error. Add an explicitly named one
   only for a real case.
 
 ## 7. Reference shape after phase 1
@@ -906,7 +910,7 @@ fn acquire(trigger: &AcqTrigger, state: &Shared<SysState>) -> Option<AcqResult> 
 ```
 
 Reading a second record derived from `ctl.cmd` here as well would
-fail `build()` with the glitch error of §2.5.
+fail `build()` with the read-skew error of §2.5.
 
 ### 7.5 Wiring and tests
 
@@ -1021,7 +1025,8 @@ on a separate connection, or a device that writes before it is asked, may
 still race the inbound subscription.
 
 **The third prototype** implemented the first part of §6.2 (`WaitSet`,
-`Deadline`, `.shared()`, the glitch check) in core on the branch
+`Deadline`, `.shared()`, the read-skew check, then called the glitch check)
+in core on the branch
 `prototype/064-waitset` and ran an earlier reference shape as
 `examples/orchestration-camera`, with a simulated camera that loses its
 first configuration (scenario 1) or takes 350 ms against a 300 ms step
@@ -1037,15 +1042,15 @@ timeout (scenario 2). It predates the command ring: its controller wrote a
 | Shared-read checks | A ring shared record without `.single_writer()` failed `build()` with both reasons; a missing one failed with "no such record" |
 | Contract gate | `.shared()` with a contract that is not `Shareable`: `` `Reading` is not a `Shareable` contract ``; with a `Name<T>`: "this record's key declares no data contract" |
 | Derived siblings have no order | The mode and the configuration of the same phase were written in a different order in different runs |
-| The glitch check finds real cases | Its first run rejected the example's own acquisition, which read `sys.mode` and `cam.cfg`, with the glitch error of §2.5. Reading `sys.state` built |
-| The root must hold what must agree | Fixing that glitch needed `Ready { attempt }`: the phase had not recorded which configuration was in effect |
+| The read-skew check finds real cases | Its first run rejected the example's own acquisition, which read `sys.mode` and `cam.cfg`, with the read-skew error of §2.5. Reading `sys.state` built |
+| The root must hold what must agree | Fixing that read skew needed `Ready { attempt }`: the phase had not recorded which configuration was in effect |
 | Same behavior after each refactoring | Controller writing mode and configuration, then deriving them, then `sys.state`: scenario 1 reached `Ready` at about 345 ms and acquired at 1200 µs; scenario 2 ignored both stale acknowledgements and faulted at about 900 ms |
 | Policy without a runtime | 4 unit tests of `next`, `mode_of`, `state_of` and `cfg_of` |
 
 Unverified in the third prototype: cross-compilation of the shared-read
-and glitch-check code (core built without default features and the
+and read-skew code (core built without default features and the
 Embassy adapter checked on the host), allocation per shared read, and
-joins whose glitch warning would become an error.
+joins whose read-skew warning would become an error.
 
 **The fourth prototype** moved the example to the command ring of §3.3, on
 the same branch (`9206d14` to `ab8db49`), and added `OnLag` and
@@ -1058,7 +1063,7 @@ subscription at `build()` to core. Section 7 follows its wiring and uses the pro
 | `OnLag::Stop` | 20 commands into a command ring of 4 before the run: with `Stop` the device command transform reported `LaggedStop` and wrote nothing more; with `Skip` it went on and wrote the next command |
 | Every command reaches a busy device, in order | Scenario 2: `Configure` 0, 1 and 2, then `Reset`, all reached the camera, which was busy when each was written, through the `cam.cmd` ring |
 | One public state record is enough | `ctl.phase` and `sys.mode` had no stage reading them and were removed; `SysState` became `Preparing`, `Ready(cfg)` or `Fault`. Both scenarios behaved as before |
-| The glitch check still applies | A stage reading `sys.state` and `sys.mode`, both derived from `ctl.cmd`, failed `build()` with the message of §2.5 |
+| The read-skew check still applies | A stage reading `sys.state` and `sys.mode`, both derived from `ctl.cmd`, failed `build()` with the message of §2.5 |
 | Same behavior | Scenario 1 reached `Ready` at about 343 ms and acquired at 1200 µs; scenario 2 ignored both stale acknowledgements, faulted at about 902 ms and reset the camera at about 1054 ms |
 | No regressions | The tests of core, the Tokio adapter, sync, persistence, the std connectors and the examples passed; clippy with `-D warnings` and core without default features were clean. Two connector doctests that need features the test run did not enable failed; the MQTT one fails without the change too |
 
@@ -1139,5 +1144,5 @@ before its step times out (§4).
   be considered when operators need to inspect those transitions.
 - If a controller must act when a device-command transform stops, expose
   the `OnLag::Stop` outcome in a health record it can read (§6.5).
-- Revisit treating glitch risks in trigger-only joins as build errors once
+- Revisit treating read-skew risks in trigger-only joins as build errors once
   existing joins over siblings have been migrated (§6.2).

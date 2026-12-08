@@ -29,6 +29,11 @@ pub(crate) enum TransformEvent<'a> {
         output: &'a str,
         error: &'a crate::DbError,
     },
+    /// A `.shared()` record could not be bound; the stage does not run.
+    SharedResolutionFailed {
+        output: &'a str,
+        error: &'a crate::DbError,
+    },
     Lagged {
         input: &'a str,
         output: &'a str,
@@ -76,6 +81,12 @@ pub(crate) fn report(event: TransformEvent<'_>) {
             target: target::SINGLE,
             "🔄 Transform '{}' → '{}' FATAL: failed to resolve consumer: {:?}",
             input,
+            output,
+            error
+        ),
+        TransformEvent::SharedResolutionFailed { output, error } => log_error!(
+            target: target::SINGLE,
+            "🔄 Stage '{}' FATAL: failed to bind a .shared() record: {:?}",
             output,
             error
         ),

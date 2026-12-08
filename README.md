@@ -208,7 +208,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 </p>
 
 - **The Rust type is the contract.** No IDL, no schema registry. CI cross-compiles the same contracts from Cortex-M to WASM. → [Data contracts](https://aimdb.dev/blog/data-contracts-deep-dive)
-- **Buffers decide how data moves.** SPMC Ring for streams, SingleLatest for state, Mailbox for commands. Zero allocations per message, [measured](aimdb-bench/data/baselines). → [Buffers](aimdb-core/README.md#buffer-types)
+- **Buffers decide how data moves.** SPMC Ring for streams and commands, SingleLatest for state, Mailbox for latest-wins work. Zero allocations per message, [measured](aimdb-bench/data/baselines). → [Buffers](aimdb-core/README.md#buffer-types)
 - **Optional persistence.** `.persist()` with a SQLite backend keeps history across restarts. → [`aimdb-persistence`](aimdb-persistence)
 
 ## Proven in the open

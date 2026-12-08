@@ -845,6 +845,58 @@ impl AimDbBuilder {
             }
         }
 
+        // A record read with `.shared()` is state with one known writer: it
+        // has one current value (`SingleLatest`), and `.single_writer()`
+        // names who writes it. A ring or mailbox has no current value, and a
+        // record anyone may write would be an untracked dependency.
+        let single_latest = crate::buffer::BufferCfg::SingleLatest.name();
+        for entry in &storages {
+            for (shared_key, type_id, type_name) in entry.record.transform_shared() {
+                let Some(shared) = by_key
+                    .get(shared_key.as_str())
+                    .and_then(|id| storages.get(id.index()))
+                else {
+                    errors.push(ConfigError::new(
+                        entry.key.as_str(),
+                        None,
+                        alloc::format!(
+                            "reads '{shared_key}' with .shared(), but no such record is configured"
+                        ),
+                    ));
+                    continue;
+                };
+                let mut wrong = Vec::new();
+                if shared.type_id != type_id {
+                    wrong.push(alloc::format!(
+                        "it holds {}, not {type_name}",
+                        shared.record.type_name()
+                    ));
+                }
+                // `.buffer_cfg()` records metadata only: `buffer_info()` then
+                // names a buffer that does not exist, and the handle could not
+                // bind.
+                let (buffer, _) = shared.record.buffer_info();
+                if !shared.record.has_buffer() {
+                    wrong.push("it has no buffer".to_string());
+                } else if buffer != single_latest {
+                    wrong.push(alloc::format!("its buffer is {buffer}, not single_latest"));
+                }
+                if !shared.record.is_single_writer() {
+                    wrong.push("it is not .single_writer()".to_string());
+                }
+                if !wrong.is_empty() {
+                    errors.push(ConfigError::new(
+                        entry.key.as_str(),
+                        None,
+                        alloc::format!(
+                            "reads '{shared_key}' with .shared(), but {}",
+                            wrong.join(" and ")
+                        ),
+                    ));
+                }
+            }
+        }
+
         // Build dependency graph nodes straight from the records.
         let graph_nodes: Vec<crate::graph::GraphNode> = storages
             .iter()
@@ -866,6 +918,11 @@ impl AimDbBuilder {
                     has_outbound_link: !outbound_links.is_empty(),
                     outbound_links,
                     schema: record.schema().cloned(),
+                    shared: record
+                        .transform_shared()
+                        .into_iter()
+                        .map(|(key, _, _)| key)
+                        .collect(),
                 }
             })
             .collect();
@@ -883,6 +940,24 @@ impl AimDbBuilder {
                 return Err(DbError::InvalidConfiguration { errors });
             }
         };
+
+        // Read skew (design 064 §2.5): a stage reading two records derived
+        // from a common record can see them from different writes of it.
+        // With a `.shared()` read that is an error; a join over trigger
+        // inputs alone predates the check and is logged as a warning.
+        for risk in dependency_graph.read_skew_risks() {
+            if risk.via_shared {
+                errors.push(ConfigError::new(
+                    risk.stage.as_str(),
+                    None,
+                    alloc::format!("{risk}"),
+                ));
+            } else {
+                // Formatted first: `defmt` takes `&str`, not `Display`.
+                let message = alloc::format!("{risk}");
+                log_warn!("⚠️ record '{}': {}", risk.stage.as_str(), message.as_str());
+            }
+        }
 
         // All validation done — report every collected mistake at once. The
         // runtime binding lives here so a missing one is reported alongside

@@ -13,7 +13,8 @@ use alloc::{
 
 use crate::executor::{ExecutorError, ExecutorResult};
 
-use crate::transform::{CollectedTransform, TransformDescriptor};
+use crate::record_id::TypedKey;
+use crate::transform::{CollectedTransform, PushShared, Shared, SharedDecls, TransformDescriptor};
 use crate::typed_record::BoxFuture;
 
 // ============================================================================
@@ -238,6 +239,20 @@ where
         self
     }
 
+    /// Declares a record read with `.shared()`. Use `ShareableExt::shared`
+    /// from `aimdb-data-contracts`, which admits only keys that declare a
+    /// `Shareable` contract.
+    #[doc(hidden)]
+    pub fn __shared<K>(self, key: K) -> SharedJoinBuilder<O, Shared<K::Contract>>
+    where
+        K: TypedKey,
+    {
+        SharedJoinBuilder {
+            join: self,
+            shared: SharedDecls::none().push(key),
+        }
+    }
+
     /// Complete the pipeline by providing an async task that owns the event loop and state.
     ///
     /// The closure receives a [`JoinEventRx`] to read trigger events and a `Producer<O>`
@@ -310,20 +325,108 @@ where
         F: FnOnce(JoinEventRx, crate::Producer<O>) -> Fut + Send + 'static,
         Fut: core::future::Future<Output = ()> + Send + 'static,
     {
+        self.pipeline(SharedDecls::none(), move |rx, producer, ()| {
+            handler(rx, producer)
+        })
+    }
+
+    fn pipeline<H, F, Fut>(self, shared: SharedDecls<H>, handler: F) -> JoinPipeline<O>
+    where
+        H: Send + Sync + 'static,
+        F: FnOnce(JoinEventRx, crate::Producer<O>, H) -> Fut + Send + 'static,
+        Fut: core::future::Future<Output = ()> + Send + 'static,
+    {
         let inputs = self.inputs;
         let input_types = self.input_types;
         let input_keys_for_descriptor: Vec<String> =
             inputs.iter().map(|(k, _)| k.clone()).collect();
+        let (shared, bind) = shared.into_parts();
 
         JoinPipeline {
             spawn_factory: Box::new(move |_| TransformDescriptor {
                 input_keys: input_keys_for_descriptor,
                 input_types,
+                shared,
                 build_fn: Box::new(move |producer, db, output_key, _profiling| {
-                    build_join_collected(db, inputs, producer, handler, output_key)
+                    // Bound during `build()`, like the inputs' readers.
+                    match bind(&db) {
+                        Ok(handles) => build_join_collected(
+                            db,
+                            inputs,
+                            producer,
+                            move |rx, producer| handler(rx, producer, handles),
+                            output_key,
+                        ),
+                        Err(_e) => {
+                            report(TransformEvent::SharedResolutionFailed {
+                                output: output_key,
+                                error: &_e,
+                            });
+                            CollectedTransform {
+                                task_future: Box::pin(async {}),
+                                fanin_futures: Vec::new(),
+                            }
+                        }
+                    }
                 }),
             }),
         }
+    }
+}
+
+/// A join that reads records with `.shared()`.
+///
+/// `H` is the handles its task receives after the trigger receiver and the
+/// producer: `Shared<A>` for one declaration, a tuple in declaration order
+/// for several. They are bound during `build()`; only the inputs trigger.
+pub struct SharedJoinBuilder<O, H> {
+    join: JoinBuilder<O>,
+    shared: SharedDecls<H>,
+}
+
+impl<O, H> SharedJoinBuilder<O, H>
+where
+    O: Send + Sync + Clone + Debug + 'static,
+    H: Send + Sync + 'static,
+{
+    /// Add an input to the join; its type is the key's.
+    pub fn input<K: TypedKey>(self, key: K) -> Self {
+        Self {
+            join: self.join.input(key),
+            shared: self.shared,
+        }
+    }
+
+    /// Declares one more record read with `.shared()`; see
+    /// [`JoinBuilder::__shared`].
+    #[doc(hidden)]
+    pub fn __shared<K>(self, key: K) -> SharedJoinBuilder<O, H::Out>
+    where
+        K: TypedKey,
+        H: PushShared<K::Contract>,
+    {
+        SharedJoinBuilder {
+            join: self.join,
+            shared: self.shared.push(key),
+        }
+    }
+
+    /// Complete the pipeline, as [`JoinBuilder::on_triggers`]; the task also
+    /// receives the handles.
+    ///
+    /// ```rust,ignore
+    /// .on_triggers(|mut rx, producer, state| async move {
+    ///     while let Ok(trigger) = rx.recv().await {
+    ///         if let Some(s) = state.latest() { /* ... */ }
+    ///     }
+    /// })
+    /// ```
+    pub fn on_triggers<F, Fut>(self, handler: F) -> JoinPipeline<O>
+    where
+        F: FnOnce(JoinEventRx, crate::Producer<O>, H) -> Fut + Send + 'static,
+        Fut: core::future::Future<Output = ()> + Send + 'static,
+    {
+        self.join.pipeline(self.shared, handler)
     }
 }
 
