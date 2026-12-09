@@ -110,6 +110,7 @@ version = "0.8.0"
 dependencies = [
  "aimdb-client",
  "aimdb-core",
+ "aimdb-mcp",
  "anyhow",
  "chrono",
  "clap",

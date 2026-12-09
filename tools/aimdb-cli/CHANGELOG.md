@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`aimdb mcp`.** The MCP server is a subcommand: `aimdb mcp [--public] [--allow-writes]` serves MCP over stdio, the same server as `aimdb-mcp`. `aimdb mcp install --claude | --claude-code | --vscode | --opencode` adds an `aimdb` entry running this binary to Claude Desktop's config, `.mcp.json`, `.vscode/mcp.json` or `opencode.json`. Other servers in the file are kept, and a file that is not valid JSON is left unchanged. `--dry-run` prints the entry, `--path` names the file (#578).
 - **`--request-timeout <SECS>` (#474),** a global option, default 5. A
   command whose instance stops answering after the handshake (`record get` /
   `set`, `graph …`, `instance info`) now fails with exit code 3 instead of

@@ -23,9 +23,12 @@
 
 pub mod connection;
 pub mod error;
+mod events;
+pub mod install;
 pub mod prompts;
 pub mod protocol;
 pub mod resources;
+pub mod serve;
 pub mod server;
 pub mod tools;
 pub mod transport;

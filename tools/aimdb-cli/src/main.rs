@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use commands::{
-    graph::GraphCommand, instance::InstanceCommand, record::RecordCommand, watch::WatchCommand,
-    Target,
+    graph::GraphCommand, instance::InstanceCommand, mcp::McpCommand, record::RecordCommand,
+    watch::WatchCommand, Target,
 };
 
 mod commands;
@@ -65,6 +65,10 @@ enum Command {
     /// Watch a record in real-time
     #[command(name = "watch")]
     Watch(WatchCommand),
+
+    /// Serve MCP over stdio for an LLM client; `mcp install` registers it
+    #[command(name = "mcp")]
+    Mcp(McpCommand),
 }
 
 #[tokio::main]
@@ -86,6 +90,7 @@ async fn main() {
         Command::Record(cmd) => cmd.execute(target).await,
         Command::Graph(cmd) => cmd.execute(target).await,
         Command::Watch(cmd) => cmd.execute(target).await,
+        Command::Mcp(cmd) => cmd.execute(endpoint.clone()).await,
     };
 
     if let Err(e) = result {

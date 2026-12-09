@@ -8,7 +8,7 @@ pub(crate) enum McpEvent<'a> {
     InitializeStarted,
     Initialized,
     InputFailed {
-        error: &'a aimdb_mcp::McpError,
+        error: &'a crate::McpError,
     },
     RequestProcessingFailed {
         error: &'a (dyn std::error::Error + 'static),
@@ -20,7 +20,7 @@ pub(crate) enum McpEvent<'a> {
         error: &'a serde_json::Error,
     },
     InitializeFailed {
-        error: &'a aimdb_mcp::McpError,
+        error: &'a crate::McpError,
     },
     InitializeParamsInvalid {
         error: &'a serde_json::Error,
@@ -29,13 +29,13 @@ pub(crate) enum McpEvent<'a> {
         error: &'a serde_json::Error,
     },
     ToolsListFailed {
-        error: &'a aimdb_mcp::McpError,
+        error: &'a crate::McpError,
     },
     ToolCallEncodeFailed {
         error: &'a serde_json::Error,
     },
     ToolCallFailed {
-        error: &'a aimdb_mcp::McpError,
+        error: &'a crate::McpError,
     },
     ToolCallParamsInvalid {
         error: &'a serde_json::Error,
@@ -44,13 +44,13 @@ pub(crate) enum McpEvent<'a> {
         error: &'a serde_json::Error,
     },
     ResourcesListFailed {
-        error: &'a aimdb_mcp::McpError,
+        error: &'a crate::McpError,
     },
     ResourceReadEncodeFailed {
         error: &'a serde_json::Error,
     },
     ResourceReadFailed {
-        error: &'a aimdb_mcp::McpError,
+        error: &'a crate::McpError,
     },
     ResourceReadParamsInvalid {
         error: &'a serde_json::Error,
@@ -59,19 +59,19 @@ pub(crate) enum McpEvent<'a> {
         error: &'a serde_json::Error,
     },
     PromptsListFailed {
-        error: &'a aimdb_mcp::McpError,
+        error: &'a crate::McpError,
     },
     PromptGetEncodeFailed {
         error: &'a serde_json::Error,
     },
     PromptGetFailed {
-        error: &'a aimdb_mcp::McpError,
+        error: &'a crate::McpError,
     },
     PromptGetParamsInvalid {
         error: &'a serde_json::Error,
     },
     ResponseWriteFailed {
-        error: &'a aimdb_mcp::McpError,
+        error: &'a crate::McpError,
     },
     ResponseEncodeFailed {
         error: &'a serde_json::Error,
