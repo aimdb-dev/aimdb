@@ -34,11 +34,17 @@ fn mcp_answers_initialize_on_stdio() {
 }
 
 #[test]
-fn mcp_install_writes_vscode_config() {
+fn mcp_install_writes_claude_code_config() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("mcp.json");
+    let path = dir.path().join(".mcp.json");
     let out = Command::new(AIMDB)
-        .args(["mcp", "--allow-writes", "install", "--vscode", "--path"])
+        .args([
+            "mcp",
+            "--allow-writes",
+            "install",
+            "--claude-code",
+            "--path",
+        ])
         .arg(&path)
         .output()
         .unwrap();
@@ -49,19 +55,18 @@ fn mcp_install_writes_vscode_config() {
     );
     let v: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    let entry = &v["servers"]["aimdb"];
+    let entry = &v["mcpServers"]["aimdb"];
     assert_eq!(entry["type"], "stdio");
     assert_eq!(entry["args"], serde_json::json!(["mcp", "--allow-writes"]));
     assert!(entry["command"].as_str().unwrap().ends_with("aimdb"));
 }
 
 #[test]
-fn mcp_install_needs_a_client() {
-    let out = Command::new(AIMDB)
-        .args(["mcp", "install"])
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
+fn mcp_install_needs_a_claude_client() {
+    for args in [&["mcp", "install"][..], &["mcp", "install", "--vscode"]] {
+        let out = Command::new(AIMDB).args(args).output().unwrap();
+        assert!(!out.status.success(), "{args:?} was accepted");
+    }
 }
 
 /// The installing shell's AIMDB_CONNECT is not written into the client
@@ -69,12 +74,12 @@ fn mcp_install_needs_a_client() {
 #[test]
 fn mcp_install_writes_only_an_explicit_connect() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("mcp.json");
+    let path = dir.path().join(".mcp.json");
     let install = |extra: &[&str]| {
         let out = Command::new(AIMDB)
             .env("AIMDB_CONNECT", "unix:///tmp/staging.sock")
             .args(extra)
-            .args(["mcp", "install", "--vscode", "--path"])
+            .args(["mcp", "install", "--claude-code", "--path"])
             .arg(&path)
             .output()
             .unwrap();
@@ -85,7 +90,7 @@ fn mcp_install_writes_only_an_explicit_connect() {
         );
         let v: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        v["servers"]["aimdb"]["args"].clone()
+        v["mcpServers"]["aimdb"]["args"].clone()
     };
     assert_eq!(install(&[]), serde_json::json!(["mcp"]));
     assert_eq!(

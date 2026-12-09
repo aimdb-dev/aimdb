@@ -1,22 +1,27 @@
-//! `aimdb mcp install`: register `aimdb mcp` with an MCP client.
+//! `aimdb mcp install`: register `aimdb mcp` with Claude.
 //!
 //! | Flag | File | Shape |
 //! |---|---|---|
 //! | `--claude` | Claude Desktop: `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS), `$XDG_CONFIG_HOME/Claude/claude_desktop_config.json` (Linux), `%APPDATA%\Claude\claude_desktop_config.json` (Windows) | `{"mcpServers": {"aimdb": {"command", "args"}}}` |
 //! | `--claude-code` | `.mcp.json` in the current directory (Claude Code, project scope) | `{"mcpServers": {"aimdb": {"type": "stdio", "command", "args"}}}` |
-//! | `--vscode` | `.vscode/mcp.json` in the current directory (workspace) | `{"servers": {"aimdb": {"type": "stdio", "command", "args"}}}` |
-//! | `--opencode` | `opencode.json` in the current directory (project) | `{"mcp": {"aimdb": {"type": "local", "command": [command, args…], "enabled": true}}}` |
+//!
+//! Other MCP clients are configured by hand (see the README).
 //!
 //! The entry runs the given executable (normally the running `aimdb`) with
-//! `mcp` and the server flags. Other servers in the file are kept; a file
-//! that is not a JSON object is left alone and reported.
+//! `mcp` and the server flags. Other servers and settings in the file are
+//! kept; a file that is not a JSON object is left alone and reported. The
+//! file is rewritten as pretty-printed JSON with keys in sorted order; key
+//! order carries no meaning in either file.
 //!
 //! - `--dry-run` prints the destination and the `aimdb` entry only, never the
 //!   rest of the file: other servers' entries can hold tokens (`env`,
 //!   `headers`), and the output may end up in logs.
-//! - The new file is written next to the old one and renamed over it, so an
-//!   interrupted or failed write leaves the old config in place. The old
-//!   file's permissions are kept, and a symlinked config stays a symlink.
+//! - The new file is written next to the file it replaces and renamed over
+//!   it, so an interrupted or failed write leaves the old config in place.
+//!   The old file's permissions are kept. A symlinked config stays a
+//!   symlink: the file at the end of the link is written, even if it does
+//!   not exist yet, and a link whose target directory is missing is an
+//!   error that changes nothing.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -28,17 +33,16 @@ use crate::serve::McpArgs;
 /// The server name written to client configs.
 pub const SERVER_NAME: &str = "aimdb";
 
-/// An MCP client `install` can write the config of.
+/// Symlinks followed before giving up, as a loop guard.
+const MAX_SYMLINKS: usize = 40;
+
+/// A client `install` can write the config of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Client {
     /// Claude Desktop.
     ClaudeDesktop,
     /// Claude Code, project scope (`.mcp.json`).
     ClaudeCode,
-    /// VS Code, workspace scope (`.vscode/mcp.json`).
-    VsCode,
-    /// opencode, project scope (`opencode.json`).
-    OpenCode,
 }
 
 /// Flags of `aimdb mcp install`.
@@ -55,12 +59,6 @@ pub struct InstallArgs {
     /// Claude Code (`.mcp.json` in the current directory).
     #[arg(long, group = "client")]
     pub claude_code: bool,
-    /// VS Code (`.vscode/mcp.json` in the current directory).
-    #[arg(long, group = "client")]
-    pub vscode: bool,
-    /// opencode (`opencode.json` in the current directory).
-    #[arg(long, group = "client")]
-    pub opencode: bool,
     /// Print the destination and the `aimdb` entry, write nothing.
     #[arg(long)]
     pub dry_run: bool,
@@ -79,12 +77,6 @@ impl InstallArgs {
         if self.claude_code {
             v.push(Client::ClaudeCode);
         }
-        if self.vscode {
-            v.push(Client::VsCode);
-        }
-        if self.opencode {
-            v.push(Client::OpenCode);
-        }
         v
     }
 }
@@ -97,8 +89,6 @@ impl Client {
                 claude_desktop_dir().map(|d| d.join("claude_desktop_config.json"))
             }
             Client::ClaudeCode => Some(PathBuf::from(".mcp.json")),
-            Client::VsCode => Some(PathBuf::from(".vscode").join("mcp.json")),
-            Client::OpenCode => Some(PathBuf::from("opencode.json")),
         }
     }
 
@@ -107,18 +97,12 @@ impl Client {
         match self {
             Client::ClaudeDesktop => "Claude Desktop",
             Client::ClaudeCode => "Claude Code",
-            Client::VsCode => "VS Code",
-            Client::OpenCode => "opencode",
         }
     }
 
     /// The top-level key holding the client's servers.
     pub fn servers_key(self) -> &'static str {
-        match self {
-            Client::VsCode => "servers",
-            Client::OpenCode => "mcp",
-            Client::ClaudeDesktop | Client::ClaudeCode => "mcpServers",
-        }
+        "mcpServers"
     }
 
     /// The server entry for this client.
@@ -126,15 +110,7 @@ impl Client {
         let command = command.to_string_lossy();
         match self {
             Client::ClaudeDesktop => json!({ "command": command, "args": args }),
-            Client::ClaudeCode | Client::VsCode => {
-                json!({ "type": "stdio", "command": command, "args": args })
-            }
-            // opencode takes the command and its arguments as one array.
-            Client::OpenCode => {
-                let mut cmd = vec![Value::from(command.into_owned())];
-                cmd.extend(args.iter().cloned().map(Value::from));
-                json!({ "type": "local", "command": cmd, "enabled": true })
-            }
+            Client::ClaudeCode => json!({ "type": "stdio", "command": command, "args": args }),
         }
     }
 }
@@ -262,15 +238,13 @@ fn dry_run_report(client: Client, path: &Path, replaced: bool, entry: &Value) ->
 }
 
 /// Replace `path` with `text` without a moment where the file is truncated:
-/// write a temporary file in the same directory, flush it to disk, give it
-/// the old file's permissions, and rename it over the old file. A symlink is
-/// followed, so the link stays and its target is replaced.
+/// write a temporary file next to the file being replaced, flush it to disk,
+/// give it the old file's permissions, and rename it over that file.
+///
+/// A symlink is never replaced: the file at the end of the link chain is
+/// written instead, whether or not it exists yet (see [`resolve_target`]).
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    let target = match std::fs::canonicalize(path) {
-        Ok(p) => p,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => path.to_path_buf(),
-        Err(e) => return Err(e),
-    };
+    let target = resolve_target(path)?;
     let dir = match target.parent() {
         Some(d) if !d.as_os_str().is_empty() => d,
         _ => Path::new("."),
@@ -280,6 +254,7 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
+    // Fails, changing nothing, when the target's directory does not exist.
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(text.as_bytes())?;
     tmp.as_file().sync_all()?;
@@ -290,9 +265,44 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The file a write to `path` must replace: `path` itself, or, when `path`
+/// is a symlink, the path the chain of links ends at. That last path may not
+/// exist yet (a dangling link to a file a dotfiles setup has not created);
+/// it is still returned, so the link is kept and its target is created.
+fn resolve_target(path: &Path) -> std::io::Result<PathBuf> {
+    let mut current = path.to_path_buf();
+    for _ in 0..MAX_SYMLINKS {
+        match std::fs::symlink_metadata(&current) {
+            Ok(m) if m.file_type().is_symlink() => {
+                let next = std::fs::read_link(&current)?;
+                current = match current.parent() {
+                    Some(dir) if next.is_relative() => dir.join(next),
+                    _ => next,
+                };
+            }
+            Ok(_) => return Ok(current),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(current),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other(format!(
+        "{}: more than {MAX_SYMLINKS} symbolic links",
+        path.display()
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn opts(claude_code: bool, dry_run: bool, path: &Path) -> InstallArgs {
+        InstallArgs {
+            claude: !claude_code,
+            claude_code,
+            dry_run,
+            path: Some(path.to_path_buf()),
+        }
+    }
 
     #[test]
     fn merge_keeps_other_servers() {
@@ -304,35 +314,17 @@ mod tests {
         assert_eq!(v["mcpServers"]["other"]["command"], "x");
         assert_eq!(v["mcpServers"]["aimdb"]["command"], "/bin/aimdb");
         assert_eq!(v["mcpServers"]["aimdb"]["args"], json!(["mcp"]));
+        assert!(v["mcpServers"]["aimdb"].get("type").is_none());
         assert_eq!(v["theme"], "dark");
     }
 
     #[test]
-    fn vscode_uses_servers_and_stdio() {
-        let entry = Client::VsCode.entry(Path::new("aimdb"), &["mcp".into()]);
-        let (text, _) = merge(Client::VsCode, None, entry).unwrap();
+    fn claude_code_uses_stdio() {
+        let entry = Client::ClaudeCode.entry(Path::new("aimdb"), &["mcp".into()]);
+        let (text, _) = merge(Client::ClaudeCode, None, entry).unwrap();
         let v: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(v["servers"]["aimdb"]["type"], "stdio");
-    }
-
-    #[test]
-    fn opencode_uses_mcp_and_one_command_array() {
-        let entry = Client::OpenCode.entry(
-            Path::new("/bin/aimdb"),
-            &["mcp".into(), "--allow-writes".into()],
-        );
-        let existing = r#"{"$schema": "https://opencode.ai/config.json", "mcp": {"other": {"type": "remote"}}}"#;
-        let (text, _) = merge(Client::OpenCode, Some(existing), entry).unwrap();
-        let v: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(v["$schema"], "https://opencode.ai/config.json");
-        assert_eq!(v["mcp"]["other"]["type"], "remote");
-        assert_eq!(v["mcp"]["aimdb"]["type"], "local");
-        assert_eq!(
-            v["mcp"]["aimdb"]["command"],
-            json!(["/bin/aimdb", "mcp", "--allow-writes"])
-        );
-        assert_eq!(v["mcp"]["aimdb"]["enabled"], true);
-        assert!(v["mcp"]["aimdb"].get("args").is_none());
+        assert_eq!(v["mcpServers"]["aimdb"]["type"], "stdio");
+        assert_eq!(v["mcpServers"]["aimdb"]["args"], json!(["mcp"]));
     }
 
     #[derive(Debug, clap::Parser)]
@@ -346,12 +338,13 @@ mod tests {
         use clap::Parser;
         assert!(Cli::try_parse_from(["install", "--dry-run"]).is_err());
         assert!(Cli::try_parse_from(["install", "--path", "x.json"]).is_err());
-        let cli = Cli::try_parse_from(["install", "--opencode", "--dry-run"]).unwrap();
-        assert_eq!(cli.install.clients(), vec![Client::OpenCode]);
-        let cli = Cli::try_parse_from(["install", "--claude", "--vscode"]).unwrap();
+        assert!(Cli::try_parse_from(["install", "--vscode"]).is_err());
+        let cli = Cli::try_parse_from(["install", "--claude-code", "--dry-run"]).unwrap();
+        assert_eq!(cli.install.clients(), vec![Client::ClaudeCode]);
+        let cli = Cli::try_parse_from(["install", "--claude", "--claude-code"]).unwrap();
         assert_eq!(
             cli.install.clients(),
-            vec![Client::ClaudeDesktop, Client::VsCode]
+            vec![Client::ClaudeDesktop, Client::ClaudeCode]
         );
     }
 
@@ -361,15 +354,12 @@ mod tests {
         let path = dir.path().join(".mcp.json");
         let original = r#"{"mcpServers": {"github-server": {"command": "x", "env": {"API_TOKEN": "secret-123"}, "headers": {"Authorization": "Bearer hidden-456"}}}}"#;
         std::fs::write(&path, original).unwrap();
-        let opts = InstallArgs {
-            claude: false,
-            claude_code: true,
-            vscode: false,
-            opencode: false,
-            dry_run: true,
-            path: Some(path.clone()),
-        };
-        let out = install(&opts, Path::new("/usr/bin/aimdb"), &McpArgs::default()).unwrap();
+        let out = install(
+            &opts(true, true, &path),
+            Path::new("/usr/bin/aimdb"),
+            &McpArgs::default(),
+        )
+        .unwrap();
         let out = out.join("\n");
         assert!(out.contains("would add `aimdb`"), "{out}");
         assert!(out.contains("/usr/bin/aimdb"), "{out}");
@@ -382,17 +372,14 @@ mod tests {
     #[test]
     fn failed_merge_leaves_the_file_unchanged() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("mcp.json");
+        let path = dir.path().join(".mcp.json");
         std::fs::write(&path, "{oops").unwrap();
-        let opts = InstallArgs {
-            claude: false,
-            claude_code: false,
-            vscode: true,
-            opencode: false,
-            dry_run: false,
-            path: Some(path.clone()),
-        };
-        let err = install(&opts, Path::new("aimdb"), &McpArgs::default()).unwrap_err();
+        let err = install(
+            &opts(true, false, &path),
+            Path::new("aimdb"),
+            &McpArgs::default(),
+        )
+        .unwrap_err();
         assert!(err.contains("not changed"), "{err}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{oops");
         let leftovers: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
@@ -422,6 +409,17 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn assert_is_link_to(link: &Path, target: &Path) {
+        let meta = std::fs::symlink_metadata(link).unwrap();
+        assert!(
+            meta.file_type().is_symlink(),
+            "{} is no longer a link",
+            link.display()
+        );
+        assert_eq!(std::fs::read_link(link).unwrap(), target);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn write_through_a_symlink_keeps_the_link() {
         let dir = tempfile::tempdir().unwrap();
@@ -430,11 +428,69 @@ mod tests {
         std::fs::write(&real, "{}").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
         write_atomic(&link, "{\"b\": 2}\n").unwrap();
-        assert!(std::fs::symlink_metadata(&link)
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert_is_link_to(&link, &real);
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "{\"b\": 2}\n");
+    }
+
+    /// A link to a file that does not exist yet (dotfiles managed elsewhere):
+    /// the link stays and its target is created, also through a relative link
+    /// and a chain of two links.
+    #[cfg(unix)]
+    #[test]
+    fn write_through_a_dangling_symlink_creates_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let dotfiles = dir.path().join("dotfiles");
+        std::fs::create_dir(&dotfiles).unwrap();
+        let real = dotfiles.join("mcp.json");
+        let middle = dir.path().join("middle.json");
+        let link = dir.path().join(".mcp.json");
+        std::os::unix::fs::symlink("dotfiles/mcp.json", &middle).unwrap();
+        std::os::unix::fs::symlink(&middle, &link).unwrap();
+
+        let msg = install(
+            &opts(true, false, &link),
+            Path::new("/usr/bin/aimdb"),
+            &McpArgs::default(),
+        )
+        .unwrap();
+        assert!(msg[0].starts_with("added"), "{msg:?}");
+        assert_is_link_to(&link, &middle);
+        assert_is_link_to(&middle, Path::new("dotfiles/mcp.json"));
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&real).unwrap()).unwrap();
+        assert_eq!(v["mcpServers"]["aimdb"]["command"], "/usr/bin/aimdb");
+    }
+
+    /// A dangling link whose target directory is missing: an error, and the
+    /// link is left exactly as it was.
+    #[cfg(unix)]
+    #[test]
+    fn dangling_symlink_to_a_missing_directory_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("missing-dir/mcp.json");
+        let link = dir.path().join(".mcp.json");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = install(
+            &opts(true, false, &link),
+            Path::new("aimdb"),
+            &McpArgs::default(),
+        )
+        .unwrap_err();
+        assert!(err.contains("not changed"), "{err}");
+        assert_is_link_to(&link, &target);
+        assert!(!target.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_loop_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.json");
+        let b = dir.path().join("b.json");
+        std::os::unix::fs::symlink(&b, &a).unwrap();
+        std::os::unix::fs::symlink(&a, &b).unwrap();
+        assert!(write_atomic(&a, "{}").is_err());
+        assert_is_link_to(&a, &b);
+        assert_is_link_to(&b, &a);
     }
 
     #[test]
@@ -447,26 +503,19 @@ mod tests {
     #[test]
     fn writes_and_replaces() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("sub/mcp.json");
-        let opts = InstallArgs {
-            claude: false,
-            claude_code: false,
-            vscode: true,
-            opencode: false,
-            dry_run: false,
-            path: Some(path.clone()),
-        };
+        let path = dir.path().join("sub/claude_desktop_config.json");
         let server = McpArgs {
             allow_writes: true,
             ..Default::default()
         };
-        let msg = install(&opts, Path::new("/usr/bin/aimdb"), &server).unwrap();
+        let o = opts(false, false, &path);
+        let msg = install(&o, Path::new("/usr/bin/aimdb"), &server).unwrap();
         assert!(msg[0].starts_with("added"));
-        let msg = install(&opts, Path::new("/usr/bin/aimdb"), &server).unwrap();
+        let msg = install(&o, Path::new("/usr/bin/aimdb"), &server).unwrap();
         assert!(msg[0].starts_with("updated"));
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
-            v["servers"]["aimdb"]["args"],
+            v["mcpServers"]["aimdb"]["args"],
             json!(["mcp", "--allow-writes"])
         );
     }

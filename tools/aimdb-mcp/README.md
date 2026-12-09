@@ -53,19 +53,18 @@ cargo build --release -p aimdb-mcp
 Binary will be at `target/release/aimdb-mcp`.
 
 The same server is also built into the `aimdb` CLI as `aimdb mcp`, which can
-write the client configuration for you:
+write the Claude configuration for you:
 
 ```bash
 cargo build --release -p aimdb-cli
 aimdb mcp install --claude        # Claude Desktop
 aimdb mcp install --claude-code   # .mcp.json in this directory
-aimdb mcp install --vscode        # .vscode/mcp.json in this directory
-aimdb mcp install --opencode      # opencode.json in this directory
 aimdb mcp --allow-writes install --claude --dry-run   # print, write nothing
 ```
 
-Other servers in the file are kept. The manual configurations below still
-work with either binary.
+Other servers in the file are kept. Other clients (VS Code, opencode, …) are
+configured by hand as below; the manual configurations work with either
+binary.
 
 ### VS Code Configuration
 

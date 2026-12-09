@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The serve loop moved into the library: `aimdb_mcp::serve::{McpArgs, run}`. `aimdb mcp` (in `aimdb-cli`) and this binary both call it, so the flags and behaviour are the same. `aimdb_mcp::install` writes MCP client configs for Claude Desktop, Claude Code, VS Code and opencode (`aimdb mcp install`, #578).
+- The serve loop moved into the library: `aimdb_mcp::serve::{McpArgs, run}`. `aimdb mcp` (in `aimdb-cli`) and this binary both call it, so the flags and behaviour are the same. `aimdb_mcp::install` writes the MCP config of Claude Desktop and Claude Code (`aimdb mcp install`, #578).
 
 ### Fixed
 
