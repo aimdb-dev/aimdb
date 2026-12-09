@@ -20,7 +20,7 @@ path = "src/main.rs"
 aimdb-client = { version = "0.8.0", path = "../../aimdb-client" }
 
 # `aimdb mcp`: the MCP server, as a subcommand.
-aimdb-mcp = { version = "0.10.0", path = "../aimdb-mcp" }
+aimdb-mcp = { version = "0.11.0", path = "../aimdb-mcp" }
 
 # Core dependencies - reuse protocol types from aimdb-core.
 # `observability` keeps the optional RecordMetadata fields (signal_stats,

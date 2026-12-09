@@ -796,8 +796,8 @@ PUBLISH_ORDER := \
 	aimdb-wasm-adapter \
 	aimdb-websocket-connector \
 	aimdb-client \
-	aimdb-cli \
-	aimdb-mcp
+	aimdb-mcp \
+	aimdb-cli
 
 # Crates `publish-check`'s verification phase leaves out, because
 # `cargo publish` verifies on the host and these cannot build there.

@@ -62,8 +62,11 @@ aimdb mcp --allow-writes install --claude-code --dry-run   # print, write nothin
 ```
 
 Other servers in the file are kept. Other clients (Claude Desktop, VS Code, opencode, …) are
-configured by hand as below; the manual configurations work with either
-binary.
+configured by hand as below. The examples run the standalone `aimdb-mcp`
+binary with `"args": []`. To run the CLI instead, use `"command":
+"/path/to/aimdb"` with `"args": ["mcp"]`; `aimdb` without the `mcp`
+subcommand does not serve MCP. Server flags go after `mcp`, for example
+`["mcp", "--allow-writes"]`.
 
 ### VS Code Configuration
 
