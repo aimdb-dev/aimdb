@@ -200,7 +200,7 @@ impl McpServer {
                     "properties": {
                         "endpoint": {
                             "type": "string",
-                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
                         }
                     },
                     "required": [],
@@ -220,7 +220,7 @@ impl McpServer {
                     "properties": {
                         "endpoint": {
                             "type": "string",
-                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
                         },
                         "record_name": {
                             "type": "string",
@@ -239,7 +239,7 @@ impl McpServer {
                     "properties": {
                         "endpoint": {
                             "type": "string",
-                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
                         },
                         "record_name": {
                             "type": "string",
@@ -261,7 +261,7 @@ impl McpServer {
                     "properties": {
                         "endpoint": {
                             "type": "string",
-                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
                         }
                     },
                     "required": [],
@@ -283,7 +283,7 @@ impl McpServer {
                     "properties": {
                         "endpoint": {
                             "type": "string",
-                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
                         },
                         "record_name": {
                             "type": "string",
@@ -307,7 +307,7 @@ impl McpServer {
                     "properties": {
                         "endpoint": {
                             "type": "string",
-                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
                         }
                     },
                     "required": [],
@@ -322,7 +322,7 @@ impl McpServer {
                     "properties": {
                         "endpoint": {
                             "type": "string",
-                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
                         }
                     },
                     "required": [],
@@ -337,7 +337,7 @@ impl McpServer {
                     "properties": {
                         "endpoint": {
                             "type": "string",
-                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
                         }
                     },
                     "required": [],
@@ -352,7 +352,7 @@ impl McpServer {
                     "properties": {
                         "endpoint": {
                             "type": "string",
-                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
                         },
                         "record_key": {
                             "type": "string",
@@ -371,7 +371,7 @@ impl McpServer {
                     "properties": {
                         "endpoint": {
                             "type": "string",
-                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
                         },
                         "record_key": {
                             "type": "string",
@@ -390,7 +390,7 @@ impl McpServer {
                     "properties": {
                         "endpoint": {
                             "type": "string",
-                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
                         }
                     },
                     "additionalProperties": false
@@ -404,7 +404,7 @@ impl McpServer {
                     "properties": {
                         "endpoint": {
                             "type": "string",
-                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
                         }
                     },
                     "additionalProperties": false

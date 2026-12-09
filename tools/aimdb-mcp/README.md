@@ -114,6 +114,7 @@ Every tool that talks to an instance takes an optional `endpoint` argument — a
 | `unix:///tmp/aimdb.sock` / `uds:///tmp/aimdb.sock` | Unix domain socket |
 | `/tmp/aimdb.sock` (bare path) | Unix domain socket (the `unix://` shorthand) |
 | `serial:///dev/ttyACM0?baud=115200` | Serial/UART (requires the `transport-serial` build feature) |
+| `tcp://127.0.0.1:7001` | TCP (requires the `transport-tcp` build feature) |
 
 When a tool's `endpoint` is omitted, the server resolves it in this order:
 
@@ -181,7 +182,9 @@ The instance's own AimX security policy still applies: an instance running
 
 The serial transport is **off by default** (it pulls `tokio-serial` → libudev on
 Linux); build with `cargo build -p aimdb-mcp --features transport-serial` to dial
-`serial://` endpoints.
+`serial://` endpoints. TCP is off by default too: build with `--features
+transport-tcp` to dial `tcp://` endpoints. `aimdb mcp` gets both transports from
+the `aimdb-cli` features of the same names.
 
 ### Test Server
 

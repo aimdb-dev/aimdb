@@ -33,7 +33,7 @@ struct GraphTopoOrderParams {
 /// and connection counts.
 ///
 /// # Parameters
-/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
+/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`, `tcp://HOST:PORT`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
 ///
 /// # Returns
 /// - Array of GraphNode objects with:
@@ -75,7 +75,7 @@ pub async fn graph_nodes(args: Option<Value>) -> McpResult<Value> {
 /// Edges show how data flows from sources through transforms to consumers.
 ///
 /// # Parameters
-/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
+/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`, `tcp://HOST:PORT`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
 ///
 /// # Returns
 /// - Array of GraphEdge objects with:
@@ -112,7 +112,7 @@ pub async fn graph_edges(args: Option<Value>) -> McpResult<Value> {
 /// for spawn ordering and reflects the proper initialization sequence.
 ///
 /// # Parameters
-/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
+/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`, `tcp://HOST:PORT`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
 ///
 /// # Returns
 /// - Array of record keys in topological order

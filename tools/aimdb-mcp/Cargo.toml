@@ -30,6 +30,9 @@ default = []
 # Add the serial transport to the endpoint resolver, so an `endpoint` of
 # `serial://…` works. Off by default (pulls tokio-serial → libudev on Linux).
 transport-serial = ["aimdb-client/transport-serial"]
+# Add the TCP transport to the endpoint resolver, so an `endpoint` of
+# `tcp://HOST:PORT` works.
+transport-tcp = ["aimdb-client/transport-tcp"]
 
 [dependencies]
 # AimDB dependencies

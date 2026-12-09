@@ -29,7 +29,8 @@ pub struct McpArgs {
     pub allow_writes: bool,
 
     /// Default endpoint for AimDB connections: a `scheme://` URL (`unix://PATH`,
-    /// `serial://DEVICE?baud=N`) or a bare path. Tools use this instead of
+    /// `serial://DEVICE?baud=N`, `tcp://HOST:PORT`) or a bare path (the
+    /// `unix://` shorthand). Tools use this instead of
     /// requiring an explicit `endpoint` argument. Equivalent to setting the
     /// AIMDB_CONNECT environment variable.
     #[arg(long, value_name = "ENDPOINT")]

@@ -405,6 +405,8 @@ clippy: clippy-operational-events
 	cargo clippy --package aimdb-mcp --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MCP server (serial transport)$(NC)\n"
 	cargo clippy --package aimdb-mcp --features "transport-serial" --all-targets -- -D warnings
+	@printf "$(YELLOW)  → Clippy on MCP server (TCP transport)$(NC)\n"
+	cargo clippy --package aimdb-mcp --features "transport-tcp" --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on persistence backend$(NC)\n"
 	cargo clippy --package aimdb-persistence --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on persistence SQLite backend$(NC)\n"

@@ -68,7 +68,7 @@ yaml = ["serde_yaml"]
 transport-serial = ["aimdb-client/transport-serial", "aimdb-mcp/transport-serial"]
 # Add the TCP transport to the endpoint resolver, so `--connect tcp://HOST:PORT`
 # works.
-transport-tcp = ["aimdb-client/transport-tcp"]
+transport-tcp = ["aimdb-client/transport-tcp", "aimdb-mcp/transport-tcp"]
 
 [dev-dependencies]
 tokio-test = "0.4"

@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Version 0.11.0: the new `serve` and `install` modules are used by `aimdb-cli`, so it needs this version from crates.io; `make publish` now publishes `aimdb-mcp` before `aimdb-cli`.
 - The serve loop moved into the library: `aimdb_mcp::serve::{McpArgs, run}`. `aimdb mcp` (in `aimdb-cli`) and this binary both call it, so the flags and behaviour are the same. `aimdb_mcp::install` writes the Claude Code MCP config (`.mcp.json`) (`aimdb mcp install`, #578). The manual client configurations in the README name both working forms: `aimdb-mcp` with `"args": []`, or `aimdb` with `"args": ["mcp"]`.
 
+### Added
+
+- `transport-tcp` feature: `tcp://HOST:PORT` endpoints, in `--connect`, `AIMDB_CONNECT` and the tools' `endpoint` argument. `aimdb-cli`'s `transport-tcp` turns it on for `aimdb mcp`.
+
 ### Fixed
 
 - **A silent instance no longer hangs a tool (#474).** Each request on the

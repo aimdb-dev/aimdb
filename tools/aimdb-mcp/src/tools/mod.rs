@@ -49,7 +49,7 @@ pub(crate) async fn shared_client(
 
 /// Resolve the endpoint from an explicit argument, the `--connect` flag, or the
 /// `AIMDB_CONNECT` env var (checked in that order). The value is a `scheme://`
-/// URL (`unix://PATH`, `serial://DEVICE?baud=N`) or a bare path.
+/// URL (`unix://PATH`, `serial://DEVICE?baud=N`, `tcp://HOST:PORT`) or a bare path.
 ///
 /// Returns an error if none are set.
 pub(crate) fn resolve_endpoint(explicit: Option<String>) -> crate::error::McpResult<String> {
