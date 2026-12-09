@@ -25,7 +25,7 @@ pub struct McpCommand {
 /// `aimdb mcp` actions.
 #[derive(Debug, Subcommand)]
 pub enum McpAction {
-    /// Write the MCP client's config so it runs this `aimdb` as `aimdb mcp`
+    /// Write Claude Code's `.mcp.json` so it runs this `aimdb` as `aimdb mcp`
     /// (with the flags given before `install`, and `--connect` if given on
     /// the command line; `AIMDB_CONNECT` is not written).
     Install(aimdb_mcp::install::InstallArgs),
@@ -49,11 +49,9 @@ impl McpCommand {
                     .map_err(|e| {
                         CliError::Other(anyhow::anyhow!("cannot locate this executable: {e}"))
                     })?;
-                for line in aimdb_mcp::install::install(&opts, &exe, &server)
-                    .map_err(|e| CliError::Other(anyhow::anyhow!(e)))?
-                {
-                    println!("{line}");
-                }
+                let message = aimdb_mcp::install::install(&opts, &exe, &server)
+                    .map_err(|e| CliError::Other(anyhow::anyhow!(e)))?;
+                println!("{message}");
                 Ok(())
             }
         }

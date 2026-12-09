@@ -1,4 +1,4 @@
-//! `aimdb mcp`: serves MCP over stdio; `mcp install` writes client configs.
+//! `aimdb mcp`: serves MCP over stdio; `mcp install` writes Claude Code's `.mcp.json`.
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -62,8 +62,12 @@ fn mcp_install_writes_claude_code_config() {
 }
 
 #[test]
-fn mcp_install_needs_a_claude_client() {
-    for args in [&["mcp", "install"][..], &["mcp", "install", "--vscode"]] {
+fn mcp_install_needs_claude_code() {
+    for args in [
+        &["mcp", "install"][..],
+        &["mcp", "install", "--claude"],
+        &["mcp", "install", "--dry-run"],
+    ] {
         let out = Command::new(AIMDB).args(args).output().unwrap();
         assert!(!out.status.success(), "{args:?} was accepted");
     }
