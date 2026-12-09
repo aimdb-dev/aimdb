@@ -26,7 +26,8 @@ pub struct McpCommand {
 #[derive(Debug, Subcommand)]
 pub enum McpAction {
     /// Write the MCP client's config so it runs this `aimdb` as `aimdb mcp`
-    /// (with the flags given before `install`, and `--connect`).
+    /// (with the flags given before `install`, and `--connect` if given on
+    /// the command line; `AIMDB_CONNECT` is not written).
     Install(aimdb_mcp::install::InstallArgs),
 }
 

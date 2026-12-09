@@ -63,3 +63,54 @@ fn mcp_install_needs_a_client() {
         .unwrap();
     assert!(!out.status.success());
 }
+
+/// The installing shell's AIMDB_CONNECT is not written into the client
+/// config; an explicit --connect is.
+#[test]
+fn mcp_install_writes_only_an_explicit_connect() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp.json");
+    let install = |extra: &[&str]| {
+        let out = Command::new(AIMDB)
+            .env("AIMDB_CONNECT", "unix:///tmp/staging.sock")
+            .args(extra)
+            .args(["mcp", "install", "--vscode", "--path"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["servers"]["aimdb"]["args"].clone()
+    };
+    assert_eq!(install(&[]), serde_json::json!(["mcp"]));
+    assert_eq!(
+        install(&["--connect", "unix:///tmp/prod.sock"]),
+        serde_json::json!(["mcp", "--connect", "unix:///tmp/prod.sock"])
+    );
+}
+
+/// `--dry-run` prints the `aimdb` entry only, not other servers' settings.
+#[test]
+fn mcp_install_dry_run_hides_other_servers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".mcp.json");
+    let original =
+        r#"{"mcpServers": {"github-server": {"command": "x", "env": {"TOKEN": "secret-123"}}}}"#;
+    std::fs::write(&path, original).unwrap();
+    let out = Command::new(AIMDB)
+        .args(["mcp", "install", "--claude-code", "--dry-run", "--path"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("\"aimdb\""), "{stdout}");
+    assert!(!stdout.contains("secret-123"), "{stdout}");
+    assert!(!stdout.contains("github-server"), "{stdout}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+}

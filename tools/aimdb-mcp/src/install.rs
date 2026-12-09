@@ -10,7 +10,15 @@
 //! The entry runs the given executable (normally the running `aimdb`) with
 //! `mcp` and the server flags. Other servers in the file are kept; a file
 //! that is not a JSON object is left alone and reported.
+//!
+//! - `--dry-run` prints the destination and the `aimdb` entry only, never the
+//!   rest of the file: other servers' entries can hold tokens (`env`,
+//!   `headers`), and the output may end up in logs.
+//! - The new file is written next to the old one and renamed over it, so an
+//!   interrupted or failed write leaves the old config in place. The old
+//!   file's permissions are kept, and a symlinked config stays a symlink.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
@@ -53,7 +61,7 @@ pub struct InstallArgs {
     /// opencode (`opencode.json` in the current directory).
     #[arg(long, group = "client")]
     pub opencode: bool,
-    /// Print the entries and paths, write nothing.
+    /// Print the destination and the `aimdb` entry, write nothing.
     #[arg(long)]
     pub dry_run: bool,
     /// Write to this file instead of the client's default (one client only).
@@ -104,7 +112,8 @@ impl Client {
         }
     }
 
-    fn servers_key(self) -> &'static str {
+    /// The top-level key holding the client's servers.
+    pub fn servers_key(self) -> &'static str {
         match self {
             Client::VsCode => "servers",
             Client::OpenCode => "mcp",
@@ -218,16 +227,17 @@ pub fn install(
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
-        let (text, replaced) = merge(client, existing.as_deref(), client.entry(command, &args))
+        let entry = client.entry(command, &args);
+        let (text, replaced) = merge(client, existing.as_deref(), entry.clone())
             .map_err(|e| format!("{}: {e}; not changed", path.display()))?;
         if opts.dry_run {
-            out.push(format!("{} ({}):\n{text}", client.label(), path.display()));
+            out.push(dry_run_report(client, &path, replaced, &entry));
             continue;
         }
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        write_atomic(&path, &text).map_err(|e| format!("{}: {e}; not changed", path.display()))?;
         out.push(format!(
             "{} {} `{SERVER_NAME}` in {}; restart {} to load it",
             if replaced { "updated" } else { "added" },
@@ -237,6 +247,47 @@ pub fn install(
         ));
     }
     Ok(out)
+}
+
+/// What `--dry-run` prints: the destination and the `aimdb` entry only.
+fn dry_run_report(client: Client, path: &Path, replaced: bool, entry: &Value) -> String {
+    let shown = json!({ client.servers_key(): { SERVER_NAME: entry } });
+    let shown = serde_json::to_string_pretty(&shown).unwrap_or_else(|_| entry.to_string());
+    format!(
+        "{}: would {} `{SERVER_NAME}` in {} (other entries unchanged, not shown):\n{shown}",
+        client.label(),
+        if replaced { "update" } else { "add" },
+        path.display(),
+    )
+}
+
+/// Replace `path` with `text` without a moment where the file is truncated:
+/// write a temporary file in the same directory, flush it to disk, give it
+/// the old file's permissions, and rename it over the old file. A symlink is
+/// followed, so the link stays and its target is replaced.
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let target = match std::fs::canonicalize(path) {
+        Ok(p) => p,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => path.to_path_buf(),
+        Err(e) => return Err(e),
+    };
+    let dir = match target.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let permissions = match std::fs::metadata(&target) {
+        Ok(m) => Some(m.permissions()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(text.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    if let Some(permissions) = permissions {
+        tmp.as_file().set_permissions(permissions)?;
+    }
+    tmp.persist(&target).map_err(|e| e.error)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -302,6 +353,88 @@ mod tests {
             cli.install.clients(),
             vec![Client::ClaudeDesktop, Client::VsCode]
         );
+    }
+
+    #[test]
+    fn dry_run_shows_only_the_aimdb_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".mcp.json");
+        let original = r#"{"mcpServers": {"github-server": {"command": "x", "env": {"API_TOKEN": "secret-123"}, "headers": {"Authorization": "Bearer hidden-456"}}}}"#;
+        std::fs::write(&path, original).unwrap();
+        let opts = InstallArgs {
+            claude: false,
+            claude_code: true,
+            vscode: false,
+            opencode: false,
+            dry_run: true,
+            path: Some(path.clone()),
+        };
+        let out = install(&opts, Path::new("/usr/bin/aimdb"), &McpArgs::default()).unwrap();
+        let out = out.join("\n");
+        assert!(out.contains("would add `aimdb`"), "{out}");
+        assert!(out.contains("/usr/bin/aimdb"), "{out}");
+        for leaked in ["secret-123", "hidden-456", "API_TOKEN", "github-server"] {
+            assert!(!out.contains(leaked), "dry run printed {leaked}: {out}");
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn failed_merge_leaves_the_file_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp.json");
+        std::fs::write(&path, "{oops").unwrap();
+        let opts = InstallArgs {
+            claude: false,
+            claude_code: false,
+            vscode: true,
+            opencode: false,
+            dry_run: false,
+            path: Some(path.clone()),
+        };
+        let err = install(&opts, Path::new("aimdb"), &McpArgs::default()).unwrap_err();
+        assert!(err.contains("not changed"), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{oops");
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(leftovers.len(), 1, "temporary files left behind");
+    }
+
+    #[test]
+    fn write_replaces_atomically_and_keeps_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cfg.json");
+        std::fs::write(&path, "{}").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        }
+        write_atomic(&path, "{\"a\": 1}\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\": 1}\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o640);
+        }
+        let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(entries.len(), 1, "temporary file left behind");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_through_a_symlink_keeps_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.json");
+        let link = dir.path().join("link.json");
+        std::fs::write(&real, "{}").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic(&link, "{\"b\": 2}\n").unwrap();
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "{\"b\": 2}\n");
     }
 
     #[test]
