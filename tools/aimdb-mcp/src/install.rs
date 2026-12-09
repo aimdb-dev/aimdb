@@ -20,7 +20,8 @@
 //!   `headers`), and the output may end up in logs.
 //! - The new file is written next to the old one and renamed over it, so an
 //!   interrupted or failed write leaves the old config in place. The old
-//!   file's permissions are kept.
+//!   file's permissions are kept; a new file gets the usual mode (`0o666`
+//!   less the umask).
 //! - A symbolic link is refused and left unchanged: renaming over it would
 //!   replace the link with a regular file.
 
@@ -148,6 +149,9 @@ fn is_symlink(path: &Path) -> std::io::Result<bool> {
 /// Replace `path` with `text` without a moment where the file is truncated:
 /// write a temporary file in the same directory, flush it to disk, give it
 /// the old file's permissions, and rename it over the old file.
+///
+/// A new file gets the mode any newly written file gets (`0o666` less the
+/// umask), not the owner-only mode temporary files are created with.
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     let dir = match path.parent() {
         Some(d) if !d.as_os_str().is_empty() => d,
@@ -158,7 +162,14 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Passed to open(2), so the umask applies, as for std::fs::write.
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let mut tmp = builder.tempfile_in(dir)?;
     tmp.write_all(text.as_bytes())?;
     tmp.as_file().sync_all()?;
     if let Some(permissions) = permissions {
@@ -292,6 +303,21 @@ mod tests {
         }
         let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
         assert_eq!(entries.len(), 1, "temporary file left behind");
+    }
+
+    /// A new file gets `0o666` less the umask, like `std::fs::write`, not the
+    /// owner-only mode of a temporary file.
+    #[cfg(unix)]
+    #[test]
+    fn new_file_gets_the_umask_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let reference = dir.path().join("reference");
+        std::fs::write(&reference, "").unwrap();
+        let path = dir.path().join(".mcp.json");
+        write_atomic(&path, "{}\n").unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), mode(&reference));
     }
 
     /// A symlink is refused, whether its target exists or not, also with
