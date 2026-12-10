@@ -1,7 +1,7 @@
 //! Inbound topic patterns: `{name}` captures one level, `{name..}` the rest.
 //! Matching belongs to the connector's [`TopicGrammar`].
 
-use alloc::{boxed::Box, format, string::String, vec::Vec};
+use alloc::{boxed::Box, format, string::String, sync::Arc, vec::Vec};
 use core::fmt;
 
 use crate::inbound_key::KeyId;
@@ -127,7 +127,7 @@ pub struct TopicMatch<'a> {
     topic: &'a str,
     names: &'a [Box<str>],
     spans: &'a Spans,
-    key: Option<KeyId>,
+    key: Option<(KeyId, &'a Arc<str>)>,
 }
 
 impl<'a> TopicMatch<'a> {
@@ -135,7 +135,7 @@ impl<'a> TopicMatch<'a> {
         topic: &'a str,
         names: &'a [Box<str>],
         spans: &'a Spans,
-        key: Option<KeyId>,
+        key: Option<(KeyId, &'a Arc<str>)>,
     ) -> Self {
         Self {
             topic,
@@ -158,7 +158,14 @@ impl<'a> TopicMatch<'a> {
 
     /// `Some` iff the link is keyed.
     pub fn key(&self) -> Option<KeyId> {
-        self.key
+        self.key.map(|(id, _)| id)
+    }
+
+    /// The value [`key`](Self::key) stands for: the same interned `Arc` for
+    /// every message from this sender. `Some` iff the link is keyed. Clone it
+    /// only to keep it.
+    pub fn key_name(&self) -> Option<&'a Arc<str>> {
+        self.key.map(|(_, name)| name)
     }
 }
 

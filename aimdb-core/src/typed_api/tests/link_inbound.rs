@@ -328,6 +328,47 @@ async fn inbound_dispatch_routes_patterns_with_shared_keys() {
 }
 
 #[tokio::test]
+async fn key_name_is_the_interned_name_and_none_when_unkeyed() {
+    type Names = Arc<spin::Mutex<Vec<(Option<crate::KeyId>, Option<Arc<str>>)>>>;
+    let (keyed, unkeyed): (Names, Names) = Default::default();
+    let (seen_keyed, seen_unkeyed) = (keyed.clone(), unkeyed.clone());
+    let (db, _, _) = inbound_db(move |reg| {
+        reg.link_from("mqtt://temp/{d}")
+            .key("d", 4)
+            .with_match_deserializer(move |ctx, m, bytes| {
+                seen_keyed.lock().push((m.key(), m.key_name().cloned()));
+                key_deser(ctx, m, bytes)
+            })
+            .finish();
+        reg.link_from("mqtt://hum/{d}")
+            .with_match_deserializer(move |_ctx, m, _bytes| {
+                seen_unkeyed.lock().push((m.key(), m.key_name().cloned()));
+                Ok(TestRecord { value: 0 })
+            })
+            .finish();
+    })
+    .await;
+
+    let inbound = crate::InboundDispatch::new(&db, "mqtt", &Plus).expect("routes compile");
+    for topic in ["temp/lamp-1", "temp/lamp-2", "temp/lamp-1", "hum/lamp-1"] {
+        inbound.dispatch(topic, b"");
+    }
+
+    let keyed = keyed.lock();
+    let names: Vec<_> = keyed.iter().map(|(_, n)| n.as_deref()).collect();
+    assert_eq!(names, [Some("lamp-1"), Some("lamp-2"), Some("lamp-1")]);
+    let (key, first) = (keyed[0].0.unwrap(), keyed[0].1.as_ref().unwrap());
+    assert!(
+        Arc::ptr_eq(first, keyed[2].1.as_ref().unwrap()),
+        "one Arc per sender"
+    );
+    assert!(!Arc::ptr_eq(first, keyed[1].1.as_ref().unwrap()));
+    let interned = db.inbound_key_name("rec.in", key).unwrap();
+    assert!(Arc::ptr_eq(first, &interned), "the key table's own Arc");
+    assert_eq!(*unkeyed.lock(), [(None, None)]);
+}
+
+#[tokio::test]
 async fn inbound_dispatch_rejects_links_it_cannot_compile() {
     let (db, _, _) = inbound_db(|reg| {
         reg.link_from("mqtt://s/{d}/t")
