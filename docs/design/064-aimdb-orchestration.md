@@ -732,8 +732,14 @@ Tests:
 
 ### 6.5 Known limits
 
-- `.shared()` exists on transforms and joins, not on `.source()` or
-  `.tap()`.
+- On a registrar, declare reads immediately before the consuming callback,
+  e.g. `r.shared(STATE).source(|ctx, out, state| …)` or
+  `r.shared(STATE).tap(|ctx, reader, state| …)`. Multiple declarations
+  supply a tuple in declaration order. The skew check compares a source's
+  shared reads with each other. For each tap it also includes the observed
+  record. Only source and transform reads contribute to output ancestry.
+- On Embassy, each shared handle peeks at the watch directly and consumes
+  zero subscriber slots on the shared record.
 - The graph sees only declared stages. A spawned task, the controller
   included, is outside the read-skew check.
 - A device command transform stopped by `OnLag::Stop` is only logged.

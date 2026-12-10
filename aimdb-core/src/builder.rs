@@ -851,7 +851,19 @@ impl AimDbBuilder {
         // record anyone may write would be an untracked dependency.
         let single_latest = crate::buffer::BufferCfg::SingleLatest.name();
         for entry in &storages {
-            for (shared_key, type_id, type_name) in entry.record.transform_shared() {
+            for (shared_key, type_id, type_name) in entry
+                .record
+                .transform_shared()
+                .into_iter()
+                .chain(entry.record.source_shared())
+                .chain(
+                    entry
+                        .record
+                        .tap_shared()
+                        .into_iter()
+                        .flat_map(|(_, reads)| reads),
+                )
+            {
                 let Some(shared) = by_key
                     .get(shared_key.as_str())
                     .and_then(|id| storages.get(id.index()))
@@ -918,9 +930,15 @@ impl AimDbBuilder {
                     has_outbound_link: !outbound_links.is_empty(),
                     outbound_links,
                     schema: record.schema().cloned(),
+                    tap_shared: record
+                        .tap_shared()
+                        .into_iter()
+                        .map(|(i, ds)| (i, ds.into_iter().map(|(k, _, _)| k).collect()))
+                        .collect(),
                     shared: record
                         .transform_shared()
                         .into_iter()
+                        .chain(record.source_shared())
                         .map(|(key, _, _)| key)
                         .collect(),
                 }

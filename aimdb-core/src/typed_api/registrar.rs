@@ -215,6 +215,10 @@ where
         Fut: Future<Output = ()> + Send + 'static,
     {
         self.rec.set_producer(f);
+        self.finish_source()
+    }
+
+    pub(crate) fn finish_source(&mut self) -> &mut Self {
         #[cfg(feature = "observability")]
         {
             let (idx, _) = self.rec.profiling_mut().push_source();
@@ -244,6 +248,10 @@ where
         T: Sync,
     {
         self.rec.add_consumer(f);
+        self.finish_tap()
+    }
+
+    pub(crate) fn finish_tap(&mut self) -> &mut Self {
         #[cfg(feature = "observability")]
         {
             let (idx, _) = self.rec.profiling_mut().push_tap();

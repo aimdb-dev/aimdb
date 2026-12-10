@@ -23,7 +23,7 @@ pub mod join;
 mod shared;
 pub mod single;
 
-pub use shared::{PushShared, Shared};
+pub use shared::{PushShared, Shared, SharedStageBuilder};
 pub(crate) use shared::{SharedDecl, SharedDecls};
 
 // Public re-exports

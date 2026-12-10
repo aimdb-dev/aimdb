@@ -57,7 +57,7 @@ use crate::SchemaType;
 )]
 pub trait Shareable: SchemaType {}
 
-/// Adds `.shared(KEY)` to the transform builders, for keys that declare a
+/// Adds `.shared(KEY)` to record registrars and transform builders, for keys that declare a
 /// [`Shareable`] contract.
 ///
 /// On a single-input [`TransformBuilder`] it returns a
@@ -66,6 +66,9 @@ pub trait Shareable: SchemaType {}
 /// [`SharedJoinBuilder`], whose task receives them after the trigger
 /// receiver and the producer. Each handle is a [`Shared<T>`] bound during
 /// `build()`; a stage reads at most four.
+///
+/// On a registrar, chain declarations before `.source()` or `.tap()`. The
+/// callback receives its handles after the producer or reader.
 ///
 /// A contract that is not `Shareable` does not compile:
 ///
@@ -184,6 +187,50 @@ where
     type Handles = H;
     type Next<T: Send + Sync + 'static>
         = SharedJoinBuilder<O, <H as PushShared<T>>::Out>
+    where
+        H: PushShared<T>;
+
+    fn shared<K>(self, key: K) -> Self::Next<K::Contract>
+    where
+        K: TypedKey,
+        K::Schema: ContractDeclared,
+        K::Contract: Shareable,
+        H: PushShared<K::Contract>,
+    {
+        self.__shared(key)
+    }
+}
+
+impl<'r, 'a, O, S> ShareableExt for &'r mut aimdb_core::RecordRegistrar<'a, O, S>
+where
+    S: aimdb_core::SchemaState,
+    O: Send + Sync + Clone + core::fmt::Debug + 'static,
+{
+    type Handles = ();
+    type Next<T: Send + Sync + 'static>
+        = aimdb_core::transform::SharedStageBuilder<'r, 'a, O, S, Shared<T>>
+    where
+        (): PushShared<T>;
+
+    fn shared<K>(self, key: K) -> Self::Next<K::Contract>
+    where
+        K: TypedKey,
+        K::Schema: ContractDeclared,
+        K::Contract: Shareable,
+    {
+        self.__shared(key)
+    }
+}
+
+impl<'r, 'a, O, S, H> ShareableExt for aimdb_core::transform::SharedStageBuilder<'r, 'a, O, S, H>
+where
+    S: aimdb_core::SchemaState,
+    O: Send + Sync + Clone + core::fmt::Debug + 'static,
+    H: Send + Sync + 'static,
+{
+    type Handles = H;
+    type Next<T: Send + Sync + 'static>
+        = aimdb_core::transform::SharedStageBuilder<'r, 'a, O, S, <H as PushShared<T>>::Out>
     where
         H: PushShared<T>;
 

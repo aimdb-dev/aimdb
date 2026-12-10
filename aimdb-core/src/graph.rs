@@ -78,10 +78,12 @@ pub struct GraphNode {
     pub outbound_links: Vec<String>,
     /// The schema the record carries, if one was set
     pub schema: Option<SchemaInfo>,
-    /// Records this record's transform reads with `.shared()`, in
+    /// Records this record's source or transform reads with `.shared()`, in
     /// declaration order. They never trigger it and are not part of the
     /// start order.
     pub shared: Vec<String>,
+    /// Observer dependencies grouped by zero-based tap index.
+    pub tap_shared: Vec<(usize, Vec<String>)>,
 }
 
 // ============================================================================
@@ -118,7 +120,7 @@ pub enum EdgeType {
         protocol: String,
     },
     /// A `.shared()` read: from the record read to the record whose
-    /// transform reads it. Not a trigger and not part of the start order.
+    /// source, transform or tap reads it. Not a trigger and not part of the start order.
     Shared,
 }
 
@@ -130,7 +132,7 @@ pub enum EdgeType {
 /// [`DependencyGraph::read_skew_risks`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadSkewRisk {
-    /// The record whose transform or join reads both.
+    /// The record key for a writer, or the record key and tap index for an observer.
     pub stage: String,
     /// The two records it reads, in the order the stage declares them:
     /// trigger inputs first, then `.shared()` reads.
@@ -365,7 +367,11 @@ impl DependencyGraph {
                 }
 
                 // One edge per `.shared()` read, from the record read
-                for shared in &info.shared {
+                for shared in info
+                    .shared
+                    .iter()
+                    .chain(info.tap_shared.iter().flat_map(|(_, keys)| keys))
+                {
                     edges.push(GraphEdge {
                         from: Some(shared.clone()),
                         to: Some(info.key.clone()),
@@ -451,21 +457,11 @@ impl DependencyGraph {
         let start_position = |key: &String| self.topo_order.iter().position(|t| t == key);
 
         let mut risks = Vec::new();
-        for node in &self.nodes {
-            let triggers: Vec<&String> = match &node.origin {
-                RecordOrigin::Transform { input } => alloc::vec![input],
-                RecordOrigin::TransformJoin { inputs } => inputs.iter().collect(),
-                _ => continue,
-            };
-            let reads: Vec<(&String, bool)> = triggers
-                .into_iter()
-                .map(|k| (k, false))
-                .chain(node.shared.iter().map(|k| (k, true)))
-                .collect();
+        let mut check = |stage: &str, reads: Vec<(&String, bool)>| {
             // One read has nothing to disagree with; skip its ancestry walk,
             // so a chain of single-input transforms stays linear.
             if reads.len() < 2 {
-                continue;
+                return;
             }
             let lineages: Vec<_> = reads.iter().map(|(k, _)| lineage(k)).collect();
             for i in 0..reads.len() {
@@ -477,12 +473,31 @@ impl DependencyGraph {
                     }
                     common.sort_by_key(start_position);
                     risks.push(ReadSkewRisk {
-                        stage: node.key.clone(),
+                        stage: stage.to_string(),
                         reads: (reads[i].0.clone(), reads[j].0.clone()),
                         common,
                         via_shared: reads[i].1 || reads[j].1,
                     });
                 }
+            }
+        };
+        for node in &self.nodes {
+            let triggers: Vec<&String> = match &node.origin {
+                RecordOrigin::Transform { input } => alloc::vec![input],
+                RecordOrigin::TransformJoin { inputs } => inputs.iter().collect(),
+                _ => Vec::new(),
+            };
+            let reads: Vec<(&String, bool)> = triggers
+                .into_iter()
+                .map(|k| (k, false))
+                .chain(node.shared.iter().map(|k| (k, true)))
+                .collect();
+            check(&node.key, reads);
+            for (index, shared) in &node.tap_shared {
+                let reads = core::iter::once((&node.key, false))
+                    .chain(shared.iter().map(|key| (key, true)))
+                    .collect();
+                check(&alloc::format!("{} tap {}", node.key, index), reads);
             }
         }
         risks
@@ -525,6 +540,7 @@ mod tests {
             outbound_links: Vec::new(),
             schema: None,
             shared: Vec::new(),
+            tap_shared: Vec::new(),
         }
     }
 

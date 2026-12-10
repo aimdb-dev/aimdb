@@ -417,3 +417,88 @@ async fn a_shared_record_must_have_a_buffer() {
         "{errors:?}"
     );
 }
+
+#[tokio::test]
+async fn source_and_tap_bind_their_own_shared_handles() {
+    let mut b = builder();
+    state_record(&mut b, MODE);
+    state_record(&mut b, OTHER);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    b.configure(TICK, |r| {
+        r.buffer(RING)
+            .shared(MODE)
+            .source(|_, out, mode| async move {
+                if mode.latest().unwrap().value == Mode::On {
+                    out.produce(7);
+                }
+            })
+            .shared(OTHER)
+            .tap(|_, mut events, other| async move {
+                let tick = events.recv().await.unwrap().value;
+                tx.send((tick, other.latest().unwrap().value)).unwrap();
+            });
+    });
+    let (db, runner) = b.build().await.unwrap();
+    let graph = db.inner().dependency_graph();
+    let node = graph.node("s.tick").unwrap();
+    assert_eq!(node.shared, ["s.mode"]);
+    assert_eq!(node.tap_shared, [(0, vec![String::from("s.other")])]);
+    let edges: Vec<_> = graph
+        .edges
+        .iter()
+        .filter(|e| matches!(e.edge_type, EdgeType::Shared) && e.to.as_deref() == Some("s.tick"))
+        .map(|e| e.from.as_deref())
+        .collect();
+    assert_eq!(edges, [Some("s.mode"), Some("s.other")]);
+    db.producer(MODE).unwrap().produce(Mode::On);
+    db.producer(OTHER).unwrap().produce(Mode::Off);
+    tokio::spawn(runner.run());
+    assert_eq!(timeout(WAIT, rx).await.unwrap().unwrap(), (7, Mode::Off));
+}
+
+#[tokio::test]
+async fn skew_is_checked_within_each_callback() {
+    for separate_taps in [true, false] {
+        let mut b = builder();
+        state_record(&mut b, MODE);
+        b.configure(OTHER, |r| {
+            r.buffer(BufferCfg::SingleLatest)
+                .single_writer()
+                .transform(MODE, |t| t.map(|mode| Some(*mode)));
+        });
+        b.configure(TICK, |r| {
+            r.buffer(RING);
+            if separate_taps {
+                r.shared(MODE)
+                    .tap(|_, _, _| async {})
+                    .shared(OTHER)
+                    .tap(|_, _, _| async {});
+            } else {
+                r.shared(MODE).shared(OTHER).source(|_, _, (_, _)| async {});
+            }
+        });
+        let result = b.build().await;
+        if separate_taps {
+            result.unwrap();
+        } else {
+            assert!(messages(result).iter().any(|e| e.contains("read skew")));
+        }
+    }
+}
+
+#[tokio::test]
+async fn tap_checks_observed_value_against_shared_state() {
+    let mut b = builder();
+    state_record(&mut b, MODE);
+    b.configure(TICK, |r| {
+        r.buffer(RING)
+            .shared(MODE)
+            .source(|_, _, _| async {})
+            .shared(MODE)
+            .tap(|_, _, _| async {});
+    });
+    let errors = messages(b.build().await);
+    assert!(errors
+        .iter()
+        .any(|e| e.contains("s.tick tap 0") && e.contains("read skew")));
+}

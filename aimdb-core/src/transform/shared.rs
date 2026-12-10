@@ -187,3 +187,75 @@ impl<H: Send + Sync + 'static> SharedDecls<H> {
         (self.decls, self.bind)
     }
 }
+
+use crate::{RecordRegistrar, SchemaState};
+
+/// Shared reads for the next source or tap on a record.
+#[must_use = "register a source or tap to use these reads"]
+pub struct SharedStageBuilder<'r, 'a, T: Send + Sync + Clone + Debug + 'static, S: SchemaState, H> {
+    registrar: &'r mut RecordRegistrar<'a, T, S>,
+    shared: SharedDecls<H>,
+}
+
+impl<'a, T: Send + Sync + Clone + Debug + 'static, S: SchemaState> RecordRegistrar<'a, T, S> {
+    #[doc(hidden)]
+    pub fn __shared<K: TypedKey>(
+        &mut self,
+        key: K,
+    ) -> SharedStageBuilder<'_, 'a, T, S, Shared<K::Contract>> {
+        SharedStageBuilder {
+            registrar: self,
+            shared: SharedDecls::none().push(key),
+        }
+    }
+}
+
+impl<
+        'r,
+        'a,
+        T: Send + Sync + Clone + Debug + 'static,
+        S: SchemaState,
+        H: Send + Sync + 'static,
+    > SharedStageBuilder<'r, 'a, T, S, H>
+{
+    #[doc(hidden)]
+    pub fn __shared<K: TypedKey>(self, key: K) -> SharedStageBuilder<'r, 'a, T, S, H::Out>
+    where
+        H: PushShared<K::Contract>,
+    {
+        SharedStageBuilder {
+            registrar: self.registrar,
+            shared: self.shared.push(key),
+        }
+    }
+
+    /// Register a source receiving its shared handles as the last argument.
+    pub fn source<F, Fut>(self, f: F) -> &'r mut RecordRegistrar<'a, T, S>
+    where
+        F: FnOnce(crate::RuntimeContext, crate::Producer<T>, H) -> Fut + Send + 'static,
+        Fut: core::future::Future<Output = ()> + Send + 'static,
+    {
+        let (decls, bind) = self.shared.into_parts();
+        let rec = &mut self.registrar.rec;
+        rec.set_source_factory(
+            decls,
+            Box::new(move |db, stage| Ok(Box::pin(f(db.runtime_ctx(), stage, bind(db)?)))),
+        );
+        self.registrar.finish_source()
+    }
+
+    /// Register a tap receiving its shared handles as the last argument.
+    pub fn tap<F, Fut>(self, f: F) -> &'r mut RecordRegistrar<'a, T, S>
+    where
+        F: FnOnce(crate::RuntimeContext, crate::Reader<T>, H) -> Fut + Send + 'static,
+        Fut: core::future::Future<Output = ()> + Send + 'static,
+    {
+        let (decls, bind) = self.shared.into_parts();
+        let rec = &mut self.registrar.rec;
+        rec.add_tap_factory(
+            decls,
+            Box::new(move |db, stage| Ok(Box::pin(f(db.runtime_ctx(), stage, bind(db)?)))),
+        );
+        self.registrar.finish_tap()
+    }
+}

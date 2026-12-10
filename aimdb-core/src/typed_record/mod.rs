@@ -20,6 +20,9 @@
 
 use alloc::boxed::Box;
 
+/// Record key, type ID and diagnostic type name for a declared read.
+pub type DeclaredRead = (alloc::string::String, core::any::TypeId, &'static str);
+
 mod any_record;
 #[cfg(feature = "remote")]
 mod events;
@@ -61,17 +64,14 @@ pub(crate) type BoxFuture<'a, T> =
 /// Type alias for a `.tap()` closure stored in TypedRecord.
 /// Each tap receives the [`RuntimeContext`](crate::RuntimeContext) and a
 /// [`Reader<T>`](crate::Reader) subscribed during `build()`.
-pub(in crate::typed_record) type ConsumerServiceFn<T> =
-    Box<dyn FnOnce(crate::RuntimeContext, crate::Reader<T>) -> BoxFuture<'static, ()> + Send>;
+pub(in crate::typed_record) type ConsumerServiceFn<T> = Box<
+    dyn FnOnce(&crate::AimDb, crate::Reader<T>) -> crate::DbResult<BoxFuture<'static, ()>> + Send,
+>;
 
-/// Type alias for producer service closure stored in TypedRecord
-/// Takes (RuntimeContext, Producer<T>) and returns a Future
-/// This will be auto-spawned during build().
-/// `Send` only — `Sync` is not required because the closure is taken out of
-/// `Mutex<Option<...>>` exactly once via `.take()`, and `Mutex<T>: Sync`
-/// already holds when `T: Send`. Matches the consumer-side `ConsumerServiceFn`.
-pub(in crate::typed_record) type ProducerServiceFn<T> =
-    Box<dyn FnOnce(crate::RuntimeContext, crate::Producer<T>) -> BoxFuture<'static, ()> + Send>;
+/// Binds the source's declared reads and constructs its future during build.
+pub(in crate::typed_record) type ProducerServiceFn<T> = Box<
+    dyn FnOnce(&crate::AimDb, crate::Producer<T>) -> crate::DbResult<BoxFuture<'static, ()>> + Send,
+>;
 
 #[cfg(all(test, feature = "remote"))]
 mod tests;
