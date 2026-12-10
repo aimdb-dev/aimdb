@@ -959,7 +959,7 @@ where
 /// queue, not the record buffer, decides what survives.
 ///
 /// Across a reconnect, each inbound pump subscribes again and the server's
-/// late-join snapshot brings its record up to date (see [`inbound_pump`]).
+/// late-join snapshot brings its record up to date.
 /// Outbound routes forward only new writes; a value written during the outage
 /// waits in the command queue.
 pub fn pump_client(
