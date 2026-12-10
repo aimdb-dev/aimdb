@@ -55,12 +55,13 @@ impl KeyTable {
         }
     }
 
-    /// The key for `name`, assigned if new. `None` when the table is full;
-    /// the caller drops the message and it is counted.
-    pub(crate) fn key(&self, name: &str) -> Option<KeyId> {
+    /// The key for `name`, assigned if new, and the interned name: the same
+    /// `Arc` every time. `None` when the table is full; the caller drops the
+    /// message and it is counted.
+    pub(crate) fn key(&self, name: &str) -> Option<(KeyId, Arc<str>)> {
         let mut keys = lock(&self.keys);
-        if let Some(&id) = keys.by_name.get(name) {
-            return Some(id);
+        if let Some((interned, &id)) = keys.by_name.get_key_value(name) {
+            return Some((id, interned.clone()));
         }
         let Some(id) = u16::try_from(keys.names.len() + 1)
             .ok()
@@ -75,8 +76,8 @@ impl KeyTable {
         };
         let name: Arc<str> = name.into();
         keys.names.push(name.clone());
-        keys.by_name.insert(name, id);
-        Some(id)
+        keys.by_name.insert(name.clone(), id);
+        Some((id, name))
     }
 
     /// The value `key` stands for.
@@ -113,10 +114,13 @@ mod tests {
     #[test]
     fn keys_are_assigned_in_order_and_stable() {
         let t = table(4);
-        let a = t.key("kitchen").unwrap();
-        let b = t.key("hall").unwrap();
+        let (a, kitchen) = t.key("kitchen").unwrap();
+        let (b, _) = t.key("hall").unwrap();
         assert_eq!((a.index(), b.index()), (0, 1));
-        assert_eq!(t.key("kitchen"), Some(a));
+        let (again, interned) = t.key("kitchen").unwrap();
+        assert_eq!(again, a);
+        assert!(Arc::ptr_eq(&kitchen, &interned));
+        assert!(Arc::ptr_eq(&kitchen, &t.name(a).unwrap()));
         assert_eq!(t.assigned(), 2);
         assert_eq!(t.name(a).as_deref(), Some("kitchen"));
         assert_eq!(t.name(b).as_deref(), Some("hall"));
@@ -125,18 +129,18 @@ mod tests {
     #[test]
     fn full_table_drops_new_values_and_keeps_known_ones() {
         let t = table(2);
-        let a = t.key("a").unwrap();
+        let (a, _) = t.key("a").unwrap();
         t.key("b").unwrap();
-        assert_eq!(t.key("c"), None);
-        assert_eq!(t.key("d"), None);
-        assert_eq!(t.key("a"), Some(a));
+        assert!(t.key("c").is_none());
+        assert!(t.key("d").is_none());
+        assert_eq!(t.key("a").map(|(k, _)| k), Some(a));
         assert_eq!((t.capacity(), t.assigned(), t.dropped()), (2, 2, 2));
     }
 
     #[test]
     fn unknown_key_has_no_name() {
         let big = table(8);
-        let foreign = big.key("x").and(big.key("y")).unwrap();
+        let (foreign, _) = big.key("x").and(big.key("y")).unwrap();
         assert_eq!(table(8).name(foreign), None);
     }
 
@@ -145,11 +149,11 @@ mod tests {
         let t = table(u16::MAX);
         for i in 0..u16::MAX {
             assert_eq!(
-                t.key(&alloc::format!("{i}")).map(KeyId::index),
+                t.key(&alloc::format!("{i}")).map(|(k, _)| k.index()),
                 Some(usize::from(i))
             );
         }
-        assert_eq!(t.key("one more"), None);
+        assert!(t.key("one more").is_none());
         assert_eq!(t.dropped(), 1);
     }
 }

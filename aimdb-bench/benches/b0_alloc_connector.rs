@@ -5,7 +5,7 @@
 //!
 //! - **Inbound:** `InboundDispatch::dispatch` for an exact topic, a pattern
 //!   (`{device}`, MQTT grammar), and a keyed pattern with a known and a new
-//!   key.
+//!   key; the keyed rows read `TopicMatch::key_name()`.
 //! - **Outbound:** `OutboundRoutes::next` with a static topic, a written topic
 //!   and the owned serializer, plus eight routes that are all ready
 //!   (round-robin) and one pull that parks before every value (the waker
@@ -217,9 +217,12 @@ async fn pattern_db(keyed: bool) -> AimDb {
             } else {
                 link
             };
+            // Reads the key and its interned name, as a device table would.
             link.with_match_deserializer(|_ctx, m, bytes| {
                 Ok(reading(
-                    bytes[0] as usize + m.key().map_or(0, |k| k.index()),
+                    bytes[0] as usize
+                        + m.key().map_or(0, |k| k.index())
+                        + m.key_name().map_or(0, |n| n.len()),
                 ))
             })
             .finish();

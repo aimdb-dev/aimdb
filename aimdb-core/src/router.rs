@@ -108,8 +108,9 @@ impl CompiledRoute {
         }
     }
 
-    /// The message's key; `None` when the key table is full.
-    fn key(&self, topic: &str, spans: &Spans) -> Option<Option<KeyId>> {
+    /// The message's key and its interned name; `None` when the key table is
+    /// full.
+    fn key(&self, topic: &str, spans: &Spans) -> Option<Option<(KeyId, Arc<str>)>> {
         let Some((table, capture)) = &self.key else {
             return Some(None);
         };
@@ -163,6 +164,9 @@ impl Router {
                     log_debug!("Key table full, dropped message on '{}'", resource_id);
                     continue;
                 };
+                // The name lives on this stack frame for the ingest call;
+                // `TopicMatch` borrows it.
+                let key = key.as_ref().map(|(id, name)| (*id, name));
                 let m = TopicMatch::new(resource_id, &route.names, &spans, key);
                 match (route.ingest)(ctx, &m, payload) {
                     Ok(outcome) => {
@@ -272,6 +276,7 @@ mod tests {
         let seen = seen.clone();
         Arc::new(move |_ctx, m, _payload| {
             let caps = names.iter().map(|n| m.get(n).map(String::from)).collect();
+            assert_eq!(m.key().is_some(), m.key_name().is_some());
             seen.lock()
                 .unwrap()
                 .push((m.topic().to_string(), caps, m.key().map(|k| k.index())));
