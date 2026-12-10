@@ -1,6 +1,5 @@
 use crate::transform::events::{report, TransformEvent};
 
-use core::any::{type_name, TypeId};
 use core::fmt::Debug;
 use core::marker::PhantomData;
 
@@ -259,7 +258,7 @@ where
     let (shared, bind) = shared.into_parts();
 
     TransformDescriptor {
-        triggers: vec![(input_key, TypeId::of::<I>(), type_name::<I>())],
+        triggers: vec![crate::stage::DeclaredRead::of::<I>(input_key)],
         sampled: shared,
         build_fn: Box::new(move |producer, db, output_key, profiling| {
             // Subscribe and bind now, during `build()`: a ring reader taken on
