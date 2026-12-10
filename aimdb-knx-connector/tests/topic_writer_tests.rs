@@ -359,11 +359,8 @@ async fn test_knx_topic_resolver_with_connector_registration() {
     builder.configure(key_knx_switch_zone1_3, |reg| {
         reg.buffer(BufferCfg::SingleLatest)
             .link_from("knx://1/2/0") // Fallback group address
-            .with_topic_resolver(|| {
-                std::env::var("KNX_SWITCH_INPUT")
-                    .ok()
-                    .map(|addr| format!("knx://{}", addr))
-            })
+            // Resolvers return the bare group address, without the scheme.
+            .with_topic_resolver(|| std::env::var("KNX_SWITCH_INPUT").ok())
             .with_deserializer(|_ctx, data: &[u8]| {
                 SwitchState::from_knx_bytes(data).map_err(Into::into)
             })

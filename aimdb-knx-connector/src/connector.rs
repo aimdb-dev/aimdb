@@ -81,7 +81,7 @@ where
             // Built here, so routes are subscribed before the task first runs:
             // a command produced while the tunnel connects waits in its record
             // buffer and goes out once the handshake completes.
-            let inbound = InboundDispatch::new(db, "knx", &aimdb_core::ExactGrammar)?;
+            let inbound = InboundDispatch::new(db, "knx", &crate::KnxGrammar)?;
             let outbound = OutboundRoutes::new(db, "knx")?;
             let task: BoxFuture = Box::pin(connection_task(
                 self.binder.clone(),

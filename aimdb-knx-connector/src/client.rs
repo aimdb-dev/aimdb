@@ -489,8 +489,53 @@ mod tests {
         assert_eq!(buf[len - 1], 0x81, "APCI GroupValueWrite | value 1");
     }
 
+    /// What a pattern route saw: its captures and its key's index.
+    type Captured = (String, Option<usize>);
+
+    /// Send a GroupValueWrite of 1 to `main/middle/sub` with tunnel sequence
+    /// `seq`, and wait for its TUNNELING_ACK.
+    async fn send_group_write(
+        gateway: &tokio::net::UdpSocket,
+        client_addr: SocketAddr,
+        seq: u8,
+        [main, middle, sub]: [u8; 3],
+    ) {
+        let cemi = [
+            0x29,
+            0x00,
+            0xBC,
+            0xE0,
+            0x00,
+            0x00,
+            (main << 3) | middle,
+            sub,
+            0x01,
+            0x00,
+            0x81,
+        ];
+        let total = 6 + 4 + cemi.len() as u16;
+        let mut telegram = vec![0x06, 0x10, 0x04, 0x20];
+        telegram.extend_from_slice(&total.to_be_bytes());
+        telegram.extend_from_slice(&[0x04, 7, seq, 0x00]);
+        telegram.extend_from_slice(&cemi);
+        gateway
+            .send_to(&telegram, client_addr)
+            .await
+            .expect("send telegram");
+
+        let mut buf = [0u8; 128];
+        tokio::time::timeout(RECV_TIMEOUT, gateway.recv_from(&mut buf))
+            .await
+            .expect("no TUNNELING_ACK")
+            .expect("recv_from");
+        assert_eq!(u16::from_be_bytes([buf[2], buf[3]]), 0x0421);
+        assert_eq!(buf[8], seq, "sequence echoed");
+    }
+
     /// A db whose `knx` connector tunnels to `gateway`: record `in` reads group
-    /// 1/0/7 and record `out` writes group 1/0/8.
+    /// 1/0/7, record `out` writes group 1/0/8, and two keyed pattern records
+    /// record what they captured: `pattern` on `1/{middle}/{sub}` keyed by
+    /// `sub`, and `whole` on `{address..}` keyed by `address`.
     async fn knx_db(gateway: SocketAddr) -> (aimdb_core::AimDb, aimdb_core::builder::AimDbRunner) {
         let key_in_1 = aimdb_core::Name::<u8>::new("in");
         let key_out_2 = aimdb_core::Name::<u8>::new("out");
@@ -508,6 +553,31 @@ mod tests {
                     data.first()
                         .copied()
                         .ok_or_else(|| aimdb_core::IngestError::from("empty"))
+                })
+                .finish();
+        });
+        builder.configure(aimdb_core::Name::<Captured>::new("pattern"), |reg| {
+            reg.buffer(BufferCfg::SpmcRing { capacity: 4 })
+                .link_from("knx://1/{middle}/{sub}")
+                .key("sub", 4)
+                .with_match_deserializer(|_ctx, m, _data| {
+                    let (middle, sub) = (m.get("middle"), m.get("sub"));
+                    Ok((
+                        format!("{}/{}", middle.unwrap_or("-"), sub.unwrap_or("-")),
+                        m.key().map(aimdb_core::KeyId::index),
+                    ))
+                })
+                .finish();
+        });
+        builder.configure(aimdb_core::Name::<Captured>::new("whole"), |reg| {
+            reg.buffer(BufferCfg::SpmcRing { capacity: 4 })
+                .link_from("knx://{address..}")
+                .key("address", 4)
+                .with_match_deserializer(|_ctx, m, _data| {
+                    Ok((
+                        m.get("address").unwrap_or("-").to_string(),
+                        m.key().map(aimdb_core::KeyId::index),
+                    ))
                 })
                 .finish();
         });
@@ -532,37 +602,47 @@ mod tests {
         let (db, runner) = knx_db(gateway.local_addr().expect("gateway addr")).await;
         let record_key_1 = aimdb_core::Name::<u8>::new("in");
         let mut inbound = db.subscribe(record_key_1).expect("subscribe");
+        let mut pattern = db
+            .subscribe(aimdb_core::Name::<Captured>::new("pattern"))
+            .expect("subscribe pattern");
+        let mut whole = db
+            .subscribe(aimdb_core::Name::<Captured>::new("whole"))
+            .expect("subscribe whole");
         let task = tokio::spawn(runner.run());
 
         let client_addr = accept_connect(&gateway).await;
 
-        // Inbound telegram -> ACK on the wire, value in the record.
-        let cemi = [
-            0x29, 0x00, 0xBC, 0xE0, 0x00, 0x00, 0x08, 0x07, 0x01, 0x00, 0x81,
-        ];
-        let total = 6 + 4 + cemi.len() as u16;
-        let mut telegram = vec![0x06, 0x10, 0x04, 0x20];
-        telegram.extend_from_slice(&total.to_be_bytes());
-        telegram.extend_from_slice(&[0x04, 7, 42, 0x00]);
-        telegram.extend_from_slice(&cemi);
-        gateway
-            .send_to(&telegram, client_addr)
-            .await
-            .expect("send telegram");
-
-        let mut buf = [0u8; 128];
-        tokio::time::timeout(RECV_TIMEOUT, gateway.recv_from(&mut buf))
-            .await
-            .expect("no TUNNELING_ACK")
-            .expect("recv_from");
-        assert_eq!(u16::from_be_bytes([buf[2], buf[3]]), 0x0421);
-        assert_eq!(buf[8], 42, "sequence echoed");
+        // Inbound telegrams -> ACK on the wire, values in the records. Two
+        // addresses, so each keyed route assigns two distinct keys.
+        send_group_write(&gateway, client_addr, 42, [1, 0, 7]).await;
+        send_group_write(&gateway, client_addr, 43, [1, 0, 9]).await;
 
         let value = tokio::time::timeout(RECV_TIMEOUT, inbound.recv())
             .await
             .expect("no telegram reached the record")
             .expect("recv");
         assert_eq!(value.value, 0x01);
+        for (expected_pattern, expected_whole) in [
+            (("0/7", Some(0)), ("1/0/7", Some(0))),
+            (("0/9", Some(1)), ("1/0/9", Some(1))),
+        ] {
+            let captured = tokio::time::timeout(RECV_TIMEOUT, pattern.recv())
+                .await
+                .expect("no telegram reached the pattern record")
+                .expect("recv pattern");
+            assert_eq!(
+                (captured.value.0.as_str(), captured.value.1),
+                expected_pattern
+            );
+            let captured = tokio::time::timeout(RECV_TIMEOUT, whole.recv())
+                .await
+                .expect("no telegram reached the whole-address record")
+                .expect("recv whole");
+            assert_eq!(
+                (captured.value.0.as_str(), captured.value.1),
+                expected_whole
+            );
+        }
 
         // Outbound: a produced value reaches the wire.
         db.producer(key_out_3).expect("producer").produce(1);
