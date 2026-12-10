@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Sources and taps can declare typed state reads with `r.shared(KEY).source(…)` and `r.shared(KEY).tap(…)`. Each callback is checked for read skew independently. `GraphNode::tap_shared` groups observer reads by tap index (#581).
+- Sources and taps can declare typed state reads with `r.shared(KEY).source(…)` and `r.shared(KEY).tap(…)`. Each callback is checked for read skew independently. `GraphNode::tap_shared` groups observer reads by tap index. Each observer sample has a `TapShared { record, index }` edge ending at that tap (#581).
 
 - `OnLag` and `TransformPipeline::on_lag(policy)` for single-input transforms (#565). `OnLag::Skip`, the default and the behavior so far, reports lag and goes on with the oldest value still held. `OnLag::Stop` reports a `LaggedStop` error and ends the transform on its first lag, for transforms deriving commands where a lost value is a lost command. Each transform's policy applies to its own reader only.
 - `WaitSet`, `Waited` and `Deadline` (design 064 §3.5): wait on several `Reader`s and one timeout at once. Inputs are handled in the order they were added and nothing is taken from inputs not chosen. An expired deadline wins over ready inputs, and `Waited::Closed` reports that every input closed with no deadline armed. Runtime-neutral, `no_std` + `alloc`.

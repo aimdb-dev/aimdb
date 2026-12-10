@@ -43,6 +43,118 @@ struct RecordEntry {
     key_table: Option<Arc<crate::inbound_key::KeyTable>>,
 }
 
+impl RecordEntry {
+    /// Validate each callback's typed reads and project them into the record graph.
+    fn graph_node<'a>(
+        &self,
+        resolve: impl Fn(&str) -> Option<&'a RecordEntry>,
+        errors: &mut Vec<crate::error::ConfigError>,
+    ) -> crate::graph::GraphNode {
+        use crate::error::ConfigError;
+        let record = &self.record;
+        let mut shared_keys = Vec::new();
+        let mut tap_shared = Vec::new();
+        for stage in record.stage_inputs() {
+            let (tap_index, triggers, sampled) = match stage {
+                crate::stage::StageInputs::Writer { triggers, sampled } => {
+                    (None, triggers, sampled)
+                }
+                crate::stage::StageInputs::Tap { index, sampled } => {
+                    (Some(index), Vec::new(), sampled)
+                }
+            };
+            for (input_key, type_id, type_name) in triggers {
+                let Some(input) = resolve(&input_key) else {
+                    continue;
+                };
+                if input.type_id != type_id {
+                    errors.push(ConfigError::new(
+                        self.key.as_str(),
+                        None,
+                        alloc::format!(
+                            "transform reads input '{input_key}' as {type_name}, \
+                             but that record holds {}",
+                            input.record.type_name()
+                        ),
+                    ));
+                }
+            }
+            if sampled.is_empty() {
+                continue;
+            }
+            let keys = sampled.into_iter().map(|read| {
+                validate_sampled_read(self.key.as_str(), &read, resolve(&read.0), errors);
+                read.0
+            });
+            match tap_index {
+                Some(index) => tap_shared.push((index, keys.collect())),
+                None => shared_keys.extend(keys),
+            }
+        }
+        let (buffer_type, buffer_capacity) = record.buffer_info();
+        let outbound_links: Vec<String> = record
+            .outbound_connectors()
+            .iter()
+            .map(|link| link.url.to_string())
+            .collect();
+
+        crate::graph::GraphNode {
+            key: self.key.as_str().to_string(),
+            origin: record.record_origin(),
+            buffer_type,
+            buffer_capacity,
+            tap_count: record.consumer_count(),
+            has_outbound_link: !outbound_links.is_empty(),
+            outbound_links,
+            schema: record.schema().cloned(),
+            tap_shared,
+            shared: shared_keys,
+        }
+    }
+}
+
+/// Sampled state must have the declared type, one current value and one writer.
+fn validate_sampled_read(
+    owner: &str,
+    read: &crate::stage::DeclaredRead,
+    target: Option<&RecordEntry>,
+    errors: &mut Vec<crate::error::ConfigError>,
+) {
+    use crate::error::ConfigError;
+    let (key, type_id, type_name) = read;
+    let Some(target) = target else {
+        errors.push(ConfigError::new(
+            owner,
+            None,
+            alloc::format!("reads '{key}' with .shared(), but no such record is configured"),
+        ));
+        return;
+    };
+    let mut wrong = Vec::new();
+    if target.type_id != *type_id {
+        wrong.push(alloc::format!(
+            "it holds {}, not {type_name}",
+            target.record.type_name()
+        ));
+    }
+    let (buffer, _) = target.record.buffer_info();
+    if !target.record.has_buffer() {
+        wrong.push("it has no buffer".to_string());
+    } else if buffer != crate::buffer::BufferCfg::SingleLatest.name() {
+        wrong.push(alloc::format!("its buffer is {buffer}, not single_latest"));
+    }
+    if !target.record.is_single_writer() {
+        wrong.push("it is not .single_writer()".to_string());
+    }
+    if !wrong.is_empty() {
+        errors.push(ConfigError::new(
+            owner,
+            None,
+            alloc::format!("reads '{key}' with .shared(), but {}", wrong.join(" and ")),
+        ));
+    }
+}
+
 /// Internal database state
 ///
 /// The registry is immutable after `build()` and holds tens of records, so
@@ -820,129 +932,10 @@ impl AimDbBuilder {
             by_key.insert(key, id);
         }
 
-        // Every transform input must hold the type the transform reads it as;
-        // otherwise its consumer fails to resolve at runtime and the transform
-        // silently never runs. Unregistered inputs are left to the graph.
-        for entry in &storages {
-            for (input_key, type_id, type_name) in entry.record.transform_input_types() {
-                let Some(input) = by_key
-                    .get(input_key.as_str())
-                    .and_then(|id| storages.get(id.index()))
-                else {
-                    continue;
-                };
-                if input.type_id != type_id {
-                    errors.push(ConfigError::new(
-                        entry.key.as_str(),
-                        None,
-                        alloc::format!(
-                            "transform reads input '{input_key}' as {type_name}, \
-                             but that record holds {}",
-                            input.record.type_name()
-                        ),
-                    ));
-                }
-            }
-        }
-
-        // A record read with `.shared()` is state with one known writer: it
-        // has one current value (`SingleLatest`), and `.single_writer()`
-        // names who writes it. A ring or mailbox has no current value, and a
-        // record anyone may write would be an untracked dependency.
-        let single_latest = crate::buffer::BufferCfg::SingleLatest.name();
-        for entry in &storages {
-            for (shared_key, type_id, type_name) in entry
-                .record
-                .transform_shared()
-                .into_iter()
-                .chain(entry.record.source_shared())
-                .chain(
-                    entry
-                        .record
-                        .tap_shared()
-                        .into_iter()
-                        .flat_map(|(_, reads)| reads),
-                )
-            {
-                let Some(shared) = by_key
-                    .get(shared_key.as_str())
-                    .and_then(|id| storages.get(id.index()))
-                else {
-                    errors.push(ConfigError::new(
-                        entry.key.as_str(),
-                        None,
-                        alloc::format!(
-                            "reads '{shared_key}' with .shared(), but no such record is configured"
-                        ),
-                    ));
-                    continue;
-                };
-                let mut wrong = Vec::new();
-                if shared.type_id != type_id {
-                    wrong.push(alloc::format!(
-                        "it holds {}, not {type_name}",
-                        shared.record.type_name()
-                    ));
-                }
-                // `.buffer_cfg()` records metadata only: `buffer_info()` then
-                // names a buffer that does not exist, and the handle could not
-                // bind.
-                let (buffer, _) = shared.record.buffer_info();
-                if !shared.record.has_buffer() {
-                    wrong.push("it has no buffer".to_string());
-                } else if buffer != single_latest {
-                    wrong.push(alloc::format!("its buffer is {buffer}, not single_latest"));
-                }
-                if !shared.record.is_single_writer() {
-                    wrong.push("it is not .single_writer()".to_string());
-                }
-                if !wrong.is_empty() {
-                    errors.push(ConfigError::new(
-                        entry.key.as_str(),
-                        None,
-                        alloc::format!(
-                            "reads '{shared_key}' with .shared(), but {}",
-                            wrong.join(" and ")
-                        ),
-                    ));
-                }
-            }
-        }
-
-        // Build dependency graph nodes straight from the records.
-        let graph_nodes: Vec<crate::graph::GraphNode> = storages
+        let resolve = |key: &str| by_key.get(key).and_then(|id| storages.get(id.index()));
+        let graph_nodes = storages
             .iter()
-            .map(|e| {
-                let record = &e.record;
-                let (buffer_type, buffer_capacity) = record.buffer_info();
-                let outbound_links: Vec<String> = record
-                    .outbound_connectors()
-                    .iter()
-                    .map(|link| link.url.to_string())
-                    .collect();
-
-                crate::graph::GraphNode {
-                    key: e.key.as_str().to_string(),
-                    origin: record.record_origin(),
-                    buffer_type,
-                    buffer_capacity,
-                    tap_count: record.consumer_count(),
-                    has_outbound_link: !outbound_links.is_empty(),
-                    outbound_links,
-                    schema: record.schema().cloned(),
-                    tap_shared: record
-                        .tap_shared()
-                        .into_iter()
-                        .map(|(i, ds)| (i, ds.into_iter().map(|(k, _, _)| k).collect()))
-                        .collect(),
-                    shared: record
-                        .transform_shared()
-                        .into_iter()
-                        .chain(record.source_shared())
-                        .map(|(key, _, _)| key)
-                        .collect(),
-                }
-            })
+            .map(|entry| entry.graph_node(resolve, &mut errors))
             .collect();
 
         // Build and validate the dependency graph; fold its findings (cycles,

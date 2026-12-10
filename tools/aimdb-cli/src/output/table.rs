@@ -351,6 +351,18 @@ pub fn format_graph_nodes_table(nodes: &[serde_json::Value]) -> String {
     builder.build().with(Style::modern()).to_string()
 }
 
+/// Identify the observer at the end of a tap trigger or sampled-state edge.
+pub(crate) fn tap_endpoint(edge: &serde_json::Value) -> Option<(&str, u64)> {
+    let kind = edge.get("edge_type")?;
+    if let Some(tap) = kind.get("tap_shared") {
+        return Some((tap.get("record")?.as_str()?, tap.get("index")?.as_u64()?));
+    }
+    Some((
+        edge.get("from")?.as_str()?,
+        kind.get("tap")?.get("index")?.as_u64()?,
+    ))
+}
+
 /// Format graph edges as a table
 pub fn format_graph_edges_table(edges: &[serde_json::Value]) -> String {
     if edges.is_empty() {
@@ -380,7 +392,11 @@ pub fn format_graph_edges_table(edges: &[serde_json::Value]) -> String {
             _ => edge_type.to_string(),
         };
 
-        builder.push_record(vec![from.to_string(), to.to_string(), edge_type_colored]);
+        let destination = tap_endpoint(edge).map_or_else(
+            || to.to_string(),
+            |(record, index)| format!("{record} tap {index}"),
+        );
+        builder.push_record(vec![from.to_string(), destination, edge_type_colored]);
     }
 
     builder.build().with(Style::modern()).to_string()

@@ -21,7 +21,7 @@
 use alloc::boxed::Box;
 
 /// Record key, type ID and diagnostic type name for a declared read.
-pub type DeclaredRead = (alloc::string::String, core::any::TypeId, &'static str);
+pub use crate::stage::DeclaredRead;
 
 mod any_record;
 #[cfg(feature = "remote")]

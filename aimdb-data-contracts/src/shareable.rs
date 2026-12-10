@@ -30,14 +30,16 @@
 //! - the contract opts in (`impl Shareable`), and only a key that declares
 //!   it (`Key<T>`, `#[record_key(contract = T)]`) can be passed;
 //! - the stage declares each read, and the dependency graph shows it as an
-//!   [`EdgeType::Shared`](aimdb_core::graph::EdgeType::Shared) edge;
+//!   [`Shared`](aimdb_core::graph::EdgeType::Shared) edge for a writer or a
+//!   [`TapShared`](aimdb_core::graph::EdgeType::TapShared) edge for an observer;
 //! - `build()` checks that the record exists, holds the type read, is
 //!   `SingleLatest` (it has one current value) and `.single_writer()` (its
 //!   writer is known);
 //! - a shared read never triggers the stage, and a handle reads only the
 //!   record it was bound to.
 
-use aimdb_core::transform::{PushShared, Shared, SharedJoinBuilder, SharedTransformBuilder};
+use aimdb_core::shared::{PushShared, Shared, SharedStageBuilder};
+use aimdb_core::transform::{SharedJoinBuilder, SharedTransformBuilder};
 use aimdb_core::{ContractDeclared, JoinBuilder, TransformBuilder, TypedKey};
 
 use crate::SchemaType;
@@ -208,7 +210,7 @@ where
 {
     type Handles = ();
     type Next<T: Send + Sync + 'static>
-        = aimdb_core::transform::SharedStageBuilder<'r, 'a, O, S, Shared<T>>
+        = SharedStageBuilder<'r, 'a, O, S, Shared<T>>
     where
         (): PushShared<T>;
 
@@ -222,7 +224,7 @@ where
     }
 }
 
-impl<'r, 'a, O, S, H> ShareableExt for aimdb_core::transform::SharedStageBuilder<'r, 'a, O, S, H>
+impl<'r, 'a, O, S, H> ShareableExt for SharedStageBuilder<'r, 'a, O, S, H>
 where
     S: aimdb_core::SchemaState,
     O: Send + Sync + Clone + core::fmt::Debug + 'static,
@@ -230,7 +232,7 @@ where
 {
     type Handles = H;
     type Next<T: Send + Sync + 'static>
-        = aimdb_core::transform::SharedStageBuilder<'r, 'a, O, S, <H as PushShared<T>>::Out>
+        = SharedStageBuilder<'r, 'a, O, S, <H as PushShared<T>>::Out>
     where
         H: PushShared<T>;
 

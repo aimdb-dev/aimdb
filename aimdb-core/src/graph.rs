@@ -37,6 +37,17 @@ pub enum RecordOrigin {
     Passive,
 }
 
+impl RecordOrigin {
+    /// Trigger inputs of the writer, in declaration order.
+    fn triggers(&self) -> &[String] {
+        match self {
+            Self::Transform { input } => core::slice::from_ref(input),
+            Self::TransformJoin { inputs } => inputs,
+            _ => &[],
+        }
+    }
+}
+
 // ============================================================================
 // Schema
 // ============================================================================
@@ -120,8 +131,14 @@ pub enum EdgeType {
         protocol: String,
     },
     /// A `.shared()` read: from the record read to the record whose
-    /// source, transform or tap reads it. Not a trigger and not part of the start order.
+    /// source or transform reads it. Not a trigger and not part of the start order.
     Shared,
+    /// Sampled input to a tap. The side effect has no output record;
+    /// `record` and `index` identify the same observer as its trigger edge.
+    TapShared {
+        record: String,
+        index: usize,
+    },
 }
 
 // ============================================================================
@@ -233,24 +250,16 @@ impl DependencyGraph {
                 nodes.iter().map(|info| info.key.as_str()).collect();
 
             // Extract transform inputs for validation and edge construction
-            let mut transform_inputs: Vec<(&str, Vec<&str>)> = Vec::new();
-            for info in &nodes {
-                match &info.origin {
-                    RecordOrigin::Transform { input } => {
-                        transform_inputs.push((info.key.as_str(), alloc::vec![input.as_str()]));
-                    }
-                    RecordOrigin::TransformJoin { inputs } => {
-                        let input_refs: Vec<&str> = inputs.iter().map(|s| s.as_str()).collect();
-                        transform_inputs.push((info.key.as_str(), input_refs));
-                    }
-                    _ => {}
-                }
-            }
+            let transform_inputs = || {
+                nodes
+                    .iter()
+                    .map(|node| (node.key.as_str(), node.origin.triggers()))
+            };
 
             // Validate: check all transform input keys exist
-            for (output_key, input_keys) in &transform_inputs {
+            for (output_key, input_keys) in transform_inputs() {
                 for input_key in input_keys {
-                    if !all_keys.contains(input_key) {
+                    if !all_keys.contains(input_key.as_str()) {
                         return Err(crate::DbError::TransformInputNotFound {
                             output_key: output_key.to_string(),
                             input_key: input_key.to_string(),
@@ -270,10 +279,13 @@ impl DependencyGraph {
             }
 
             // Add transform edges: input → output
-            for (output_key, input_keys) in &transform_inputs {
+            for (output_key, input_keys) in transform_inputs() {
                 for input_key in input_keys {
-                    adjacency.entry(*input_key).or_default().push(*output_key);
-                    *in_degree.entry(*output_key).or_insert(0) += 1;
+                    adjacency
+                        .entry(input_key.as_str())
+                        .or_default()
+                        .push(output_key);
+                    *in_degree.entry(output_key).or_insert(0) += 1;
                 }
             }
 
@@ -367,16 +379,25 @@ impl DependencyGraph {
                 }
 
                 // One edge per `.shared()` read, from the record read
-                for shared in info
-                    .shared
-                    .iter()
-                    .chain(info.tap_shared.iter().flat_map(|(_, keys)| keys))
-                {
+                for shared in &info.shared {
                     edges.push(GraphEdge {
                         from: Some(shared.clone()),
                         to: Some(info.key.clone()),
                         edge_type: EdgeType::Shared,
                     });
+                }
+
+                for (index, keys) in &info.tap_shared {
+                    for key in keys {
+                        edges.push(GraphEdge {
+                            from: Some(key.clone()),
+                            to: None,
+                            edge_type: EdgeType::TapShared {
+                                record: info.key.clone(),
+                                index: *index,
+                            },
+                        });
+                    }
                 }
 
                 // One edge per outbound link, named by its scheme
@@ -432,15 +453,12 @@ impl DependencyGraph {
             let Some(node) = by_key.get(key) else {
                 return Vec::new();
             };
-            let mut parents: Vec<&str> = match &node.origin {
-                RecordOrigin::Transform { input } => alloc::vec![input.as_str()],
-                RecordOrigin::TransformJoin { inputs } => {
-                    inputs.iter().map(String::as_str).collect()
-                }
-                _ => Vec::new(),
-            };
-            parents.extend(node.shared.iter().map(String::as_str));
-            parents
+            node.origin
+                .triggers()
+                .iter()
+                .chain(&node.shared)
+                .map(String::as_str)
+                .collect()
         };
         // The record itself and everything it derives from.
         let lineage = |key: &str| -> hashbrown::HashSet<String> {
@@ -482,13 +500,10 @@ impl DependencyGraph {
             }
         };
         for node in &self.nodes {
-            let triggers: Vec<&String> = match &node.origin {
-                RecordOrigin::Transform { input } => alloc::vec![input],
-                RecordOrigin::TransformJoin { inputs } => inputs.iter().collect(),
-                _ => Vec::new(),
-            };
-            let reads: Vec<(&String, bool)> = triggers
-                .into_iter()
+            let reads: Vec<(&String, bool)> = node
+                .origin
+                .triggers()
+                .iter()
                 .map(|k| (k, false))
                 .chain(node.shared.iter().map(|k| (k, true)))
                 .collect();

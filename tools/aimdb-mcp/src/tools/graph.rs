@@ -82,7 +82,7 @@ pub async fn graph_nodes(args: Option<Value>) -> McpResult<Value> {
 /// - Array of GraphEdge objects with:
 ///   - `from`: Source record key (None for external origins)
 ///   - `to`: Target record key (None for side-effects)
-///   - `edge_type`: Classification of the edge; `shared` for a `.shared()` read
+///   - `edge_type`: Writer samples use `shared`. Observer samples use `{"tap_shared":{"record":…,"index":…}}` with a null `to`.
 pub async fn graph_edges(args: Option<Value>) -> McpResult<Value> {
     debug!("🔗 graph_edges called with args: {:?}", args.as_ref());
 

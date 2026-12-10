@@ -21,6 +21,7 @@ use crate::typed_record::events::{report, RemoteWriteEvent};
 #[cfg(feature = "observability")]
 use crate::profiling::RecordProfilingMetrics;
 
+use crate::stage::{Callback, DeclaredRead, StageInputs};
 use crate::transform::TransformProfiling;
 
 #[cfg(feature = "remote")]
@@ -181,14 +182,12 @@ where
 /// }
 /// ```
 pub struct TypedRecord<T: Send + 'static + Debug + Clone> {
-    source_shared: Vec<crate::transform::SharedDecl>,
-    tap_shared: Vec<(usize, Vec<crate::transform::SharedDecl>)>,
-    producer: Mutex<Option<ProducerServiceFn<T>>>,
+    producer: Mutex<Option<Callback<ProducerServiceFn<T>>>>,
 
     /// List of consumer/tap tasks - wrapped in Mutex for Sync + taking out during spawn
     /// Each is spawned as an independent background task that subscribes to the buffer
     /// Using Mutex provides the Sync bound required by AnyRecord trait
-    consumers: Mutex<Vec<ConsumerServiceFn<T>>>,
+    consumers: Mutex<Vec<Callback<ConsumerServiceFn<T>>>>,
 
     /// Transform descriptor — mutually exclusive with producer.
     /// If set, this record is a reactive derivation from one or more input records.
@@ -274,8 +273,6 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
     /// Call `.with_remote_access()` to enable JSON (feature `remote`).
     pub fn new() -> Self {
         Self {
-            source_shared: Vec::new(),
-            tap_shared: Vec::new(),
             producer: Mutex::new(None),
             consumers: Mutex::new(Vec::new()),
             transform: Mutex::new(None),
@@ -369,7 +366,7 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
 
     pub(crate) fn set_source_factory(
         &mut self,
-        shared: Vec<crate::transform::SharedDecl>,
+        shared: Vec<DeclaredRead>,
         service: ProducerServiceFn<T>,
     ) {
         // Same-stage duplicate: a second .source() would silently overwrite
@@ -384,8 +381,10 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
             return;
         }
 
-        self.source_shared = shared;
-        *lock(&self.producer) = Some(service);
+        *lock(&self.producer) = Some(Callback {
+            sampled: shared,
+            factory: service,
+        });
     }
 
     /// Adds a consumer function for this record
@@ -409,13 +408,13 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
 
     pub(crate) fn add_tap_factory(
         &mut self,
-        shared: Vec<crate::transform::SharedDecl>,
+        shared: Vec<DeclaredRead>,
         service: ConsumerServiceFn<T>,
     ) {
-        if !shared.is_empty() {
-            self.tap_shared.push((self.consumer_count(), shared));
-        }
-        lock(&self.consumers).push(service);
+        lock(&self.consumers).push(Callback {
+            sampled: shared,
+            factory: service,
+        });
     }
 
     /// Sets the transform descriptor for this record.
@@ -454,7 +453,7 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
     /// - `Passive` otherwise
     pub fn record_origin(&self) -> crate::graph::RecordOrigin {
         // Check for transform first (most specific)
-        let transform_keys = lock(&self.transform).as_ref().map(|t| t.input_keys.clone());
+        let transform_keys = self.transform_input_keys();
 
         if let Some(input_keys) = transform_keys {
             // Asked of the iterator, not of `len()`: a pattern, not a trusted
@@ -489,7 +488,9 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
     ///
     /// Used during build-time validation to check that all input records exist.
     pub fn transform_input_keys(&self) -> Option<Vec<String>> {
-        lock(&self.transform).as_ref().map(|t| t.input_keys.clone())
+        lock(&self.transform)
+            .as_ref()
+            .map(|t| t.triggers.iter().map(|(key, _, _)| key.clone()).collect())
     }
 
     /// Returns each transform input's key and the type it is read as.
@@ -499,13 +500,7 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
     pub fn transform_input_types(&self) -> Vec<super::DeclaredRead> {
         lock(&self.transform)
             .as_ref()
-            .map(|t| {
-                t.input_keys
-                    .iter()
-                    .zip(&t.input_types)
-                    .map(|(key, &(type_id, type_name))| (key.clone(), type_id, type_name))
-                    .collect()
-            })
+            .map(|t| t.triggers.clone())
             .unwrap_or_default()
     }
 
@@ -515,12 +510,7 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
     pub fn transform_shared(&self) -> Vec<super::DeclaredRead> {
         lock(&self.transform)
             .as_ref()
-            .map(|t| {
-                t.shared
-                    .iter()
-                    .map(|d| (d.key.clone(), d.type_id, d.type_name))
-                    .collect()
-            })
+            .map(|t| t.sampled.clone())
             .unwrap_or_default()
     }
 
@@ -580,14 +570,14 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
 
         if let Some(desc) = descriptor {
             log_info!(
-                "🔄 Collecting transform futures for '{}' (inputs: {:?})",
+                "🔄 Collecting transform futures for '{}' ({} trigger inputs)",
                 record_key,
-                desc.input_keys
+                desc.triggers.len()
             );
 
             // Create Producer<T> bound to a pre-resolved write handle for this record.
             let producer = crate::Producer::new(self.writer_handle()?);
-            let is_single_input = desc.input_keys.len() == 1;
+            let is_single_input = desc.triggers.len() == 1;
             let (producer, profiling_arg) =
                 self.with_transform_profiling(producer, is_single_input, db);
             let collected = (desc.build_fn)(producer, db.clone(), record_key, profiling_arg);
@@ -982,7 +972,7 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
             self.set_consumer_profiling(&mut consumer, i, db);
             // Subscribe now, during `build()`: a ring reader taken on the
             // tap's first poll would miss values written before it.
-            futures.push(consumer_fn(db, consumer.subscribe())?);
+            futures.push((consumer_fn.factory)(db, consumer.subscribe())?);
         }
 
         Ok(futures)
@@ -1033,7 +1023,7 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
             let mut producer = crate::typed_api::Producer::new(self.writer_handle()?);
             self.set_source_profiling(&mut producer, db);
 
-            Ok(Some(service_fn(db, producer)?))
+            Ok(Some((service_fn.factory)(db, producer)?))
         } else {
             Ok(None)
         }
@@ -1204,25 +1194,27 @@ impl<T: Send + Sync + 'static + Debug + Clone> AnyRecord for TypedRecord<T> {
         TypedRecord::transform_input_types(self)
     }
 
-    fn source_shared(&self) -> Vec<super::DeclaredRead> {
-        self.source_shared
-            .iter()
-            .map(|d| (d.key.clone(), d.type_id, d.type_name))
-            .collect()
-    }
-
-    fn tap_shared(&self) -> Vec<(usize, Vec<super::DeclaredRead>)> {
-        self.tap_shared
-            .iter()
-            .map(|(i, ds)| {
-                (
-                    *i,
-                    ds.iter()
-                        .map(|d| (d.key.clone(), d.type_id, d.type_name))
-                        .collect(),
-                )
-            })
-            .collect()
+    fn stage_inputs(&self) -> Vec<crate::stage::StageInputs> {
+        let mut stages = Vec::new();
+        if let Some(source) = lock(&self.producer).as_ref() {
+            stages.push(StageInputs::Writer {
+                triggers: Vec::new(),
+                sampled: source.sampled.clone(),
+            });
+        }
+        if let Some(transform) = lock(&self.transform).as_ref() {
+            stages.push(StageInputs::Writer {
+                triggers: transform.triggers.clone(),
+                sampled: transform.sampled.clone(),
+            });
+        }
+        for (index, tap) in lock(&self.consumers).iter().enumerate() {
+            stages.push(StageInputs::Tap {
+                index,
+                sampled: tap.sampled.clone(),
+            });
+        }
+        stages
     }
 
     fn transform_shared(&self) -> Vec<super::DeclaredRead> {

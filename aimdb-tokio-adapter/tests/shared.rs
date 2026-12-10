@@ -449,7 +449,10 @@ async fn source_and_tap_bind_their_own_shared_handles() {
         .filter(|e| matches!(e.edge_type, EdgeType::Shared) && e.to.as_deref() == Some("s.tick"))
         .map(|e| e.from.as_deref())
         .collect();
-    assert_eq!(edges, [Some("s.mode"), Some("s.other")]);
+    assert_eq!(edges, [Some("s.mode")]);
+    assert!(graph.edges.iter().any(|e| e.from.as_deref() == Some("s.other")
+        && e.to.is_none()
+        && matches!(&e.edge_type, EdgeType::TapShared { record, index: 0 } if record == "s.tick")));
     db.producer(MODE).unwrap().produce(Mode::On);
     db.producer(OTHER).unwrap().produce(Mode::Off);
     tokio::spawn(runner.run());
@@ -501,4 +504,18 @@ async fn tap_checks_observed_value_against_shared_state() {
     assert!(errors
         .iter()
         .any(|e| e.contains("s.tick tap 0") && e.contains("read skew")));
+}
+
+/// A tap can sample MODE without making the observed TICK derive from MODE.
+/// A downstream writer may therefore read both.
+#[tokio::test]
+async fn observer_inputs_do_not_become_writer_ancestors() {
+    let mut b = builder();
+    state_record(&mut b, MODE);
+    b.configure(TICK, |r| {
+        r.buffer(RING).shared(MODE).tap(|_, _, _| async {});
+    });
+    transform_reading_mode(&mut b);
+    let (db, _) = b.build().await.unwrap();
+    assert!(db.inner().dependency_graph().read_skew_risks().is_empty());
 }

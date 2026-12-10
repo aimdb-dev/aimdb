@@ -738,6 +738,11 @@ Tests:
   supply a tuple in declaration order. The skew check compares a source's
   shared reads with each other. For each tap it also includes the observed
   record. Only source and transform reads contribute to output ancestry.
+  Each registered callback owns its factory and sampled declarations. At
+  build time core enumerates each stage's trigger and sampled inputs.
+  In `graph.edges`, a writer sample points to its output record. A tap
+  sample has no output (`to: null`); `tap_shared { record, index }`
+  identifies the observer that also receives the tap trigger.
 - On Embassy, each shared handle peeks at the watch directly and consumes
   zero subscriber slots on the shared record.
 - The graph sees only declared stages. A spawned task, the controller

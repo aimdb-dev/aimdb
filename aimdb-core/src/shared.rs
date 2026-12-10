@@ -16,13 +16,14 @@ use alloc::{
 };
 
 use crate::record_id::TypedKey;
+use crate::stage::DeclaredRead;
 use crate::typed_api::Consumer;
+use crate::{RecordRegistrar, SchemaState};
 
 /// A record a stage reads with `.shared()`, bound during `build()`.
 ///
 /// It reads only the record it was bound to. The stage is not triggered by
-/// it: [`latest`](Self::latest) returns its current value when the stage's
-/// trigger arrives.
+/// it: [`latest`](Self::latest) returns its current value when the stage samples it.
 pub struct Shared<T> {
     key: String,
     consumer: Consumer<T>,
@@ -128,19 +129,11 @@ where
     }
 }
 
-/// One `.shared()` declaration, as `build()` checks it and the graph shows it.
-#[derive(Clone, Debug)]
-pub(crate) struct SharedDecl {
-    pub key: String,
-    pub type_id: TypeId,
-    pub type_name: &'static str,
-}
-
 type Bind<H> = Box<dyn FnOnce(&crate::AimDb) -> crate::DbResult<H> + Send + Sync>;
 
 /// The `.shared()` declarations of one stage, and how to bind their handles.
 pub(crate) struct SharedDecls<H> {
-    decls: Vec<SharedDecl>,
+    decls: Vec<DeclaredRead>,
     bind: Bind<H>,
 }
 
@@ -163,11 +156,11 @@ impl<H: Send + Sync + 'static> SharedDecls<H> {
     {
         let name = key.as_str().to_string();
         let mut decls = self.decls;
-        decls.push(SharedDecl {
-            key: name.clone(),
-            type_id: TypeId::of::<K::Contract>(),
-            type_name: type_name::<K::Contract>(),
-        });
+        decls.push((
+            name.clone(),
+            TypeId::of::<K::Contract>(),
+            type_name::<K::Contract>(),
+        ));
         let prev = self.bind;
         SharedDecls {
             decls,
@@ -183,12 +176,10 @@ impl<H: Send + Sync + 'static> SharedDecls<H> {
     }
 
     /// The declarations, and the binder `build()` calls once.
-    pub(crate) fn into_parts(self) -> (Vec<SharedDecl>, Bind<H>) {
+    pub(crate) fn into_parts(self) -> (Vec<DeclaredRead>, Bind<H>) {
         (self.decls, self.bind)
     }
 }
-
-use crate::{RecordRegistrar, SchemaState};
 
 /// Shared reads for the next source or tap on a record.
 #[must_use = "register a source or tap to use these reads"]

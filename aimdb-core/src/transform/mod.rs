@@ -12,19 +12,18 @@
 
 mod events;
 
-use core::any::TypeId;
 use core::fmt::Debug;
 
-use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
+use alloc::{boxed::Box, sync::Arc, vec::Vec};
 
 use crate::typed_record::BoxFuture;
 
 pub mod join;
-mod shared;
+
 pub mod single;
 
-pub use shared::{PushShared, Shared, SharedStageBuilder};
-pub(crate) use shared::{SharedDecl, SharedDecls};
+pub(crate) use crate::shared::SharedDecls;
+pub use crate::shared::{PushShared, Shared, SharedStageBuilder};
 
 // Public re-exports
 pub use single::{
@@ -77,16 +76,8 @@ pub(crate) struct TransformDescriptor<T>
 where
     T: Send + 'static + Debug + Clone,
 {
-    pub input_keys: Vec<String>,
-
-    /// Type each input is read as, parallel to `input_keys`. `build()` checks
-    /// that every input record holds this type.
-    pub input_types: Vec<(TypeId, &'static str)>,
-
-    /// Records read with `.shared()`, in declaration order. They never
-    /// trigger the stage; `build()` checks each and the dependency graph
-    /// shows each as a shared edge. `build_fn` binds their handles.
-    pub shared: Vec<SharedDecl>,
+    pub triggers: Vec<crate::stage::DeclaredRead>,
+    pub sampled: Vec<crate::stage::DeclaredRead>,
 
     /// Build the transform's futures.
     ///
