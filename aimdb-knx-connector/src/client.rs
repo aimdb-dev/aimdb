@@ -511,6 +511,19 @@ mod tests {
                 })
                 .finish();
         });
+        builder.configure(aimdb_core::Name::<u8>::new("pattern"), |reg| {
+            reg.buffer(BufferCfg::SingleLatest)
+                .link_from("knx://1/{middle}/{sub}")
+                .key("sub", 4)
+                .with_match_deserializer(|_ctx, m, _data| {
+                    assert!(m.key().is_some());
+                    assert_eq!(m.get("middle"), Some("0"));
+                    m.get("sub")
+                        .and_then(|s| s.parse().ok())
+                        .ok_or_else(|| aimdb_core::IngestError::from("invalid sub address"))
+                })
+                .finish();
+        });
         builder.configure(key_out_2, |reg| {
             reg.buffer(BufferCfg::SingleLatest)
                 .link_to("knx://1/0/8")
@@ -532,6 +545,9 @@ mod tests {
         let (db, runner) = knx_db(gateway.local_addr().expect("gateway addr")).await;
         let record_key_1 = aimdb_core::Name::<u8>::new("in");
         let mut inbound = db.subscribe(record_key_1).expect("subscribe");
+        let mut pattern = db
+            .subscribe(aimdb_core::Name::<u8>::new("pattern"))
+            .unwrap();
         let task = tokio::spawn(runner.run());
 
         let client_addr = accept_connect(&gateway).await;
@@ -563,6 +579,11 @@ mod tests {
             .expect("no telegram reached the record")
             .expect("recv");
         assert_eq!(value.value, 0x01);
+        let captured = tokio::time::timeout(RECV_TIMEOUT, pattern.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(captured.value, 7);
 
         // Outbound: a produced value reaches the wire.
         db.producer(key_out_3).expect("producer").produce(1);

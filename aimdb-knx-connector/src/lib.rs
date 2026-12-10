@@ -143,6 +143,11 @@ extern crate alloc;
 #[cfg(feature = "connector")]
 mod events;
 
+#[cfg(feature = "connector")]
+mod grammar;
+#[cfg(feature = "connector")]
+pub use grammar::KnxGrammar;
+
 // Re-export knx-pico types for user convenience
 pub use knx_pico::GroupAddress;
 

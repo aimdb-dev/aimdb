@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Inbound KNX links support three-level group-address patterns, named captures, and keyed routing on both runtimes (#579).
+
 ### Fixed
 
 - **`std` and `defmt` together.** Both features forward to `aimdb-knx-pico`,

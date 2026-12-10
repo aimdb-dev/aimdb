@@ -115,6 +115,24 @@ Group addresses use 3-level notation: `main/middle/sub`
 
 Example: `knx://192.168.1.19:3671/1/0/7`
 
+### Inbound patterns
+
+The tunnel renders each incoming address in canonical three-level decimal form.
+Use `knx://1/{middle}/{sub}` to follow main group 1 or `knx://*/*/*` to
+follow all group addresses. Each `*` matches one level. A named capture
+also exposes its decimal text through `m.get("middle")` or `m.get("sub")`.
+Patterns use the ranges above and omit leading zeros. Two-level and free-form
+notation are unsupported for patterns.
+
+To assign a bounded key to each distinct group address, capture it in full:
+
+```rust,ignore
+reg.link_from("knx://{address..}")
+    .key("address", 128)
+    .with_match_deserializer(|_ctx, m, bytes| decode(m.key(), m.get("address"), bytes))
+    .finish();
+```
+
 ## DPT Support
 
 Uses `knx-pico` for Data Point Type conversion:
@@ -156,7 +174,7 @@ let temp = Dpt9::Temperature.decode(data)?;
    - For multiple connections, create multiple connector instances
 
 2. **No Group Address Discovery**
-   - You must manually configure group addresses
+   - Configure each link with a group address or an inbound address pattern
    - No automatic ETS project import
    - No runtime discovery of available addresses
 
