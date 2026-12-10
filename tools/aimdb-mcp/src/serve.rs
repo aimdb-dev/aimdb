@@ -6,8 +6,8 @@
 use crate::events::{report, McpEvent};
 
 use crate::protocol::{
-    InitializeParams, JsonRpcError, JsonRpcErrorResponse, JsonRpcNotification, JsonRpcRequest,
-    JsonRpcResponse, PromptsGetParams, ResourceReadParams, ToolCallParams,
+    InitializeParams, JsonRpcError, JsonRpcErrorResponse, JsonRpcRequest, JsonRpcResponse,
+    PromptsGetParams, ResourceReadParams, ToolCallParams,
 };
 use crate::{McpServer, StdioTransport};
 use serde_json::Value;
@@ -162,14 +162,6 @@ async fn process_request(
                     Ok(result) => match serde_json::to_value(result) {
                         Ok(v) => {
                             report(McpEvent::Initialized);
-                            // Send initialized notification
-                            let notification = JsonRpcNotification::new(
-                                "notifications/initialized".to_string(),
-                                None,
-                            );
-                            if let Ok(notif_line) = serde_json::to_string(&notification) {
-                                let _ = transport.write_line(&notif_line).await;
-                            }
                             Some(v)
                         }
                         Err(e) => {
@@ -517,6 +509,38 @@ mod event_tests {
         assert_eq!(io.output[0]["error"]["code"], -32700);
         assert_eq!(io.output[1]["error"]["code"], -32601);
     }
+    #[tokio::test]
+    async fn initialize_writes_only_the_response() {
+        let initialize = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            },
+        });
+        let initialized = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized",
+        });
+        let mut io = FakeTransport {
+            input: VecDeque::from([
+                Ok(Some(initialize.to_string())),
+                Ok(Some(initialized.to_string())),
+            ]),
+            ..Default::default()
+        };
+
+        run_server(&McpServer::new(), &mut io).await;
+
+        assert_eq!(io.output.len(), 1, "unexpected output: {:?}", io.output);
+        assert_eq!(io.output[0]["id"], 1);
+        assert_eq!(io.output[0]["jsonrpc"], "2.0");
+        assert!(io.output[0]["result"].is_object());
+    }
+
     #[tokio::test]
     async fn input_failure_stops_with_a_typed_event() {
         let mut io = FakeTransport {
