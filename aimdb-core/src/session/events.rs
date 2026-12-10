@@ -64,6 +64,17 @@ pub(crate) enum SessionEvent<'a> {
         topic: &'a str,
         skipped: u64,
     },
+    MirrorInterrupted {
+        topic: &'a str,
+    },
+    MirrorResumed {
+        topic: &'a str,
+    },
+    MirrorStopped {
+        topic: &'a str,
+        /// The server's refusal; `None` when the client engine stopped.
+        error: Option<&'a RpcError>,
+    },
     HelloRefused,
     ReceiveFramingFailed,
     SendFrameRejected {
@@ -157,6 +168,28 @@ pub(crate) fn report(event: SessionEvent<'_>) {
             "mirror gap on '{}': {} update(s) lost (latest-state, no resync)",
             topic,
             skipped
+        ),
+        SessionEvent::MirrorInterrupted { topic } => log_warn!(
+            target: target::CLIENT,
+            "inbound mirror '{}' interrupted: the connection dropped; subscribing again",
+            topic
+        ),
+        SessionEvent::MirrorResumed { topic } => {
+            log_info!(target: target::CLIENT, "inbound mirror '{}' resumed", topic)
+        }
+        SessionEvent::MirrorStopped {
+            topic,
+            error: Some(error),
+        } => log_warn!(
+            target: target::CLIENT,
+            "inbound mirror '{}' stopped: subscription refused: {:?}",
+            topic,
+            error
+        ),
+        SessionEvent::MirrorStopped { topic, error: None } => log_warn!(
+            target: target::CLIENT,
+            "inbound mirror '{}' stopped: the client engine has stopped",
+            topic
         ),
         SessionEvent::HelloRefused => log_error!(
             target: target::CLIENT,

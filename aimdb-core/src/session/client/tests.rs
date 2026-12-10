@@ -45,12 +45,32 @@ impl EnvelopeCodec for NullCodec {
 /// The prune receiver comes back too: dropping it would close the signal
 /// channel and silently no-op every [`ClientHandle::request_prune`].
 fn test_handle_capped(cap: usize) -> (ClientHandle, Receiver<ClientCmd>, Receiver<()>) {
+    test_handle_with(
+        cap,
+        crate::RuntimeContext::new(Arc::new(crate::executor::test_support::NoopRuntimeOps)),
+    )
+}
+
+/// [`test_handle_capped`] over a runtime of the test's choosing — the one an
+/// inbound mirror sleeps on between re-subscribes.
+fn test_handle_with(
+    cap: usize,
+    ctx: crate::RuntimeContext,
+) -> (ClientHandle, Receiver<ClientCmd>, Receiver<()>) {
     let (cmd_tx, cmd_rx) = async_channel::bounded(cap.max(1));
     let (prune_tx, prune_rx) = async_channel::bounded(1);
     (
         ClientHandle {
             cmd_tx,
             prune_tx,
+            ctx,
+            backoff: ClientConfig {
+                reconnect_delay: 100,
+                max_reconnect_delay: 300,
+                reconnect_jitter: false,
+                ..ClientConfig::default()
+            }
+            .backoff(),
             next_id: Arc::new(AtomicUsize::new(1)),
             inline_envelopes: true,
         },
@@ -193,14 +213,8 @@ async fn a_concurrent_batch_of_cancellations_frees_every_entry() {
 /// ever created under an id that would be mis-routed.
 #[tokio::test]
 async fn exhausted_ids_are_refused_not_wrapped() {
-    let (cmd_tx, cmd_rx) = async_channel::bounded(256);
-    let (prune_tx, _prune_rx) = async_channel::bounded(1);
-    let handle = ClientHandle {
-        cmd_tx,
-        prune_tx,
-        next_id: Arc::new(AtomicUsize::new(usize::MAX)),
-        inline_envelopes: true,
-    };
+    let (handle, cmd_rx, _prune_rx) = test_handle();
+    handle.next_id.store(usize::MAX, Ordering::Relaxed);
 
     // Bounded at zero: the refusal happens before the id is queued, so it
     // resolves on the first poll. A wrapping counter would instead queue the
@@ -604,16 +618,7 @@ async fn a_terminal_error_survives_a_full_sink() {
 /// all a mirror promises — and delivery continues past it.
 #[tokio::test]
 async fn a_mirror_gap_still_routes_and_keeps_mirroring() {
-    let seen: Arc<spin::Mutex<Vec<Vec<u8>>>> = Arc::new(spin::Mutex::new(Vec::new()));
-    let recorder = seen.clone();
-    let ingest: crate::connector::IngestFn = Arc::new(move |_ctx, _m, bytes: &[u8]| {
-        recorder.lock().push(bytes.to_vec());
-        Ok(crate::IngestOutcome::current())
-    });
-    let route = crate::router::CompiledRoute::exact("tele", ingest);
-    let router = crate::router::Router::new(&crate::ExactGrammar, alloc::vec![route]);
-    let ctx = crate::RuntimeContext::new(Arc::new(crate::executor::test_support::NoopRuntimeOps));
-    let inbound = crate::InboundDispatch::from_parts(router, ctx);
+    let (inbound, seen) = recording_inbound("tele");
     let (handle, cmd_rx, _prune_rx) = test_handle();
 
     let pump = inbound_pump(handle, inbound, Arc::from("tele"));
@@ -634,8 +639,9 @@ async fn a_mirror_gap_still_routes_and_keeps_mirroring() {
                 .await
                 .expect("the pump holds the receiver");
         }
-        // Dropping the sink ends the stream, so the pump returns.
+        // Stop the engine, so the pump returns.
         drop(events);
+        stop_engine(&cmd_rx);
     };
     #[cfg(feature = "std")]
     let gap_seen = Arc::new(core::sync::atomic::AtomicUsize::new(0));
@@ -648,6 +654,9 @@ async fn a_mirror_gap_still_routes_and_keeps_mirroring() {
                     assert_eq!((*topic, *skipped), ("tele", 7));
                     seen.fetch_add(1, Ordering::Relaxed);
                 }
+                // The test's own shutdown.
+                SessionEvent::MirrorInterrupted { .. }
+                | SessionEvent::MirrorStopped { error: None, .. } => {}
                 other => panic!("unexpected event: {other:?}"),
             })
         },
@@ -665,4 +674,314 @@ async fn a_mirror_gap_still_routes_and_keeps_mirroring() {
         "the update reporting the gap must still be produced"
     );
     assert_eq!(seen[1].as_slice(), b"after", "mirroring must continue");
+}
+
+/// An inbound dispatch for `topic` that records every value it is handed.
+type Seen = Arc<spin::Mutex<Vec<Vec<u8>>>>;
+fn recording_inbound(topic: &'static str) -> (crate::InboundDispatch, Seen) {
+    let seen: Seen = Arc::new(spin::Mutex::new(Vec::new()));
+    let recorder = seen.clone();
+    let ingest: crate::connector::IngestFn = Arc::new(move |_ctx, _m, bytes: &[u8]| {
+        recorder.lock().push(bytes.to_vec());
+        Ok(crate::IngestOutcome::current())
+    });
+    let route = crate::router::CompiledRoute::exact(topic, ingest);
+    let router = crate::router::Router::new(&crate::ExactGrammar, alloc::vec![route]);
+    let ctx = crate::RuntimeContext::new(Arc::new(crate::executor::test_support::NoopRuntimeOps));
+    (crate::InboundDispatch::from_parts(router, ctx), seen)
+}
+
+/// What the engine does on exit (see [`DrainOnExit`]): close the command
+/// channel and drop what it holds, ending any subscription still queued.
+fn stop_engine(cmd_rx: &Receiver<ClientCmd>) {
+    cmd_rx.close();
+    while cmd_rx.try_recv().is_ok() {}
+}
+
+/// The next queued command, which must be a subscribe to `topic`; returns its sink.
+async fn next_subscribe(
+    cmd_rx: &Receiver<ClientCmd>,
+    topic: &str,
+) -> Sender<Result<SubUpdate, RpcError>> {
+    match cmd_rx.recv().await {
+        Ok(ClientCmd::Subscribe {
+            topic: t, events, ..
+        }) if t == topic => events,
+        _ => panic!("the pump must subscribe to {topic}"),
+    }
+}
+
+#[cfg(feature = "std")]
+fn update(data: &'static [u8]) -> Result<SubUpdate, RpcError> {
+    Ok(SubUpdate::new(
+        Payload::from(data),
+        crate::Stamp::from_nanos(0),
+    ))
+}
+
+/// A runtime whose sleeps complete at once but are logged, in ms.
+#[derive(Clone, Default)]
+struct SleepLog(Arc<spin::Mutex<Vec<u64>>>);
+
+impl crate::RuntimeOps for SleepLog {
+    fn name(&self) -> &'static str {
+        "sleep-log"
+    }
+    fn sleep(&self, d: core::time::Duration) -> crate::executor::BoxFuture {
+        self.0.lock().push(d.as_millis() as u64);
+        Box::pin(core::future::ready(()))
+    }
+    fn log(&self, _level: crate::LogLevel, _msg: &str) {}
+    fn new_clock(&self) -> Arc<dyn crate::InstanceClock> {
+        crate::executor::test_support::NoopRuntimeOps.new_clock()
+    }
+}
+
+/// The mirror events a pump reported, as short names in order.
+#[cfg(feature = "std")]
+type Events = Arc<spin::Mutex<Vec<&'static str>>>;
+#[cfg(feature = "std")]
+fn mirror_events() -> (crate::session::events::capture::Observer, Events) {
+    let events: Events = Arc::new(spin::Mutex::new(Vec::new()));
+    let out = events.clone();
+    let observer = Arc::new(move |event: &SessionEvent<'_>| {
+        let name = match event {
+            SessionEvent::MirrorInterrupted { .. } => "interrupted",
+            SessionEvent::MirrorResumed { .. } => "resumed",
+            SessionEvent::MirrorStopped { error: None, .. } => "stopped",
+            SessionEvent::MirrorStopped { error: Some(_), .. } => "refused",
+            SessionEvent::MirrorGap { .. } => "gap",
+            other => panic!("unexpected event: {other:?}"),
+        };
+        out.lock().push(name);
+    });
+    (observer, events)
+}
+
+/// #548: a disconnect ends the engine's subscriptions, and the mirror
+/// subscribes again instead of going quiet, reporting both edges.
+#[cfg(feature = "std")]
+#[tokio::test]
+async fn a_mirror_subscribes_again_after_a_disconnect() {
+    let (inbound, seen) = recording_inbound("tele");
+    let (handle, cmd_rx, _prune_rx) = test_handle();
+    let (observer, events) = mirror_events();
+
+    let pump = crate::session::events::capture::future(
+        observer,
+        inbound_pump(handle, inbound, Arc::from("tele")),
+    );
+    let remote = async {
+        let first = next_subscribe(&cmd_rx, "tele").await;
+        first.send(update(b"before")).await.unwrap();
+        // The connection drops: the engine drops every sink.
+        drop(first);
+        let second = next_subscribe(&cmd_rx, "tele").await;
+        second.send(update(b"after")).await.unwrap();
+        drop(second);
+        stop_engine(&cmd_rx);
+    };
+    tokio::time::timeout(
+        core::time::Duration::from_secs(5),
+        futures_util::future::join(pump, remote),
+    )
+    .await
+    .expect("the pump must stop with the engine");
+
+    assert_eq!(
+        *seen.lock(),
+        [b"before".to_vec(), b"after".to_vec()],
+        "a write after the reconnect must reach the record"
+    );
+    assert_eq!(
+        *events.lock(),
+        ["interrupted", "resumed", "interrupted", "stopped"]
+    );
+}
+
+/// A refusal is terminal: the mirror reports it and does not subscribe again.
+#[cfg(feature = "std")]
+#[tokio::test]
+async fn a_refused_subscription_stops_the_mirror() {
+    let (inbound, seen) = recording_inbound("tele");
+    let (handle, cmd_rx, _prune_rx) = test_handle();
+    let (observer, events) = mirror_events();
+
+    let pump = crate::session::events::capture::future(
+        observer,
+        inbound_pump(handle, inbound, Arc::from("tele")),
+    );
+    let remote = async {
+        let sink = next_subscribe(&cmd_rx, "tele").await;
+        sink.send(Err(RpcError::Denied)).await.unwrap();
+        drop(sink);
+    };
+    tokio::time::timeout(
+        core::time::Duration::from_secs(5),
+        futures_util::future::join(pump, remote),
+    )
+    .await
+    .expect("a refusal must end the pump");
+
+    assert!(cmd_rx.try_recv().is_err(), "no second subscribe");
+    assert!(seen.lock().is_empty());
+    assert_eq!(*events.lock(), ["refused"]);
+}
+
+/// Subscriptions that end without delivering anything wait out the client's
+/// backoff, growing to its cap, so a mirror cannot spin re-subscribing.
+#[tokio::test]
+async fn empty_subscriptions_back_off_before_the_next_try() {
+    let (inbound, _seen) = recording_inbound("tele");
+    let sleeps = SleepLog::default();
+    let (handle, cmd_rx, _prune_rx) =
+        test_handle_with(256, crate::RuntimeContext::new(Arc::new(sleeps.clone())));
+
+    let pump = inbound_pump(handle, inbound, Arc::from("tele"));
+    let remote = async {
+        for _ in 0..3 {
+            drop(next_subscribe(&cmd_rx, "tele").await);
+        }
+        stop_engine(&cmd_rx);
+    };
+    tokio::time::timeout(
+        core::time::Duration::from_secs(5),
+        futures_util::future::join(pump, remote),
+    )
+    .await
+    .expect("the pump must stop with the engine");
+
+    // The handle's schedule: 100 ms, doubling, capped at 300 ms.
+    assert_eq!(*sleeps.0.lock(), [100, 200, 300]);
+}
+
+/// The same over a real engine (#548): the client redials after the server
+/// drops the connection, the mirror's new subscribe goes out on the new
+/// connection, and a value published there reaches the local record.
+#[tokio::test]
+async fn a_mirror_survives_a_real_reconnect() {
+    use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+
+    struct Pipe {
+        tx: UnboundedSender<Vec<u8>>,
+        rx: UnboundedReceiver<Vec<u8>>,
+        peer: PeerInfo,
+    }
+    impl Connection for Pipe {
+        fn recv(&mut self) -> BoxFut<'_, TransportResult<Option<Vec<u8>>>> {
+            Box::pin(async move { Ok(self.rx.recv().await) })
+        }
+        fn send<'a>(&'a mut self, frame: &'a [u8]) -> BoxFut<'a, TransportResult<()>> {
+            let sent = self.tx.send(frame.to_vec());
+            Box::pin(async move { sent.map_err(|_| TransportError::Closed) })
+        }
+        fn peer(&self) -> &PeerInfo {
+            &self.peer
+        }
+    }
+    /// Hands the server end of every dialed connection to the test.
+    struct PipeDialer(UnboundedSender<Pipe>);
+    impl Dialer for PipeDialer {
+        fn connect(&self) -> BoxFut<'_, TransportResult<Box<dyn Connection>>> {
+            let (to_server, from_client) = unbounded_channel();
+            let (to_client, from_server) = unbounded_channel();
+            let server = Pipe {
+                tx: to_client,
+                rx: from_client,
+                peer: PeerInfo::default(),
+            };
+            let sent = self.0.send(server);
+            Box::pin(async move {
+                sent.map_err(|_| TransportError::Closed)?;
+                Ok(Box::new(Pipe {
+                    tx: to_server,
+                    rx: from_server,
+                    peer: PeerInfo::default(),
+                }) as Box<dyn Connection>)
+            })
+        }
+    }
+    /// Client side only: `S <id> <topic>` out, `E <sub> <seq> <data>` in.
+    struct WireCodec;
+    impl EnvelopeCodec for WireCodec {
+        fn decode(&self, _frame: &[u8]) -> Result<Inbound, CodecError> {
+            Err(CodecError::Malformed)
+        }
+        fn encode(&self, _msg: Outbound<'_>, _out: &mut Vec<u8>) -> Result<(), CodecError> {
+            Err(CodecError::Malformed)
+        }
+        fn encode_inbound(&self, msg: Inbound, out: &mut Vec<u8>) -> Result<(), CodecError> {
+            match msg {
+                Inbound::Subscribe { id, topic } => {
+                    out.extend_from_slice(alloc::format!("S {id} {topic}").as_bytes());
+                    Ok(())
+                }
+                _ => Err(CodecError::Malformed),
+            }
+        }
+        fn decode_outbound<'a>(&self, frame: &'a [u8]) -> Result<Outbound<'a>, CodecError> {
+            let text = core::str::from_utf8(frame).map_err(|_| CodecError::Malformed)?;
+            let mut parts = text.splitn(4, ' ');
+            match (parts.next(), parts.next(), parts.next(), parts.next()) {
+                (Some("E"), Some(sub), Some(seq), Some(data)) => Ok(Outbound::Event {
+                    sub,
+                    seq: seq.parse().map_err(|_| CodecError::Malformed)?,
+                    topic: None,
+                    ts: crate::Stamp::from_nanos(0),
+                    data: Payload::from(data.as_bytes()),
+                }),
+                _ => Err(CodecError::Malformed),
+            }
+        }
+    }
+
+    /// Read the subscribe on a fresh connection and publish `value` to it.
+    async fn serve_one(server: &mut Pipe, value: &str) {
+        let frame = server.rx.recv().await.expect("the mirror subscribes");
+        let frame = String::from_utf8(frame).unwrap();
+        let mut parts = frame.split(' ');
+        assert_eq!(parts.next(), Some("S"));
+        let id = parts.next().unwrap().to_string();
+        assert_eq!(parts.next(), Some("tele"));
+        server
+            .tx
+            .send(alloc::format!("E {id} 1 {value}").into_bytes())
+            .unwrap();
+    }
+
+    async fn wait_for(seen: &Seen, n: usize) {
+        while seen.lock().len() < n {
+            tokio::time::sleep(core::time::Duration::from_millis(1)).await;
+        }
+    }
+
+    let (inbound, seen) = recording_inbound("tele");
+    let (servers_tx, mut servers) = unbounded_channel();
+    let ctx = crate::RuntimeContext::new(Arc::new(crate::executor::test_support::NoopRuntimeOps));
+    let config = ClientConfig {
+        reconnect: true,
+        reconnect_delay: 0,
+        max_reconnect_delay: 0,
+        ..ClientConfig::default()
+    };
+    let (handle, engine) = run_client(PipeDialer(servers_tx), WireCodec, config, ctx);
+    let engine = tokio::spawn(engine);
+    let pump = tokio::spawn(inbound_pump(handle, inbound, Arc::from("tele")));
+
+    tokio::time::timeout(core::time::Duration::from_secs(5), async {
+        let mut server = servers.recv().await.unwrap();
+        serve_one(&mut server, "before").await;
+        wait_for(&seen, 1).await;
+        // The server goes away; the engine redials.
+        drop(server);
+        let mut server = servers.recv().await.unwrap();
+        serve_one(&mut server, "after").await;
+        wait_for(&seen, 2).await;
+    })
+    .await
+    .expect("the mirror must resume on the new connection");
+
+    assert_eq!(*seen.lock(), [b"before".to_vec(), b"after".to_vec()]);
+    pump.abort();
+    engine.abort();
 }

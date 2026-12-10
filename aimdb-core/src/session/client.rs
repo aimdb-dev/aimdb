@@ -12,6 +12,7 @@
 //! `futures` channels. The demux loop uses the same **extract-then-act** shape as
 //! the server (compute a [`ClientStep`], then act once the arm borrows release).
 
+use crate::backoff::{delay_ms, Backoff};
 use crate::session::events::{report, SessionEvent};
 
 use alloc::boxed::Box;
@@ -48,9 +49,10 @@ const MAX_COMMAND_QUEUE_CAP: usize = 8192;
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
     /// Redial after a dropped/failed connection instead of ending the engine.
-    /// Replays outbound traffic only: pending calls fail and open subscriptions
-    /// are not re-issued (so `pump_client` inbound mirroring stops after the first
-    /// disconnect; outbound survives).
+    /// Pending calls fail and the engine does not re-issue open subscriptions:
+    /// a [`ClientHandle::subscribe`] stream ends at the disconnect, and its
+    /// caller subscribes again to resume. [`pump_client`]'s inbound mirrors do
+    /// that themselves, so they resume once the engine is connected again.
     pub reconnect: bool,
     /// Base delay (ms) before the first redial; subsequent redials grow
     /// exponentially, capped at [`max_reconnect_delay`](Self::max_reconnect_delay).
@@ -111,18 +113,14 @@ impl Default for ClientConfig {
 /// call or subscription.
 const HELLO_ID: u64 = 0;
 
-/// Backoff (ms) for the `attempt`-th redial (1-based): exponential from
-/// [`ClientConfig::reconnect_delay`], capped at
-/// [`ClientConfig::max_reconnect_delay`], full-jittered with `random` unless
-/// [`ClientConfig::reconnect_jitter`] is off.
-fn backoff_delay(config: &ClientConfig, attempt: usize, random: u32) -> u64 {
-    let policy = crate::backoff::Backoff {
-        base_ms: config.reconnect_delay,
-        max_ms: config.max_reconnect_delay,
-        jitter: config.reconnect_jitter,
-    };
-    let attempt = u32::try_from(attempt).unwrap_or(u32::MAX);
-    crate::backoff::delay_ms(attempt, random, &policy)
+impl ClientConfig {
+    fn backoff(&self) -> Backoff {
+        Backoff {
+            base_ms: self.reconnect_delay,
+            max_ms: self.max_reconnect_delay,
+            jitter: self.reconnect_jitter,
+        }
+    }
 }
 
 /// A cheap-clone handle to a running [`run_client`] engine — the caller-facing
@@ -140,6 +138,10 @@ pub struct ClientHandle {
     /// one suffices — the sweep is idempotent, so one queued signal covers any
     /// number of lost cancellations.
     prune_tx: Sender<()>,
+    /// The engine's runtime and retry schedule, for an inbound mirror that
+    /// waits before subscribing again (see [`inbound_pump`]).
+    ctx: crate::RuntimeContext,
+    backoff: Backoff,
     /// Correlation ids, allocated caller-side and shared by every clone.
     ///
     /// The *caller* numbers its requests so that abandoning one is race-free:
@@ -311,8 +313,10 @@ impl ClientHandle {
 
     /// Open a subscription; returns the stream of updates immediately (the engine
     /// sends the `Subscribe` request asynchronously). Dropping the stream stops
-    /// local delivery. The stream is not re-subscribed on reconnect (see
-    /// [`ClientConfig::reconnect`]) — re-call to resume.
+    /// local delivery. The stream ends at a disconnect and the engine does not
+    /// re-issue it on reconnect (see [`ClientConfig::reconnect`]): call again
+    /// to resume. A subscribe made while the engine is redialing waits in the
+    /// command queue and goes out on the next connection.
     ///
     /// Each item is `Ok(`[`SubUpdate`]`)` for a delivered update, carrying the
     /// concrete record topic when the server tags it (wildcard subscriptions fan
@@ -378,6 +382,8 @@ where
     let handle = ClientHandle {
         cmd_tx,
         prune_tx,
+        ctx: ctx.clone(),
+        backoff: config.backoff(),
         // Ids start at 1: `0` stays free as a "no correlation" sentinel for
         // protocols that want one.
         next_id: Arc::new(AtomicUsize::new(1)),
@@ -596,7 +602,8 @@ async fn reconnect_after(
         });
         return false;
     }
-    let delay = backoff_delay(config, *attempt, ctx.ops().random_u32());
+    let attempt = u32::try_from(*attempt).unwrap_or(u32::MAX);
+    let delay = delay_ms(attempt, ctx.ops().random_u32(), &config.backoff());
     ctx.time()
         .sleep(core::time::Duration::from_millis(delay))
         .await;
@@ -951,8 +958,10 @@ where
 /// and displaces the oldest command when it is full, so during an outage that
 /// queue, not the record buffer, decides what survives.
 ///
-/// Reconnect caveat: inbound pumps subscribe once and are not replayed across a
-/// reconnect (see [`ClientConfig::reconnect`]); outbound mirroring is unaffected.
+/// Across a reconnect, each inbound pump subscribes again and the server's
+/// late-join snapshot brings its record up to date (see [`inbound_pump`]).
+/// Outbound routes forward only new writes; a value written during the outage
+/// waits in the command queue.
 pub fn pump_client(
     db: &AimDb,
     scheme: &str,
@@ -1051,25 +1060,81 @@ pub fn refuse_inline_envelopes(
 /// `AimxConnection` (`aimdb-client`), which surfaces `skipped` per update;
 /// [`ClientHandle::subscribe`] carries the same metadata for anyone riding the
 /// handle directly.
+///
+/// **Reconnects.** The engine ends every subscription at a disconnect, so a
+/// stream that ends without an error is subscribed again. The new subscribe
+/// waits in the command queue while the engine redials and goes out on the
+/// next connection, where the server's late-join snapshot brings the record
+/// up to date. A subscription that ended without delivering anything waits
+/// out the client's backoff ([`ClientConfig::reconnect_delay`], growing to
+/// [`ClientConfig::max_reconnect_delay`]) before the next try, so mirrors
+/// evicting each other's subscribes from a full command queue cannot spin.
+///
+/// The mirror stops for good only when the server refuses the subscription
+/// or the engine has stopped. It reports the interruption, the resumption
+/// (on the first update after it) and the stop, so no direction of a link
+/// goes quiet unseen.
 async fn inbound_pump(handle: ClientHandle, inbound: crate::InboundDispatch, id: Arc<str>) {
-    let mut stream = match handle.subscribe(id.as_ref()) {
-        Ok(s) => s,
-        Err(_e) => return,
-    };
-    while let Some(update) = stream.next().await {
-        match update {
-            Ok(update) => {
-                // Per the loss contract above: surface the hole, keep mirroring.
-                if update.skipped > 0 {
-                    report(SessionEvent::MirrorGap {
-                        topic: id.as_ref(),
-                        skipped: update.skipped,
-                    });
-                }
-                inbound.dispatch(id.as_ref(), &update.data);
+    let topic = id.as_ref();
+    // Consecutive subscriptions that ended without delivering an update.
+    let mut empty_ends: u32 = 0;
+    // Between an interruption and the first update after it.
+    let mut interrupted = false;
+    loop {
+        if empty_ends > 0 {
+            let delay = delay_ms(empty_ends, handle.ctx.ops().random_u32(), &handle.backoff);
+            handle
+                .ctx
+                .time()
+                .sleep(core::time::Duration::from_millis(delay))
+                .await;
+        }
+        let mut stream = match handle.subscribe(topic) {
+            Ok(s) => s,
+            // Engine stopped: no `reconnect`, attempts exhausted, or every
+            // other handle dropped.
+            Err(_) => {
+                report(SessionEvent::MirrorStopped { topic, error: None });
+                return;
             }
-            // Server rejected the subscription — terminal, not replayed.
-            Err(_e) => break,
+        };
+        let mut delivered = false;
+        while let Some(update) = stream.next().await {
+            match update {
+                Ok(update) => {
+                    delivered = true;
+                    if interrupted {
+                        interrupted = false;
+                        report(SessionEvent::MirrorResumed { topic });
+                    }
+                    // Per the loss contract above: surface the hole, keep mirroring.
+                    if update.skipped > 0 {
+                        report(SessionEvent::MirrorGap {
+                            topic,
+                            skipped: update.skipped,
+                        });
+                    }
+                    inbound.dispatch(topic, &update.data);
+                }
+                // Server rejected the subscription — terminal, not retried.
+                Err(e) => {
+                    report(SessionEvent::MirrorStopped {
+                        topic,
+                        error: Some(&e),
+                    });
+                    return;
+                }
+            }
+        }
+        // Disconnect-shaped end: subscribe again.
+        if delivered {
+            empty_ends = 0;
+        } else {
+            empty_ends = empty_ends.saturating_add(1);
+        }
+        if !interrupted {
+            interrupted = true;
+            report(SessionEvent::MirrorInterrupted { topic });
         }
     }
 }
