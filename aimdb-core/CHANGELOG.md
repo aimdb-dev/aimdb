@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking — graph metadata
 
-- `GraphNode` gains `shared: Vec<String>` and `taps: Vec<Vec<String>>` (each tap's `.shared()` reads, by tap index), which replaces `tap_count`. `EdgeType` gains `Shared` and `TapShared`. `ReadSkewRisk.stage` becomes `record` plus `tap: Option<usize>`.
+- `GraphNode` gains `shared: Vec<String>` and `taps: Vec<Vec<String>>` (each tap's `.shared()` reads, by tap index). The Rust field `tap_count` is replaced by `taps.len()`; the wire keeps `tap_count` beside `taps`, so AimX 4.0 peers still read it. `EdgeType` gains `Shared` and `TapShared`. `ReadSkewRisk.stage` becomes `record` plus `tap: Option<usize>`.
+- `AnyRecord` implementations: `transform_input_types()` returns `Vec<DeclaredRead>` (fields `key`, `type_id`, `type_name`) instead of tuples; `transform_shared()` becomes `writer_shared()`, the `.shared()` reads of the source or transform; and `tap_shared()` is new, returning each tap's `.shared()` reads by tap index.
 
 ### Fixed
 

@@ -80,7 +80,6 @@ pub struct SchemaInfo {
 
 /// Metadata for one node in the dependency graph.
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct GraphNode {
     /// Record key (e.g. "temp.vienna")
     pub key: String,
@@ -104,6 +103,39 @@ pub struct GraphNode {
     /// One entry per tap, in registration order (the tap index): the records
     /// that tap reads with `.shared()`. `taps.len()` is the tap count.
     pub taps: Vec<Vec<String>>,
+}
+
+/// The AimX wire form adds `tap_count`, which AimX 4.0 peers read.
+#[cfg(feature = "serde")]
+impl serde::Serialize for GraphNode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(serde::Serialize)]
+        struct Wire<'a> {
+            key: &'a str,
+            origin: &'a RecordOrigin,
+            buffer_type: &'a str,
+            buffer_capacity: Option<usize>,
+            tap_count: usize,
+            has_outbound_link: bool,
+            outbound_links: &'a [String],
+            schema: &'a Option<SchemaInfo>,
+            shared: &'a [String],
+            taps: &'a [Vec<String>],
+        }
+        Wire {
+            key: &self.key,
+            origin: &self.origin,
+            buffer_type: &self.buffer_type,
+            buffer_capacity: self.buffer_capacity,
+            tap_count: self.taps.len(),
+            has_outbound_link: self.has_outbound_link,
+            outbound_links: &self.outbound_links,
+            schema: &self.schema,
+            shared: &self.shared,
+            taps: &self.taps,
+        }
+        .serialize(serializer)
+    }
 }
 
 // ============================================================================
@@ -574,7 +606,7 @@ mod tests {
 
     #[cfg(feature = "serde")]
     #[test]
-    fn taps_are_indexed_in_registration_order() {
+    fn taps_are_indexed_in_registration_order_and_counted_on_the_wire() {
         let mut sample = node("sample", RecordOrigin::Source);
         sample.shared.push("config".into());
         sample.taps = vec![vec![], vec!["mode".into()]];
@@ -582,6 +614,8 @@ mod tests {
         assert_eq!(value["origin"], "source");
         assert_eq!(value["shared"], serde_json::json!(["config"]));
         assert_eq!(value["taps"], serde_json::json!([[], ["mode"]]));
+        // AimX 4.0 peers read the count, not the list.
+        assert_eq!(value["tap_count"], 2);
         let graph = DependencyGraph::build_and_validate(vec![
             sample,
             node("config", RecordOrigin::Source),

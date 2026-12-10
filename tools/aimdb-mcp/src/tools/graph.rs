@@ -45,6 +45,7 @@ struct GraphTopoOrderParams {
 ///   - `outbound_links`: The address of each outbound link (e.g. "mqtt://plant/boiler/flow_avg")
 ///   - `schema`: `{ name, version }` of the record's data contract, or null
 ///   - `shared`: Records its source or transform reads with `.shared()` (never triggers)
+///   - `tap_count`: Number of taps attached (`taps.len()`)
 ///   - `taps`: One entry per tap, by tap index: the records that tap reads with `.shared()`
 pub async fn graph_nodes(args: Option<Value>) -> McpResult<Value> {
     debug!("🔗 graph_nodes called with args: {:?}", args.as_ref());
