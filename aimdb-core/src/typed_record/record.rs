@@ -410,11 +410,16 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
         &mut self,
         shared: Vec<DeclaredRead>,
         service: ConsumerServiceFn<T>,
-    ) {
-        lock(&self.consumers).push(Callback {
+    ) -> usize {
+        #[cfg(feature = "observability")]
+        self.profiling.push_tap();
+        let mut consumers = lock(&self.consumers);
+        let index = consumers.len();
+        consumers.push(Callback {
             sampled: shared,
             factory: service,
         });
+        index
     }
 
     /// Sets the transform descriptor for this record.
@@ -456,15 +461,7 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
         let transform_keys = self.transform_input_keys();
 
         if let Some(input_keys) = transform_keys {
-            // Asked of the iterator, not of `len()`: a pattern, not a trusted
-            // invariant.
-            let mut inputs = input_keys.into_iter();
-            return match (inputs.next(), inputs.next()) {
-                (Some(input), None) => crate::graph::RecordOrigin::Transform { input },
-                (first, second) => crate::graph::RecordOrigin::TransformJoin {
-                    inputs: first.into_iter().chain(second).chain(inputs).collect(),
-                },
-            };
+            return crate::graph::RecordOrigin::transform(input_keys);
         }
 
         // Check for inbound connector (link)
@@ -949,8 +946,7 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
         // Take all consumers from the Mutex
         let consumers = core::mem::take(&mut *lock(&self.consumers));
 
-        // Invariant: taps are pushed to `profiling` in the same order consumers are
-        // added (both happen in `RecordRegistrar::tap`), so index `i` lines up.
+        // add_tap_factory registers the observer and its profiling slot together.
         #[cfg(feature = "observability")]
         debug_assert_eq!(self.profiling.tap_count(), consumers.len());
 
@@ -1208,9 +1204,8 @@ impl<T: Send + Sync + 'static + Debug + Clone> AnyRecord for TypedRecord<T> {
                 sampled: transform.sampled.clone(),
             });
         }
-        for (index, tap) in lock(&self.consumers).iter().enumerate() {
+        for tap in lock(&self.consumers).iter() {
             stages.push(StageInputs::Tap {
-                index,
                 sampled: tap.sampled.clone(),
             });
         }

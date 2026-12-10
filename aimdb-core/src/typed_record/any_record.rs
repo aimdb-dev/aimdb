@@ -136,9 +136,8 @@ pub trait AnyRecord: Send + Sync {
                 sampled: self.transform_shared(),
             });
         }
-        for index in 0..self.consumer_count() {
+        for _ in 0..self.consumer_count() {
             stages.push(StageInputs::Tap {
-                index,
                 sampled: Vec::new(),
             });
         }

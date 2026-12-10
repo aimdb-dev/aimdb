@@ -247,20 +247,19 @@ where
         Fut: Future<Output = ()> + Send + 'static,
         T: Sync,
     {
-        self.rec.add_consumer(f);
-        self.finish_tap()
+        self.register_tap(
+            Vec::new(),
+            Box::new(move |db, reader| Ok(Box::pin(f(db.runtime_ctx(), reader)))),
+        )
     }
 
-    pub(crate) fn finish_tap(&mut self) -> &mut Self {
-        #[cfg(feature = "observability")]
-        {
-            let (idx, _) = self.rec.profiling_mut().push_tap();
-            self.last_stage = Some((StageKind::Tap, idx));
-        }
-        #[cfg(not(feature = "observability"))]
-        {
-            self.last_stage = Some((StageKind::Tap, 0));
-        }
+    pub(crate) fn register_tap(
+        &mut self,
+        sampled: Vec<crate::stage::DeclaredRead>,
+        factory: crate::typed_record::ConsumerServiceFn<T>,
+    ) -> &mut Self {
+        let index = self.rec.add_tap_factory(sampled, factory);
+        self.last_stage = Some((StageKind::Tap, index));
         self
     }
 

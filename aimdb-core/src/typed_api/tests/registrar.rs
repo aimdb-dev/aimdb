@@ -107,6 +107,19 @@ fn registered(
     rec
 }
 
+#[cfg(feature = "observability")]
+#[test]
+fn low_level_and_fluent_taps_share_the_registration_index() {
+    let rec = registered(|reg| {
+        reg.rec.add_consumer(|_, _| async {});
+        reg.tap(|_, _| async {}).with_name("second");
+    });
+    let profile = rec.profiling();
+    assert_eq!(profile.tap_count(), rec.consumer_count());
+    assert_eq!(profile.tap(0).unwrap().name, None);
+    assert_eq!(profile.tap(1).unwrap().name.as_deref(), Some("second"));
+}
+
 fn match_de(
     _ctx: &crate::RuntimeContext,
     _m: &crate::TopicMatch<'_>,

@@ -51,45 +51,46 @@ impl RecordEntry {
         errors: &mut Vec<crate::error::ConfigError>,
     ) -> crate::graph::GraphNode {
         use crate::error::ConfigError;
+        use crate::graph::{GraphStage, RecordOrigin, StageRole};
+        use crate::stage::StageInputs;
         let record = &self.record;
-        let mut shared_keys = Vec::new();
-        let mut tap_shared = Vec::new();
-        for stage in record.stage_inputs() {
-            let (tap_index, triggers, sampled) = match stage {
-                crate::stage::StageInputs::Writer { triggers, sampled } => {
-                    (None, triggers, sampled)
+        let mut origin =
+            Some(record.record_origin()).filter(|origin| !matches!(origin, RecordOrigin::Passive));
+        let mut stages = Vec::new();
+        for inputs in record.stage_inputs() {
+            let (role, reads) = match inputs {
+                StageInputs::Writer { triggers, sampled } => {
+                    for (key, expected, name) in triggers {
+                        let Some(input) = resolve(&key) else { continue };
+                        if input.type_id != expected {
+                            let actual = input.record.type_name();
+                            let message = alloc::format!("transform reads input '{key}' as {name}, but that record holds {actual}");
+                            errors.push(ConfigError::new(self.key.as_str(), None, message));
+                        }
+                    }
+                    // Registration reports conflicting writers. Keep checking
+                    // every declaration but expose the record's origin once.
+                    (origin.take().map(StageRole::Writer), sampled)
                 }
-                crate::stage::StageInputs::Tap { index, sampled } => {
-                    (Some(index), Vec::new(), sampled)
-                }
+                StageInputs::Tap { sampled } => (Some(StageRole::Tap), sampled),
             };
-            for (input_key, type_id, type_name) in triggers {
-                let Some(input) = resolve(&input_key) else {
-                    continue;
-                };
-                if input.type_id != type_id {
-                    errors.push(ConfigError::new(
-                        self.key.as_str(),
-                        None,
-                        alloc::format!(
-                            "transform reads input '{input_key}' as {type_name}, \
-                             but that record holds {}",
-                            input.record.type_name()
-                        ),
-                    ));
-                }
+            let sampled = reads
+                .into_iter()
+                .map(|read| {
+                    validate_sampled_read(self.key.as_str(), &read, resolve(&read.0), errors);
+                    read.0
+                })
+                .collect();
+            if let Some(role) = role {
+                stages.push(GraphStage { role, sampled });
             }
-            if sampled.is_empty() {
-                continue;
-            }
-            let keys = sampled.into_iter().map(|read| {
-                validate_sampled_read(self.key.as_str(), &read, resolve(&read.0), errors);
-                read.0
+        }
+        // Inbound links produce a record without registering a writer callback.
+        if let Some(origin) = origin {
+            stages.push(GraphStage {
+                role: StageRole::Writer(origin),
+                sampled: Vec::new(),
             });
-            match tap_index {
-                Some(index) => tap_shared.push((index, keys.collect())),
-                None => shared_keys.extend(keys),
-            }
         }
         let (buffer_type, buffer_capacity) = record.buffer_info();
         let outbound_links: Vec<String> = record
@@ -100,15 +101,12 @@ impl RecordEntry {
 
         crate::graph::GraphNode {
             key: self.key.as_str().to_string(),
-            origin: record.record_origin(),
+            stages,
             buffer_type,
             buffer_capacity,
-            tap_count: record.consumer_count(),
             has_outbound_link: !outbound_links.is_empty(),
             outbound_links,
             schema: record.schema().cloned(),
-            tap_shared,
-            shared: shared_keys,
         }
     }
 }
@@ -321,9 +319,9 @@ impl AimDbInner {
                 let node = &self.dependency_graph.nodes[id.index()];
                 debug_assert_eq!(node.key, e.key.as_str());
                 metadata.producer_count =
-                    usize::from(matches!(node.origin, crate::graph::RecordOrigin::Source));
-                metadata.consumer_count = node.tap_count;
-                metadata.origin = node.origin.clone();
+                    usize::from(matches!(node.origin(), crate::graph::RecordOrigin::Source));
+                metadata.consumer_count = node.tap_count();
+                metadata.origin = node.origin().clone();
                 metadata.inbound_keys = e.key_table.as_ref().map(|table| {
                     let captures = e.record.inbound_connectors().iter();
                     crate::remote::InboundKeysInfo {

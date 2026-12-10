@@ -740,6 +740,9 @@ Tests:
   record. Only source and transform reads contribute to output ancestry.
   Each registered callback owns its factory and sampled declarations. At
   build time core enumerates each stage's trigger and sampled inputs.
+  In `graph.nodes`, each stage exposes its triggers, sampled reads and
+  optional output. Each tap observes its enclosing record and takes its
+  index from tap registration order, including taps without shared reads.
   In `graph.edges`, a writer sample points to its output record. A tap
   sample has no output (`to: null`); `tap_shared { record, index }`
   identifies the observer that also receives the tap trigger.

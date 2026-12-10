@@ -242,11 +242,9 @@ impl<
         Fut: core::future::Future<Output = ()> + Send + 'static,
     {
         let (decls, bind) = self.shared.into_parts();
-        let rec = &mut self.registrar.rec;
-        rec.add_tap_factory(
+        self.registrar.register_tap(
             decls,
             Box::new(move |db, stage| Ok(Box::pin(f(db.runtime_ctx(), stage, bind(db)?)))),
-        );
-        self.registrar.finish_tap()
+        )
     }
 }

@@ -206,9 +206,9 @@ async fn two_keys_of_one_type_bind_to_their_own_records() {
     let (db, runner) = b.build().await.unwrap();
 
     let graph = db.inner().dependency_graph();
-    assert_eq!(graph.node("s.out").unwrap().shared, ["s.mode", "s.other"]);
+    assert_eq!(graph.node("s.out").unwrap().shared(), ["s.mode", "s.other"]);
     assert_eq!(
-        graph.node("s.joined").unwrap().shared,
+        graph.node("s.joined").unwrap().shared(),
         ["s.other", "s.mode"]
     );
     for (from, to) in [
@@ -441,8 +441,14 @@ async fn source_and_tap_bind_their_own_shared_handles() {
     let (db, runner) = b.build().await.unwrap();
     let graph = db.inner().dependency_graph();
     let node = graph.node("s.tick").unwrap();
-    assert_eq!(node.shared, ["s.mode"]);
-    assert_eq!(node.tap_shared, [(0, vec![String::from("s.other")])]);
+    assert_eq!(node.shared(), ["s.mode"]);
+    let tap = node
+        .stage_views()
+        .find(|stage| stage.tap_index == Some(0))
+        .unwrap();
+    assert_eq!(tap.triggers, ["s.tick"]);
+    assert_eq!(tap.sampled, ["s.other"]);
+    assert_eq!(tap.output, None);
     let edges: Vec<_> = graph
         .edges
         .iter()

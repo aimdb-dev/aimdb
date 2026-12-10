@@ -64,7 +64,7 @@ pub(crate) type BoxFuture<'a, T> =
 /// Type alias for a `.tap()` closure stored in TypedRecord.
 /// Each tap receives the [`RuntimeContext`](crate::RuntimeContext) and a
 /// [`Reader<T>`](crate::Reader) subscribed during `build()`.
-pub(in crate::typed_record) type ConsumerServiceFn<T> = Box<
+pub(crate) type ConsumerServiceFn<T> = Box<
     dyn FnOnce(&crate::AimDb, crate::Reader<T>) -> crate::DbResult<BoxFuture<'static, ()>> + Send,
 >;
 

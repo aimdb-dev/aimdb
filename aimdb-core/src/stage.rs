@@ -18,8 +18,6 @@ pub enum StageInputs {
     },
     /// Observer triggered by this record, with no output record.
     Tap {
-        /// Zero-based index in callback registration order.
-        index: usize,
         /// Additional records sampled by the observer.
         sampled: Vec<DeclaredRead>,
     },
