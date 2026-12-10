@@ -217,11 +217,13 @@ Databases call this **read skew**: two reads that see different writes.
 - **Reading the root also works** but makes it public: a stage triggered
   by `ctl.cmd` itself is consistent, and the controller's commands are
   no longer private (§1).
-- **`build()` rejects read skew.** A stage whose reads (its trigger
-  inputs and its `.shared()` records) have a common ancestor fails to
-  build if a `.shared()` read is involved; a join over trigger inputs
-  alone is reported as a warning (§6.2). A stage reading `sys.state` and
-  a separate `sys.mode` record fails with:
+- **`build()` rejects read skew.** A source or transform whose reads (its
+  trigger inputs and its `.shared()` records) have a common ancestor fails
+  to build if a `.shared()` read is involved. A join over trigger inputs
+  alone, and any tap, is reported as a warning (§6.2): a tap writes no
+  record, so a disagreement cannot propagate, and a tap gating on state
+  wants its current value. A stage reading `sys.state` and a separate
+  `sys.mode` record fails with:
 
 ```text
 record 'acq.result': reads 'sys.state' and 'sys.mode', both derived from
@@ -639,13 +641,13 @@ read-skew check.
 | Input merge | `WaitSet<E>`: `new()`, `on(reader, map)`, `async wait(&mut Deadline) -> Waited<E>`; `enum Waited<E> { Event(E), Timeout, Closed }` | Polls the deadline first, then the inputs in registration order: an expired deadline returns `Timeout` even with inputs ready (§3.5). `map: FnMut(Result<Stamped<T>, DbError>) -> Option<E>`; `None` skips the value and keeps polling that input. A closed input is passed to `map` once, then no longer polled. Returns `Closed` when every input is closed and no deadline is armed, instead of waiting forever. `no_std` with `alloc`, runtime-neutral. | The hand-written `poll_fn` merge |
 | Phase deadline | `Deadline::new(&RuntimeContext, Option<Duration>)`, `Deadline::none()`, `is_armed()` | Uses `ctx.time().now()` for elapsed time and `ctx.time().sleep(duration)` to wake the waiter (§8). Fires once, then behaves as unarmed. Dropping it cancels the timeout: it is never reported. On Wasm the underlying `setTimeout` still runs to its end; nothing polls it. | An `Option<BoxFuture>` polled by hand |
 | Shareable contract | `pub trait Shareable: SchemaType {}` in `aimdb-data-contracts`, feature `shareable`, with `#[diagnostic::on_unimplemented]` | A marker: the type's values are meant to be read as current state by other stages. A contract, like `Linkable` or `Observable`: implementing it unlocks one verb, `.shared()` (041 §2). | Readable-by-anyone records with no declaration |
-| Shared read | `ShareableExt::shared(key)` on `TransformBuilder` and `JoinBuilder`. The bound handle exposes `Shared<T>::latest() -> Option<Stamped<T>>`. | A declaration requires a contract key (`Key<T>` or `#[record_key(contract = T)]`) with `T: Shareable`. At build, resolve each declaration once, bind the typed handle and derive the graph edge from that binding. Only trigger inputs wake the stage. Core holds the binding mechanism and the contracts crate exposes the verb. | A join that caches the state from its own input, or a spawned task with a `Consumer` |
+| Shared read | `ShareableExt::shared(key)` on `TransformBuilder`, `JoinBuilder` and, before `.source()` or `.tap()`, `RecordRegistrar`. The bound handle exposes `Shared<T>::latest() -> Option<Stamped<T>>`. | A declaration requires a contract key (`Key<T>` or `#[record_key(contract = T)]`) with `T: Shareable`. At build, resolve each declaration once, bind the typed handle and derive the graph edge from that binding. Only trigger inputs wake the stage. Core holds the binding mechanism and the contracts crate exposes the verb. | A join that caches the state from its own input, or a spawned task with a `Consumer` |
 | Shared-read checks | none (build check) | `build()` fails unless each shared record exists, has the type read, is `SingleLatest` and is `.single_writer()`: it has one current value and a known writer. | Reading a ring or a record anyone writes as "current state" |
-| Shared edges in the graph | `GraphNode::shared: Vec<String>`, `EdgeType::Shared` | Each shared read is an edge from the shared record to the reading stage's record. It is not part of the start order, so it cannot form a cycle. | Hidden dependencies |
+| Shared edges in the graph | `GraphNode::shared: Vec<String>`, `GraphNode::taps: Vec<Vec<String>>`, `EdgeType::Shared`, `EdgeType::TapShared { record, index }` | A source or transform read is a `Shared` edge from the shared record to the reading record. A tap read is a `TapShared` edge with no target, naming the tap; it does not count toward the record's ancestry. Neither is part of the start order, so neither can form a cycle. On the wire, `tap_count` stays beside `taps`. | Hidden dependencies |
 | Lag policy | `enum OnLag { Skip, Stop }` (default `Skip`); `TransformPipeline::on_lag(policy)` on single-input transforms | `Skip` reports lag and goes on with the oldest value still held: right for state, the next value corrects it. `Stop` reports `LaggedStop` as an error and ends the transform: right for device commands derived from a ring, where a lost command is a lost device command (§3.3). | A hand-written transform task that checks lag |
 | Subscription at build | none (fix) | Single-input transforms, join inputs and taps subscribe to their inputs inside `build()`, before any task runs, so a value written between `build()` and the stage's first poll is delivered. A tap receives that `Reader<T>` instead of a `Consumer<T>`: on the read side the stage gets the endpoint, as a source gets its `Producer<T>`. Before, they subscribed when their task first ran, and a command written right after start could be lost (§8). | Waiting for stages to start before writing |
 | `BufferCfg` documentation | none (docs) | The selection guide stops recommending `Mailbox` for commands and describes it as latest-wins work for one of several readers (§3.6). | |
-| Read-skew check | `DependencyGraph::read_skew_risks() -> Vec<ReadSkewRisk>`; `ReadSkewRisk { stage, reads, common, via_shared }` | For every stage, the lineage of each read (trigger inputs and shared records, following trigger and shared edges, including the record itself). Two reads whose lineages intersect are a risk (§2.5). `build()` turns a risk involving a shared read into an error naming the common ancestor; a join over trigger inputs alone is logged as a warning, since joins predate the check. Runs once at build, on every target. | Read skew found by debugging |
+| Read-skew check | `DependencyGraph::read_skew_risks() -> Vec<ReadSkewRisk>`; `ReadSkewRisk { record, tap, reads, common, via_shared }` | For every writer and every tap, the lineage of each read (trigger inputs and shared records, following trigger and shared edges, including the record itself; a tap's trigger is the record it observes). Two reads whose lineages intersect are a risk (§2.5). `build()` turns a writer's risk involving a shared read into an error naming the common ancestor. A join over trigger inputs alone is logged as a warning, since joins predate the check, and so is every tap risk, naming the tap. Runs once at build, on every target. | Read skew found by debugging |
 
 With one shared declaration, the transform receives its handle as the final
 argument to `map` or `on_value` (§2.2). A join receives the handle alongside
@@ -738,14 +740,12 @@ Tests:
   supply a tuple in declaration order. The skew check compares a source's
   shared reads with each other. For each tap it also includes the observed
   record. Only source and transform reads contribute to output ancestry.
-  Each registered callback owns its factory and sampled declarations. At
-  build time core enumerates each stage's trigger and sampled inputs.
-  In `graph.nodes`, each stage exposes its triggers, sampled reads and
-  optional output. Each tap observes its enclosing record and takes its
-  index from tap registration order, including taps without shared reads.
-  In `graph.edges`, a writer sample points to its output record. A tap
-  sample has no output (`to: null`); `tap_shared { record, index }`
-  identifies the observer that also receives the tap trigger.
+  A skew finding on a tap is a warning, not an error: a tap writes no
+  record, and a tap gating on state wants its current value.
+  In `graph.nodes`, `shared` lists the writer's reads and `taps` lists
+  each tap's reads by tap index (registration order, taps without reads
+  included). In `graph.edges`, a writer read points to its record; a tap
+  read has `to: null` and `tap_shared { record, index }` names the tap.
 - On Embassy, each shared handle peeks at the watch directly and consumes
   zero subscriber slots on the shared record.
 - The graph sees only declared stages. A spawned task, the controller
@@ -755,7 +755,7 @@ Tests:
   that needs a health record the controller reads (§9).
 - On Embassy, a tap's reader, subscribed at `build()`, holds one of the
   buffer's fixed subscriber slots for the life of the database.
-- There is no opt-out from the read-skew error. Add an explicitly named one
+- There is no opt-out from the read-skew error on a writer. Add an explicitly named one
   only for a real case.
 
 ## 7. Reference shape after phase 1
