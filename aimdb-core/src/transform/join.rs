@@ -1,10 +1,15 @@
 use crate::transform::events::{report, TransformEvent};
 
-use core::any::{type_name, Any, TypeId};
+use core::any::Any;
 use core::fmt::Debug;
 use core::marker::PhantomData;
 
-use alloc::{boxed::Box, string::ToString, sync::Arc, vec::Vec};
+use alloc::{
+    boxed::Box,
+    string::{String, ToString},
+    sync::Arc,
+    vec::Vec,
+};
 
 use crate::executor::{ExecutorError, ExecutorResult};
 
@@ -227,7 +232,7 @@ where
         );
 
         self.inputs
-            .push(((key_str, TypeId::of::<I>(), type_name::<I>()), factory));
+            .push((crate::stage::DeclaredRead::of::<I>(key_str), factory));
         self
     }
 
@@ -328,7 +333,8 @@ where
         F: FnOnce(JoinEventRx, crate::Producer<O>, H) -> Fut + Send + 'static,
         Fut: core::future::Future<Output = ()> + Send + 'static,
     {
-        let (triggers, inputs) = self.inputs.into_iter().unzip();
+        let (triggers, inputs): (Vec<_>, Vec<_>) = self.inputs.into_iter().unzip();
+        let input_keys: Vec<String> = triggers.iter().map(|r| r.key.clone()).collect();
         let (shared, bind) = shared.into_parts();
 
         JoinPipeline {
@@ -340,6 +346,7 @@ where
                     match bind(&db) {
                         Ok(handles) => build_join_collected(
                             db,
+                            input_keys,
                             inputs,
                             producer,
                             move |rx, producer| handler(rx, producer, handles),
@@ -441,6 +448,7 @@ where
 
 fn build_join_collected<O, F, Fut>(
     db: Arc<crate::AimDb>,
+    input_keys: Vec<String>,
     inputs: Vec<JoinInputFactory>,
     producer: crate::Producer<O>,
     handler: F,
@@ -456,9 +464,9 @@ where
     // Owned copies are build-time, one-shot allocations.
     let output_key = output_key.to_string();
     log_info!(
-        "Building join for '{}' with {} inputs",
-        output_key,
-        inputs.len()
+        "🔄 Join transform building: {:?} → '{}'",
+        input_keys,
+        output_key
     );
 
     let (tx, rx) = join_channel();

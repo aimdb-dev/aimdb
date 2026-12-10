@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Sources and taps can declare typed state reads with `r.shared(KEY).source(…)` and `r.shared(KEY).tap(…)`. Each callback is checked for read skew independently. `graph.nodes` exposes each stage’s triggers, sampled keys, output and tap index. The existing `origin`, `tap_count` and `shared` wire fields are derived from those stages. Each observer sample has a `TapShared { record, index }` edge ending at that tap (#581).
+- `.shared()` on sources and taps: `r.shared(KEY).source(…)` and `r.shared(KEY).tap(…)` pass the handles after the producer or reader (#581). Each callback is checked for read skew on its own; on a tap a finding is a warning, since a tap writes nothing and a gate wants the current state. A tap's reads show as `TapShared { record, index }` edges and do not count toward the record's ancestry.
 
 - `OnLag` and `TransformPipeline::on_lag(policy)` for single-input transforms (#565). `OnLag::Skip`, the default and the behavior so far, reports lag and goes on with the oldest value still held. `OnLag::Stop` reports a `LaggedStop` error and ends the transform on its first lag, for transforms deriving commands where a lost value is a lost command. Each transform's policy applies to its own reader only.
 - `WaitSet`, `Waited` and `Deadline` (design 064 §3.5): wait on several `Reader`s and one timeout at once. Inputs are handled in the order they were added and nothing is taken from inputs not chosen. An expired deadline wins over ready inputs, and `Waited::Closed` reports that every input closed with no deadline armed. Runtime-neutral, `no_std` + `alloc`.
@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking — graph metadata
 
-- `GraphNode` stores `stages`. Rust callers use `origin()`, `tap_count()` and `shared()` for the derived metadata. Exhaustive matches on `EdgeType` must handle `Shared` and `TapShared`.
+- `GraphNode` gains `shared: Vec<String>` and `taps: Vec<Vec<String>>` (each tap's `.shared()` reads, by tap index), which replaces `tap_count`. `EdgeType` gains `Shared` and `TapShared`. `ReadSkewRisk.stage` becomes `record` plus `tap: Option<usize>`.
 
 ### Fixed
 

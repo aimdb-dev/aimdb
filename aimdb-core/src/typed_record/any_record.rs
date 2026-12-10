@@ -125,27 +125,13 @@ pub trait AnyRecord: Send + Sync {
     /// input records' types.
     fn transform_input_types(&self) -> Vec<super::DeclaredRead>;
 
-    /// Enumerate callback inputs before factories are taken. The default
-    /// adapts the original record introspection API for external implementors.
-    fn stage_inputs(&self) -> Vec<crate::stage::StageInputs> {
-        use crate::stage::StageInputs;
-        let mut stages = Vec::new();
-        if self.has_producer() || self.has_transform() {
-            stages.push(StageInputs::Writer {
-                triggers: self.transform_input_types(),
-                sampled: self.transform_shared(),
-            });
-        }
-        for _ in 0..self.consumer_count() {
-            stages.push(StageInputs::Tap {
-                sampled: Vec::new(),
-            });
-        }
-        stages
-    }
+    /// Records the source or transform reads with `.shared()`, in
+    /// declaration order. `build()` checks them and the dependency graph
+    /// shows them as shared edges.
+    fn writer_shared(&self) -> Vec<super::DeclaredRead>;
 
-    /// Transform shared reads.
-    fn transform_shared(&self) -> Vec<super::DeclaredRead>;
+    /// Per tap, in registration order: the records it reads with `.shared()`.
+    fn tap_shared(&self) -> Vec<Vec<super::DeclaredRead>>;
 
     /// Returns the name of the record's value type, for error messages.
     fn type_name(&self) -> &'static str;

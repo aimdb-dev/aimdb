@@ -126,7 +126,7 @@ mod router;
 pub mod session;
 pub mod shared;
 pub mod signal;
-pub mod stage;
+mod stage;
 pub mod stamped;
 pub mod topic_pattern;
 pub mod transform;

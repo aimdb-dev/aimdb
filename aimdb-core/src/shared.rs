@@ -6,7 +6,7 @@
 //! holds the mechanism: the declarations `build()` checks and shows in the
 //! dependency graph, and the typed handles bound to them during `build()`.
 
-use core::any::{type_name, TypeId};
+use core::any::type_name;
 use core::fmt::Debug;
 
 use alloc::{
@@ -156,11 +156,7 @@ impl<H: Send + Sync + 'static> SharedDecls<H> {
     {
         let name = key.as_str().to_string();
         let mut decls = self.decls;
-        decls.push((
-            name.clone(),
-            TypeId::of::<K::Contract>(),
-            type_name::<K::Contract>(),
-        ));
+        decls.push(DeclaredRead::of::<K::Contract>(name.clone()));
         let prev = self.bind;
         SharedDecls {
             decls,

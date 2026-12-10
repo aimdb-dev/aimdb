@@ -44,54 +44,50 @@ struct RecordEntry {
 }
 
 impl RecordEntry {
-    /// Validate each callback's typed reads and project them into the record graph.
+    /// Check this record's declared reads against the records they name, and
+    /// describe it as a graph node.
     fn graph_node<'a>(
         &self,
         resolve: impl Fn(&str) -> Option<&'a RecordEntry>,
         errors: &mut Vec<crate::error::ConfigError>,
     ) -> crate::graph::GraphNode {
         use crate::error::ConfigError;
-        use crate::graph::{GraphStage, RecordOrigin, StageRole};
-        use crate::stage::StageInputs;
         let record = &self.record;
-        let mut origin =
-            Some(record.record_origin()).filter(|origin| !matches!(origin, RecordOrigin::Passive));
-        let mut stages = Vec::new();
-        for inputs in record.stage_inputs() {
-            let (role, reads) = match inputs {
-                StageInputs::Writer { triggers, sampled } => {
-                    for (key, expected, name) in triggers {
-                        let Some(input) = resolve(&key) else { continue };
-                        if input.type_id != expected {
-                            let actual = input.record.type_name();
-                            let message = alloc::format!("transform reads input '{key}' as {name}, but that record holds {actual}");
-                            errors.push(ConfigError::new(self.key.as_str(), None, message));
-                        }
-                    }
-                    // Registration reports conflicting writers. Keep checking
-                    // every declaration but expose the record's origin once.
-                    (origin.take().map(StageRole::Writer), sampled)
-                }
-                StageInputs::Tap { sampled } => (Some(StageRole::Tap), sampled),
+        let owner = self.key.as_str();
+
+        // Every transform input must hold the type the transform reads it as;
+        // otherwise its consumer fails to resolve at runtime and the transform
+        // silently never runs. Unregistered inputs are left to the graph.
+        for read in record.transform_input_types() {
+            let Some(input) = resolve(&read.key) else {
+                continue;
             };
-            let sampled = reads
-                .into_iter()
-                .map(|read| {
-                    validate_sampled_read(self.key.as_str(), &read, resolve(&read.0), errors);
-                    read.0
-                })
-                .collect();
-            if let Some(role) = role {
-                stages.push(GraphStage { role, sampled });
+            if input.type_id != read.type_id {
+                errors.push(ConfigError::new(
+                    owner,
+                    None,
+                    alloc::format!(
+                        "transform reads input '{}' as {}, but that record holds {}",
+                        read.key,
+                        read.type_name,
+                        input.record.type_name()
+                    ),
+                ));
             }
         }
-        // Inbound links produce a record without registering a writer callback.
-        if let Some(origin) = origin {
-            stages.push(GraphStage {
-                role: StageRole::Writer(origin),
-                sampled: Vec::new(),
-            });
-        }
+
+        let mut sampled = |reads: Vec<crate::stage::DeclaredRead>| -> Vec<String> {
+            reads
+                .into_iter()
+                .map(|read| {
+                    validate_sampled_read(owner, &read, resolve(&read.key), errors);
+                    read.key
+                })
+                .collect()
+        };
+        let shared = sampled(record.writer_shared());
+        let taps = record.tap_shared().into_iter().map(&mut sampled).collect();
+
         let (buffer_type, buffer_capacity) = record.buffer_info();
         let outbound_links: Vec<String> = record
             .outbound_connectors()
@@ -100,13 +96,15 @@ impl RecordEntry {
             .collect();
 
         crate::graph::GraphNode {
-            key: self.key.as_str().to_string(),
-            stages,
+            key: owner.to_string(),
+            origin: record.record_origin(),
             buffer_type,
             buffer_capacity,
             has_outbound_link: !outbound_links.is_empty(),
             outbound_links,
             schema: record.schema().cloned(),
+            shared,
+            taps,
         }
     }
 }
@@ -119,7 +117,11 @@ fn validate_sampled_read(
     errors: &mut Vec<crate::error::ConfigError>,
 ) {
     use crate::error::ConfigError;
-    let (key, type_id, type_name) = read;
+    let crate::stage::DeclaredRead {
+        key,
+        type_id,
+        type_name,
+    } = read;
     let Some(target) = target else {
         errors.push(ConfigError::new(
             owner,
@@ -319,9 +321,9 @@ impl AimDbInner {
                 let node = &self.dependency_graph.nodes[id.index()];
                 debug_assert_eq!(node.key, e.key.as_str());
                 metadata.producer_count =
-                    usize::from(matches!(node.origin(), crate::graph::RecordOrigin::Source));
-                metadata.consumer_count = node.tap_count();
-                metadata.origin = node.origin().clone();
+                    usize::from(matches!(node.origin, crate::graph::RecordOrigin::Source));
+                metadata.consumer_count = node.taps.len();
+                metadata.origin = node.origin.clone();
                 metadata.inbound_keys = e.key_table.as_ref().map(|table| {
                     let captures = e.record.inbound_connectors().iter();
                     crate::remote::InboundKeysInfo {
@@ -952,19 +954,21 @@ impl AimDbBuilder {
 
         // Read skew (design 064 §2.5): a stage reading two records derived
         // from a common record can see them from different writes of it.
-        // With a `.shared()` read that is an error; a join over trigger
-        // inputs alone predates the check and is logged as a warning.
+        // A writer reading through `.shared()` is an error: its output would
+        // carry the disagreement downstream. A join over trigger inputs
+        // alone predates the check, and a tap writes nothing, so both are
+        // logged as warnings.
         for risk in dependency_graph.read_skew_risks() {
-            if risk.via_shared {
+            if risk.via_shared && risk.tap.is_none() {
                 errors.push(ConfigError::new(
-                    risk.stage.as_str(),
+                    risk.record.as_str(),
                     None,
                     alloc::format!("{risk}"),
                 ));
             } else {
                 // Formatted first: `defmt` takes `&str`, not `Display`.
                 let message = alloc::format!("{risk}");
-                log_warn!("⚠️ record '{}': {}", risk.stage.as_str(), message.as_str());
+                log_warn!("⚠️ record '{}': {}", risk.record.as_str(), message.as_str());
             }
         }
 

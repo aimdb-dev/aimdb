@@ -21,7 +21,7 @@ use crate::typed_record::events::{report, RemoteWriteEvent};
 #[cfg(feature = "observability")]
 use crate::profiling::RecordProfilingMetrics;
 
-use crate::stage::{Callback, DeclaredRead, StageInputs};
+use crate::stage::{Callback, DeclaredRead};
 use crate::transform::TransformProfiling;
 
 #[cfg(feature = "remote")]
@@ -487,7 +487,7 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
     pub fn transform_input_keys(&self) -> Option<Vec<String>> {
         lock(&self.transform)
             .as_ref()
-            .map(|t| t.triggers.iter().map(|(key, _, _)| key.clone()).collect())
+            .map(|t| t.triggers.iter().map(|read| read.key.clone()).collect())
     }
 
     /// Returns each transform input's key and the type it is read as.
@@ -501,14 +501,26 @@ impl<T: Send + 'static + Debug + Clone> TypedRecord<T> {
             .unwrap_or_default()
     }
 
-    /// Returns each record the transform reads with `.shared()`: key and the
-    /// type it is read as, in declaration order. Empty if no transform is
-    /// registered.
-    pub fn transform_shared(&self) -> Vec<super::DeclaredRead> {
-        lock(&self.transform)
+    /// Returns each record the source or transform reads with `.shared()`,
+    /// in declaration order. A record with both is rejected by `build()`;
+    /// both lists are returned so each read is still checked.
+    pub fn writer_shared(&self) -> Vec<super::DeclaredRead> {
+        let mut reads = lock(&self.producer)
             .as_ref()
-            .map(|t| t.sampled.clone())
-            .unwrap_or_default()
+            .map(|source| source.sampled.clone())
+            .unwrap_or_default();
+        if let Some(transform) = lock(&self.transform).as_ref() {
+            reads.extend(transform.sampled.iter().cloned());
+        }
+        reads
+    }
+
+    /// Per tap, in registration order: the records it reads with `.shared()`.
+    pub fn tap_shared(&self) -> Vec<Vec<super::DeclaredRead>> {
+        lock(&self.consumers)
+            .iter()
+            .map(|tap| tap.sampled.clone())
+            .collect()
     }
 
     /// Attaches transform profiling for [`Self::collect_transform_futures`].
@@ -1190,30 +1202,12 @@ impl<T: Send + Sync + 'static + Debug + Clone> AnyRecord for TypedRecord<T> {
         TypedRecord::transform_input_types(self)
     }
 
-    fn stage_inputs(&self) -> Vec<crate::stage::StageInputs> {
-        let mut stages = Vec::new();
-        if let Some(source) = lock(&self.producer).as_ref() {
-            stages.push(StageInputs::Writer {
-                triggers: Vec::new(),
-                sampled: source.sampled.clone(),
-            });
-        }
-        if let Some(transform) = lock(&self.transform).as_ref() {
-            stages.push(StageInputs::Writer {
-                triggers: transform.triggers.clone(),
-                sampled: transform.sampled.clone(),
-            });
-        }
-        for tap in lock(&self.consumers).iter() {
-            stages.push(StageInputs::Tap {
-                sampled: tap.sampled.clone(),
-            });
-        }
-        stages
+    fn writer_shared(&self) -> Vec<super::DeclaredRead> {
+        TypedRecord::writer_shared(self)
     }
 
-    fn transform_shared(&self) -> Vec<super::DeclaredRead> {
-        TypedRecord::transform_shared(self)
+    fn tap_shared(&self) -> Vec<Vec<super::DeclaredRead>> {
+        TypedRecord::tap_shared(self)
     }
 
     fn type_name(&self) -> &'static str {

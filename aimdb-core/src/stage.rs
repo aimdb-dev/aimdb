@@ -1,31 +1,29 @@
 //! Build-time input declarations for registered callbacks.
 
-use alloc::{string::String, vec::Vec};
+use alloc::string::String;
 use core::any::TypeId;
 
-/// Record key, expected value type and diagnostic type name.
-pub type DeclaredRead = (String, TypeId, &'static str);
-
-/// Inputs declared by one callback on the registered record. The enclosing
-/// record is the writer's output or the tap's single trigger, respectively.
-pub enum StageInputs {
-    /// Source, transform or join producing this record.
-    Writer {
-        /// Inputs whose writes drive the callback, in declaration order.
-        triggers: Vec<DeclaredRead>,
-        /// Values the callback may sample, in declaration order.
-        sampled: Vec<DeclaredRead>,
-    },
-    /// Observer triggered by this record, with no output record.
-    Tap {
-        /// Additional records sampled by the observer.
-        sampled: Vec<DeclaredRead>,
-    },
+/// One declared input of a stage: the record key, the type the stage reads it
+/// as, and that type's name for error messages.
+#[derive(Clone, Debug)]
+pub struct DeclaredRead {
+    pub key: String,
+    pub type_id: TypeId,
+    pub type_name: &'static str,
 }
 
-/// The source or tap factory owns its explicit reads. A tap's trigger is
-/// implicit in the record it is registered on.
+impl DeclaredRead {
+    pub(crate) fn of<T: 'static>(key: String) -> Self {
+        Self {
+            key,
+            type_id: TypeId::of::<T>(),
+            type_name: core::any::type_name::<T>(),
+        }
+    }
+}
+
+/// A source or tap factory with the `.shared()` reads it declared.
 pub(crate) struct Callback<F> {
-    pub sampled: Vec<DeclaredRead>,
+    pub sampled: alloc::vec::Vec<DeclaredRead>,
     pub factory: F,
 }

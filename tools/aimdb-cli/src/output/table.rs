@@ -310,7 +310,13 @@ pub fn format_graph_nodes_table(nodes: &[serde_json::Value]) -> String {
             .and_then(|v| v.as_u64())
             .map(|v| v.to_string())
             .unwrap_or_else(|| "-".to_string());
-        let tap_count = node.get("tap_count").and_then(|v| v.as_u64()).unwrap_or(0);
+        // Servers before #590 send `tap_count` instead of `taps`.
+        let tap_count = node
+            .get("taps")
+            .and_then(|v| v.as_array())
+            .map(|taps| taps.len() as u64)
+            .or_else(|| node.get("tap_count").and_then(|v| v.as_u64()))
+            .unwrap_or(0);
         let outbound_links: Vec<&str> = node
             .get("outbound_links")
             .and_then(|v| v.as_array())
@@ -693,7 +699,7 @@ Permissions:
                 "origin": {"transform": {"input": "flow.raw"}},
                 "buffer_type": "single_latest",
                 "buffer_capacity": null,
-                "tap_count": 0,
+                "taps": [[], ["flow.cfg"]],
                 "has_outbound_link": true,
                 "outbound_links": ["mqtt://plant/boiler/flow_avg"],
                 "schema": {"name": "flow", "version": 2},

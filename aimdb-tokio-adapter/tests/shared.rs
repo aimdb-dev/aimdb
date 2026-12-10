@@ -206,9 +206,9 @@ async fn two_keys_of_one_type_bind_to_their_own_records() {
     let (db, runner) = b.build().await.unwrap();
 
     let graph = db.inner().dependency_graph();
-    assert_eq!(graph.node("s.out").unwrap().shared(), ["s.mode", "s.other"]);
+    assert_eq!(graph.node("s.out").unwrap().shared, ["s.mode", "s.other"]);
     assert_eq!(
-        graph.node("s.joined").unwrap().shared(),
+        graph.node("s.joined").unwrap().shared,
         ["s.other", "s.mode"]
     );
     for (from, to) in [
@@ -441,14 +441,8 @@ async fn source_and_tap_bind_their_own_shared_handles() {
     let (db, runner) = b.build().await.unwrap();
     let graph = db.inner().dependency_graph();
     let node = graph.node("s.tick").unwrap();
-    assert_eq!(node.shared(), ["s.mode"]);
-    let tap = node
-        .stage_views()
-        .find(|stage| stage.tap_index == Some(0))
-        .unwrap();
-    assert_eq!(tap.triggers, ["s.tick"]);
-    assert_eq!(tap.sampled, ["s.other"]);
-    assert_eq!(tap.output, None);
+    assert_eq!(node.shared, ["s.mode"]);
+    assert_eq!(node.taps, [["s.other"]]);
     let edges: Vec<_> = graph
         .edges
         .iter()
@@ -495,8 +489,12 @@ async fn skew_is_checked_within_each_callback() {
     }
 }
 
+/// The gate from #581: the source pauses on MODE and the tap on TICK sends
+/// only in the current MODE. The tap may see a tick produced under an older
+/// MODE, which is what a gate wants, so the risk is reported but `build()`
+/// succeeds.
 #[tokio::test]
-async fn tap_checks_observed_value_against_shared_state() {
+async fn a_tap_gating_on_its_records_state_builds_with_a_warning() {
     let mut b = builder();
     state_record(&mut b, MODE);
     b.configure(TICK, |r| {
@@ -506,10 +504,16 @@ async fn tap_checks_observed_value_against_shared_state() {
             .shared(MODE)
             .tap(|_, _, _| async {});
     });
-    let errors = messages(b.build().await);
-    assert!(errors
-        .iter()
-        .any(|e| e.contains("s.tick tap 0") && e.contains("read skew")));
+    let (db, _) = b.build().await.unwrap();
+    let risks = db.inner().dependency_graph().read_skew_risks();
+    assert_eq!(risks.len(), 1, "{risks:?}");
+    assert_eq!(
+        (risks[0].record.as_str(), risks[0].tap),
+        ("s.tick", Some(0))
+    );
+    assert!(risks[0]
+        .to_string()
+        .starts_with("tap 0 reads 's.tick' and 's.mode'"));
 }
 
 /// A tap can sample MODE without making the observed TICK derive from MODE.

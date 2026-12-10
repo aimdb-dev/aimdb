@@ -80,11 +80,12 @@ pub struct SchemaInfo {
 
 /// Metadata for one node in the dependency graph.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct GraphNode {
     /// Record key (e.g. "temp.vienna")
     pub key: String,
-    /// Registered stages in declaration order.
-    pub stages: Vec<GraphStage>,
+    /// How this record gets its values
+    pub origin: RecordOrigin,
     /// Buffer type ("spmc_ring", "single_latest", "mailbox", "none")
     pub buffer_type: String,
     /// Buffer capacity (None for unbounded or non-ring buffers)
@@ -96,103 +97,13 @@ pub struct GraphNode {
     pub outbound_links: Vec<String>,
     /// The schema the record carries, if one was set
     pub schema: Option<SchemaInfo>,
-}
-
-/// Inputs sampled by one writer or observer. The writer origin owns its
-/// trigger keys. A tap always has the enclosing record as its sole trigger.
-#[derive(Clone, Debug)]
-pub struct GraphStage {
-    pub role: StageRole,
-    pub sampled: Vec<String>,
-}
-
-#[derive(Clone, Debug)]
-/// Determines the trigger inputs and output of a stage on its owning record.
-pub enum StageRole {
-    Writer(RecordOrigin),
-    Tap,
-}
-
-/// Resolved endpoints of a registered stage. Writer output and tap index
-/// are derived from ownership and registration order.
-#[derive(Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct StageView<'a> {
-    pub triggers: &'a [String],
-    pub sampled: &'a [String],
-    pub output: Option<&'a str>,
-    pub tap_index: Option<usize>,
-}
-
-impl GraphNode {
-    fn writer(&self) -> Option<(&RecordOrigin, &[String])> {
-        self.stages.iter().find_map(|stage| match &stage.role {
-            StageRole::Writer(origin) => Some((origin, stage.sampled.as_slice())),
-            StageRole::Tap => None,
-        })
-    }
-
-    /// The record's writer origin, or passive for a record with observers only.
-    pub fn origin(&self) -> &RecordOrigin {
-        self.writer()
-            .map_or(&RecordOrigin::Passive, |(origin, _)| origin)
-    }
-
-    /// Sampled inputs of the writer, also exposed as `shared` on the wire.
-    pub fn shared(&self) -> &[String] {
-        self.writer().map_or(&[], |(_, sampled)| sampled)
-    }
-
-    /// Number of registered observers, including observers without sampled reads.
-    pub fn tap_count(&self) -> usize {
-        self.stages
-            .iter()
-            .filter(|s| matches!(s.role, StageRole::Tap))
-            .count()
-    }
-
-    /// Resolve stage endpoints, numbering taps in callback registration order.
-    pub fn stage_views(&self) -> impl Iterator<Item = StageView<'_>> {
-        let mut next_index = 0;
-        self.stages.iter().map(move |stage| match &stage.role {
-            StageRole::Writer(origin) => StageView {
-                triggers: origin.triggers(),
-                sampled: &stage.sampled,
-                output: Some(&self.key),
-                tap_index: None,
-            },
-            StageRole::Tap => {
-                let index = next_index;
-                next_index += 1;
-                StageView {
-                    triggers: core::slice::from_ref(&self.key),
-                    sampled: &stage.sampled,
-                    output: None,
-                    tap_index: Some(index),
-                }
-            }
-        })
-    }
-}
-
-// Existing graph clients also read origin, tap_count and shared directly.
-#[cfg(feature = "serde")]
-impl serde::Serialize for GraphNode {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let mut node = serializer.serialize_struct("GraphNode", 10)?;
-        node.serialize_field("key", &self.key)?;
-        node.serialize_field("origin", self.origin())?;
-        node.serialize_field("buffer_type", &self.buffer_type)?;
-        node.serialize_field("buffer_capacity", &self.buffer_capacity)?;
-        node.serialize_field("tap_count", &self.tap_count())?;
-        node.serialize_field("has_outbound_link", &self.has_outbound_link)?;
-        node.serialize_field("outbound_links", &self.outbound_links)?;
-        node.serialize_field("schema", &self.schema)?;
-        node.serialize_field("shared", self.shared())?;
-        node.serialize_field("stages", &self.stage_views().collect::<Vec<_>>())?;
-        node.end()
-    }
+    /// Records this record's source or transform reads with `.shared()`, in
+    /// declaration order. They never trigger it and are not part of the
+    /// start order.
+    pub shared: Vec<String>,
+    /// One entry per tap, in registration order (the tap index): the records
+    /// that tap reads with `.shared()`. `taps.len()` is the tap count.
+    pub taps: Vec<Vec<String>>,
 }
 
 // ============================================================================
@@ -247,8 +158,10 @@ pub enum EdgeType {
 /// [`DependencyGraph::read_skew_risks`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadSkewRisk {
-    /// The record key for a writer, or the record key and tap index for an observer.
-    pub stage: String,
+    /// The record whose writer or tap reads both.
+    pub record: String,
+    /// The tap that reads both, by index; `None` for the record's writer.
+    pub tap: Option<usize>,
     /// The two records it reads, in the order the stage declares them:
     /// trigger inputs first, then `.shared()` reads.
     pub reads: (String, String),
@@ -257,8 +170,10 @@ pub struct ReadSkewRisk {
     /// other.
     pub common: Vec<String>,
     /// Whether at least one of the two is a `.shared()` read. `build()`
-    /// rejects those; a join over trigger inputs alone is logged as a
-    /// warning.
+    /// rejects those on a writer. A join over trigger inputs alone, and any
+    /// tap, is logged as a warning: a tap writes no record, so the
+    /// disagreement cannot propagate, and a tap gating on current state
+    /// usually wants exactly that state.
     pub via_shared: bool,
 }
 
@@ -266,6 +181,9 @@ impl core::fmt::Display for ReadSkewRisk {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let (a, b) = &self.reads;
         let root = &self.common[0];
+        if let Some(index) = self.tap {
+            write!(f, "tap {index} ")?;
+        }
         write!(
             f,
             "reads '{a}' and '{b}', both derived from '{root}': they can come from \
@@ -347,31 +265,11 @@ impl DependencyGraph {
             let all_keys: hashbrown::HashSet<&str> =
                 nodes.iter().map(|info| info.key.as_str()).collect();
 
-            // Record ancestry has a unique writer, even when a node is
-            // constructed through the public graph API.
-            for node in &nodes {
-                if node
-                    .stages
-                    .iter()
-                    .filter(|s| matches!(s.role, StageRole::Writer(_)))
-                    .nth(1)
-                    .is_some()
-                {
-                    return Err(crate::DbError::InvalidConfiguration {
-                        errors: alloc::vec![crate::error::ConfigError::new(
-                            &node.key,
-                            None,
-                            "multiple writer stages"
-                        )],
-                    });
-                }
-            }
-
             // Extract transform inputs for validation and edge construction
             let transform_inputs = || {
                 nodes
                     .iter()
-                    .map(|node| (node.key.as_str(), node.origin().triggers()))
+                    .map(|node| (node.key.as_str(), node.origin.triggers()))
             };
 
             // Validate: check all transform input keys exist
@@ -458,7 +356,7 @@ impl DependencyGraph {
             // Build edges from origins
             let mut edges: Vec<GraphEdge> = Vec::new();
             for info in &nodes {
-                match info.origin() {
+                match &info.origin {
                     RecordOrigin::Source => {
                         edges.push(GraphEdge {
                             from: None,
@@ -496,26 +394,30 @@ impl DependencyGraph {
                     }
                 }
 
-                for stage in info.stage_views() {
-                    if let Some(index) = stage.tap_index {
+                // One edge per `.shared()` read, from the record read
+                for shared in &info.shared {
+                    edges.push(GraphEdge {
+                        from: Some(shared.clone()),
+                        to: Some(info.key.clone()),
+                        edge_type: EdgeType::Shared,
+                    });
+                }
+
+                // One trigger edge per tap, then one edge per record it samples
+                for (index, sampled) in info.taps.iter().enumerate() {
+                    edges.push(GraphEdge {
+                        from: Some(info.key.clone()),
+                        to: None,
+                        edge_type: EdgeType::Tap { index },
+                    });
+                    for shared in sampled {
                         edges.push(GraphEdge {
-                            from: Some(info.key.clone()),
+                            from: Some(shared.clone()),
                             to: None,
-                            edge_type: EdgeType::Tap { index },
-                        });
-                    }
-                    for key in stage.sampled {
-                        let edge_type = match stage.tap_index {
-                            Some(index) => EdgeType::TapShared {
+                            edge_type: EdgeType::TapShared {
                                 record: info.key.clone(),
                                 index,
                             },
-                            None => EdgeType::Shared,
-                        };
-                        edges.push(GraphEdge {
-                            from: Some(key.clone()),
-                            to: stage.output.map(String::from),
-                            edge_type,
                         });
                     }
                 }
@@ -564,13 +466,10 @@ impl DependencyGraph {
             let Some(node) = by_key.get(key) else {
                 return Vec::new();
             };
-            let Some((origin, sampled)) = node.writer() else {
-                return Vec::new();
-            };
-            origin
+            node.origin
                 .triggers()
                 .iter()
-                .chain(sampled)
+                .chain(&node.shared)
                 .map(String::as_str)
                 .collect()
         };
@@ -589,7 +488,10 @@ impl DependencyGraph {
         let start_position = |key: &String| self.topo_order.iter().position(|t| t == key);
 
         let mut risks = Vec::new();
-        let mut check = |stage: &str, reads: Vec<(&String, bool)>| {
+        let mut check = |record: &str, tap: Option<usize>, reads: Vec<(&String, bool)>| {
+            if reads.len() < 2 {
+                return;
+            }
             let lineages: Vec<_> = reads.iter().map(|(k, _)| lineage(k)).collect();
             for i in 0..reads.len() {
                 for j in i + 1..reads.len() {
@@ -600,7 +502,8 @@ impl DependencyGraph {
                     }
                     common.sort_by_key(start_position);
                     risks.push(ReadSkewRisk {
-                        stage: stage.to_string(),
+                        record: record.to_string(),
+                        tap,
                         reads: (reads[i].0.clone(), reads[j].0.clone()),
                         common,
                         via_shared: reads[i].1 || reads[j].1,
@@ -609,20 +512,21 @@ impl DependencyGraph {
             }
         };
         for node in &self.nodes {
-            for stage in node.stage_views() {
-                if stage.triggers.len() + stage.sampled.len() < 2 {
-                    continue;
-                }
-                let reads = stage
-                    .triggers
-                    .iter()
-                    .map(|key| (key, false))
-                    .chain(stage.sampled.iter().map(|key| (key, true)))
+            // The writer: its trigger inputs, then its `.shared()` reads.
+            let reads = node
+                .origin
+                .triggers()
+                .iter()
+                .map(|key| (key, false))
+                .chain(node.shared.iter().map(|key| (key, true)))
+                .collect();
+            check(&node.key, None, reads);
+            // Each tap: the record it observes, then its `.shared()` reads.
+            for (index, sampled) in node.taps.iter().enumerate() {
+                let reads = core::iter::once((&node.key, false))
+                    .chain(sampled.iter().map(|key| (key, true)))
                     .collect();
-                match stage.tap_index {
-                    Some(index) => check(&alloc::format!("{} tap {}", node.key, index), reads),
-                    None => check(&node.key, reads),
-                }
+                check(&node.key, Some(index), reads);
             }
         }
         risks
@@ -657,54 +561,36 @@ mod tests {
     fn node(key: &str, origin: RecordOrigin) -> GraphNode {
         GraphNode {
             key: key.to_string(),
-            stages: if matches!(origin, RecordOrigin::Passive) {
-                Vec::new()
-            } else {
-                vec![GraphStage {
-                    role: StageRole::Writer(origin),
-                    sampled: Vec::new(),
-                }]
-            },
+            origin,
             buffer_type: "single_latest".to_string(),
             buffer_capacity: None,
             has_outbound_link: false,
             outbound_links: Vec::new(),
             schema: None,
+            shared: Vec::new(),
+            taps: Vec::new(),
         }
     }
 
     #[cfg(feature = "serde")]
     #[test]
-    fn tap_indices_include_plain_observers_and_legacy_fields_follow_the_stages() {
+    fn taps_are_indexed_in_registration_order() {
         let mut sample = node("sample", RecordOrigin::Source);
-        sample.stages[0].sampled.push("config".into());
-        sample.stages.push(GraphStage {
-            role: StageRole::Tap,
-            sampled: vec![],
-        });
-        sample.stages.push(GraphStage {
-            role: StageRole::Tap,
-            sampled: vec!["mode".into()],
-        });
+        sample.shared.push("config".into());
+        sample.taps = vec![vec![], vec!["mode".into()]];
         let value = serde_json::to_value(&sample).unwrap();
         assert_eq!(value["origin"], "source");
-        assert_eq!(value["tap_count"], 2);
         assert_eq!(value["shared"], serde_json::json!(["config"]));
-        assert_eq!(
-            value["stages"],
-            serde_json::json!([
-                {"triggers": [], "sampled": ["config"], "output": "sample", "tap_index": null},
-                {"triggers": ["sample"], "sampled": [], "output": null, "tap_index": 0},
-                {"triggers": ["sample"], "sampled": ["mode"], "output": null, "tap_index": 1}
-            ])
-        );
+        assert_eq!(value["taps"], serde_json::json!([[], ["mode"]]));
         let graph = DependencyGraph::build_and_validate(vec![
             sample,
             node("config", RecordOrigin::Source),
             node("mode", RecordOrigin::Source),
         ])
         .unwrap();
-        assert!(graph.edges.iter().any(|e| matches!(&e.edge_type, EdgeType::TapShared { record, index: 1 } if record == "sample")));
+        assert!(graph.edges.iter().any(|e| e.from.as_deref() == Some("mode")
+            && e.to.is_none()
+            && matches!(&e.edge_type, EdgeType::TapShared { record, index: 1 } if record == "sample")));
     }
 
     /// Six sources and a passive record, one join, and three transforms, two
@@ -854,7 +740,7 @@ mod tests {
                 input: "tick".to_string(),
             },
         );
-        level.stages[0].sampled = vec!["mode".to_string()];
+        level.shared = vec!["mode".to_string()];
         let nodes = vec![
             node(
                 "mode",
@@ -887,7 +773,7 @@ mod tests {
                 input: input.to_string(),
             },
         );
-        n.stages[0].sampled = shared.iter().map(|s| s.to_string()).collect();
+        n.shared = shared.iter().map(|s| s.to_string()).collect();
         n
     }
 
@@ -919,7 +805,8 @@ mod tests {
         assert_eq!(
             r,
             [ReadSkewRisk {
-                stage: "result".into(),
+                record: "result".into(),
+                tap: None,
                 reads: ("mode".into(), "cfg".into()),
                 common: vec!["phase".into()],
                 via_shared: true,
