@@ -19,6 +19,15 @@ use crate::error::{ClientError, ClientResult};
 /// Default serial baud when a `serial://` endpoint omits `?baud=`.
 pub const DEFAULT_SERIAL_BAUD: u32 = 115_200;
 
+/// `serial://PATH`, with `?baud=N` unless `baud` is the default.
+pub fn serial_endpoint(path: &str, baud: u32) -> String {
+    if baud == DEFAULT_SERIAL_BAUD {
+        format!("serial://{path}")
+    } else {
+        format!("serial://{path}?baud={baud}")
+    }
+}
+
 /// Schemes the resolver's *grammar* understands, independent of which transports
 /// are compiled in. Used to phrase the "unknown scheme" error.
 const KNOWN_SCHEMES: &[&str] = &["unix", "uds", "serial", "tcp"];

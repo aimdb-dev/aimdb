@@ -263,7 +263,11 @@ impl AimxConnection {
             }),
             Err(e) => {
                 // Don't leave the engine task blocked on a stalled dial/connection.
+                // Wait for it to finish, so the transport is closed on return: a
+                // failed serial connect reopens the port to explain the failure,
+                // and would otherwise find it still held by this task.
                 engine.abort();
+                let _ = engine.await;
                 Err(e)
             }
         }

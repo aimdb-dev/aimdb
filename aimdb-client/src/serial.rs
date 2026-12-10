@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use crate::endpoint::DEFAULT_SERIAL_BAUD;
+pub use crate::endpoint::serial_endpoint;
 use crate::engine::AimxConnection;
 use crate::error::ClientError;
 use crate::protocol::WelcomeMessage;
@@ -79,15 +79,6 @@ impl SerialPortCandidate {
     /// default).
     pub fn endpoint(&self, baud: u32) -> String {
         serial_endpoint(&self.path, baud)
-    }
-}
-
-/// `serial://PATH`, with `?baud=N` unless `baud` is the default.
-pub fn serial_endpoint(path: &str, baud: u32) -> String {
-    if baud == DEFAULT_SERIAL_BAUD {
-        format!("serial://{path}")
-    } else {
-        format!("serial://{path}?baud={baud}")
     }
 }
 
