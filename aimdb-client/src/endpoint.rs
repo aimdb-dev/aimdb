@@ -119,9 +119,16 @@ pub fn dial(endpoint: &str) -> ClientResult<Box<dyn Dialer>> {
     let parsed = parse_endpoint(endpoint)?;
     match parsed.scheme {
         Scheme::Unix => {
-            #[cfg(feature = "transport-uds")]
+            #[cfg(all(feature = "transport-uds", unix))]
             {
                 Ok(Box::new(aimdb_uds_connector::UdsDialer::new(parsed.target)))
+            }
+            #[cfg(all(feature = "transport-uds", not(unix)))]
+            {
+                Err(ClientError::unsupported_endpoint(
+                    endpoint,
+                    "Unix-domain sockets are not available on this platform",
+                ))
             }
             #[cfg(not(feature = "transport-uds"))]
             {
@@ -338,7 +345,7 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "transport-uds")]
+    #[cfg(all(feature = "transport-uds", unix))]
     #[test]
     fn dial_builds_a_unix_dialer() {
         assert!(dial("unix:///tmp/aimdb.sock").is_ok());

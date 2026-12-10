@@ -246,7 +246,7 @@ test: test-operational-events test-build-info-link
 	@printf "$(YELLOW)  → Testing MCP server$(NC)\n"
 	cargo test --package aimdb-mcp
 	@printf "$(YELLOW)  → Testing MCP server (serial: one session for every tool)$(NC)\n"
-	cargo test --package aimdb-mcp --features "transport-serial" --test serial_session
+	cargo test --package aimdb-mcp --test serial_session
 	@printf "$(YELLOW)  → Testing persistence backend$(NC)\n"
 	cargo test --package aimdb-persistence
 	@printf "$(YELLOW)  → Testing persistence SQLite backend$(NC)\n"
@@ -395,16 +395,16 @@ clippy: clippy-operational-events
 	cargo clippy --package aimdb-client --no-default-features --features "transport-tcp" --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on CLI tools$(NC)\n"
 	cargo clippy --package aimdb-cli --all-targets -- -D warnings
-	@printf "$(YELLOW)  → Clippy on CLI tools (serial transport)$(NC)\n"
-	cargo clippy --package aimdb-cli --features "transport-serial" --all-targets -- -D warnings
+	@printf "$(YELLOW)  → Clippy on CLI tools (without the default serial transport)$(NC)\n"
+	cargo clippy --package aimdb-cli --no-default-features --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on CLI tools (TCP transport)$(NC)\n"
 	cargo clippy --package aimdb-cli --features "transport-tcp" --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on CLI tools (YAML output)$(NC)\n"
 	cargo clippy --package aimdb-cli --features yaml --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MCP server$(NC)\n"
 	cargo clippy --package aimdb-mcp --all-targets -- -D warnings
-	@printf "$(YELLOW)  → Clippy on MCP server (serial transport)$(NC)\n"
-	cargo clippy --package aimdb-mcp --features "transport-serial" --all-targets -- -D warnings
+	@printf "$(YELLOW)  → Clippy on MCP server (without the default serial transport)$(NC)\n"
+	cargo clippy --package aimdb-mcp --no-default-features --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MCP server (TCP transport)$(NC)\n"
 	cargo clippy --package aimdb-mcp --features "transport-tcp" --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on persistence backend$(NC)\n"

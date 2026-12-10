@@ -113,8 +113,9 @@ Every tool that talks to an instance takes an optional `endpoint` argument — a
 |---|---|
 | `unix:///tmp/aimdb.sock` / `uds:///tmp/aimdb.sock` | Unix domain socket |
 | `/tmp/aimdb.sock` (bare path) | Unix domain socket (the `unix://` shorthand) |
-| `serial:///dev/ttyACM0?baud=115200` | Serial/UART (requires the `transport-serial` build feature) |
+| `serial:///dev/ttyACM0?baud=115200` | Serial/UART (`?baud=` defaults to 115200) |
 | `tcp://127.0.0.1:7001` | TCP (requires the `transport-tcp` build feature) |
+| `@board` | A target saved with `aimdb target add` (read on each call) |
 
 When a tool's `endpoint` is omitted, the server resolves it in this order:
 
@@ -180,11 +181,10 @@ an agent should be able to change a live system:
 The instance's own AimX security policy still applies: an instance running
 `SecurityPolicy::read_only()` refuses writes even with `--allow-writes`.
 
-The serial transport is **off by default** (it pulls `tokio-serial` → libudev on
-Linux); build with `cargo build -p aimdb-mcp --features transport-serial` to dial
-`serial://` endpoints. TCP is off by default too: build with `--features
-transport-tcp` to dial `tcp://` endpoints. `aimdb mcp` gets both transports from
-the `aimdb-cli` features of the same names.
+The serial transport is **on by default**; build with `--no-default-features` to
+leave it out. TCP is off by default: build with `--features transport-tcp` to
+dial `tcp://` endpoints. `aimdb mcp` gets both transports from the `aimdb-cli`
+features of the same names.
 
 ### Test Server
 
@@ -221,13 +221,25 @@ with `--allow-writes`, so 10 tools are advertised by default. In `--public` mode
 
 ### 1. discover_instances
 
-Find all running AimDB instances:
+Find AimDB instances on this host:
 
 ```
 Query: "What AimDB instances are running?"
 
-Result: Lists socket paths, versions, and record counts
+Result: Unix-socket instances, and the USB serial ports a board could be on
 ```
+
+Each entry has a `transport` (`unix` or `serial`), the `endpoint` to pass to
+the other tools, and a `status`: `running`, `not_probed`, `no_answer`, or
+`unavailable` with a `reason` (port in use, no permission). Serial entries
+carry the port's USB identity (`usb_id`, manufacturer, product, serial
+number) and any saved targets (`@NAME`) that point at it.
+
+Serial ports are not opened unless the call passes `probe_serial: true`
+(optionally `baud` and `probe_timeout_ms`): a probe writes one `hello` to each
+port. A port the server already has a session on is reported from that session
+and never probed, and a probe that finds an instance keeps its session for the
+next call. In `--public` mode the tool lists Unix sockets only.
 
 ### 2. get_instance_info
 

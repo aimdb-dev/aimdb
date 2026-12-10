@@ -360,3 +360,37 @@ async fn concurrent_first_calls_open_one_session() {
     }
     assert_eq!(hellos.load(SeqCst), 1, "one connect, one hello");
 }
+
+/// A port the pool holds is found by its device, whatever the endpoint's
+/// spelling, without a second `hello`; and anyone else opening it is told it
+/// is in use.
+#[tokio::test]
+async fn a_held_port_is_reported_and_not_reopened() {
+    let (_board, endpoint, hellos) = start_board().await;
+    let path = aimdb_client::parse_endpoint(&endpoint).unwrap().target;
+    let pool = aimdb_mcp::connection::ConnectionPool::new();
+    pool.get_client(&endpoint).await.expect("connect");
+
+    // `discover_instances` reports a held port from its session.
+    let (held_as, welcome) = pool.live_serial(&path).await.expect("held");
+    assert_eq!(held_as, endpoint);
+    assert!(welcome.permissions.iter().any(|p| p == "read"));
+    // The default baud left out is the same port, the same session.
+    pool.get_client(&format!("serial://{path}"))
+        .await
+        .expect("same client");
+    assert_eq!(hellos.load(SeqCst), 1, "one connect, one hello");
+
+    // Ports open exclusively: a second opener gets the reason.
+    let why = aimdb_client::serial::open_failure(&path, 115_200)
+        .await
+        .expect("the port is held");
+    assert!(why.contains("in use"), "{why}");
+    let err = aimdb_client::AimxConnection::connect(&endpoint)
+        .await
+        .err()
+        .expect("the port is held")
+        .to_string();
+    assert!(err.contains("in use"), "{err}");
+    assert_eq!(hellos.load(SeqCst), 1, "the failed open sent nothing");
+}

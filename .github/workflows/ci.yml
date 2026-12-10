@@ -34,6 +34,32 @@ jobs:
     - name: Run clippy on all valid feature combinations
       run: make clippy
 
+  # The CLI and MCP server ship with the serial transport on, for hosts a
+  # board gets plugged into: build them where Linux CI does not reach.
+  tools-cross-platform:
+    name: CLI & MCP (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        rustflags: ""
+
+    - name: Build the CLI and the MCP server
+      run: cargo build --package aimdb-cli --package aimdb-mcp
+
+    - name: Test serial port listing and saved targets
+      run: cargo test --package aimdb-client --lib -- serial:: targets::
+
+    - name: List serial ports
+      run: cargo run --package aimdb-cli -- serial list --all
+
   # Build and test using Makefile
   makefile-build:
     name: Build & Test

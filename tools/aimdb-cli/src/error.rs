@@ -22,11 +22,14 @@ pub const EXIT_TIMEOUT: i32 = 4;
 #[derive(Debug, Error)]
 pub enum CliError {
     /// Failed to connect to AimDB instance
-    #[error("Connection failed: {endpoint}\n  Reason: {reason}\n  Hint: Check if AimDB instance is running")]
+    #[error(
+        "Connection failed: {endpoint}\n  Reason: {reason}{}",
+        connection_hint(endpoint)
+    )]
     ConnectionFailed { endpoint: String, reason: String },
 
     /// Endpoint string was malformed or named an unsupported/not-built-in scheme
-    #[error("Unsupported endpoint: {endpoint}\n  Reason: {reason}\n  Hint: use unix://PATH, serial://DEVICE?baud=N, or a bare path")]
+    #[error("Unsupported endpoint: {endpoint}\n  Reason: {reason}\n  Hint: use unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT, a bare path, or @NAME (see `aimdb target list`)")]
     UnsupportedEndpoint { endpoint: String, reason: String },
 
     /// No running AimDB instances found
@@ -94,6 +97,16 @@ pub enum CliError {
     /// Generic error
     #[error("{0}")]
     Other(#[from] anyhow::Error),
+}
+
+/// The generic hint for a failed connect. A serial endpoint gets none: its
+/// reason already says what is wrong with the port.
+fn connection_hint(endpoint: &str) -> &'static str {
+    if endpoint.starts_with("serial://") {
+        ""
+    } else {
+        "\n  Hint: Check if AimDB instance is running"
+    }
 }
 
 impl From<aimdb_client::ClientError> for CliError {

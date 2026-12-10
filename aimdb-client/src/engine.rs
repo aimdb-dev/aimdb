@@ -47,6 +47,11 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// [`AimxConnection::with_request_timeout`].
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Connect failure: no `welcome` within the connect timeout.
+const HANDSHAKE_TIMED_OUT: &str = "handshake timed out";
+/// Connect failure: the engine stopped before the handshake, mostly a failed dial.
+const UNREACHABLE: &str = "handshake failed (engine could not reach server)";
+
 /// Response from a `record.drain` call: the values accumulated since the
 /// previous drain for this connection's per-record cursor.
 #[derive(Debug, Clone, PartialEq)]
@@ -139,7 +144,44 @@ impl AimxConnection {
         connect_timeout: Duration,
     ) -> ClientResult<Self> {
         let dialer = crate::endpoint::dial(endpoint)?;
-        Self::spin_up(dialer, endpoint, connect_timeout).await
+        let result = Self::spin_up(dialer, endpoint, connect_timeout).await;
+        #[cfg(feature = "transport-serial")]
+        let result = Self::explain_serial_failure(endpoint, result).await;
+        result
+    }
+
+    /// A failed serial connect says only "could not reach" or "timed out";
+    /// replace that with why the port would not open, or with the hint that it
+    /// opens but nothing answered.
+    #[cfg(feature = "transport-serial")]
+    async fn explain_serial_failure(
+        endpoint: &str,
+        result: ClientResult<Self>,
+    ) -> ClientResult<Self> {
+        let Err(ClientError::ConnectionFailed {
+            endpoint: label,
+            reason,
+        }) = result
+        else {
+            return result;
+        };
+        // Only a failed dial or a silent peer; a version mismatch already says why.
+        let unexplained = reason == UNREACHABLE || reason == HANDSHAKE_TIMED_OUT;
+        let parsed = match crate::endpoint::parse_endpoint(endpoint) {
+            Ok(p) if unexplained && p.scheme == crate::endpoint::Scheme::Serial => p,
+            _ => {
+                return Err(ClientError::ConnectionFailed {
+                    endpoint: label,
+                    reason,
+                })
+            }
+        };
+        let baud = parsed.baud.unwrap_or(crate::endpoint::DEFAULT_SERIAL_BAUD);
+        let reason = crate::serial::explain_connect_failure(&parsed.target, baud, &reason).await;
+        Err(ClientError::ConnectionFailed {
+            endpoint: label,
+            reason,
+        })
     }
 
     /// Connect over an explicit [`Dialer`], bypassing endpoint resolution — for
@@ -182,7 +224,7 @@ impl AimxConnection {
             let hello = json!({ "client": "aimdb-client", "version": PROTOCOL_VERSION });
             let reply = timeout(connect_timeout, handle.call("hello", to_payload(&hello)?))
                 .await
-                .map_err(|_| ClientError::connection_failed(label, "handshake timed out"))?
+                .map_err(|_| ClientError::connection_failed(label, HANDSHAKE_TIMED_OUT))?
                 .map_err(|e| match e {
                     // The server refused our declared version — report it as
                     // such, not as an unreachable-engine failure.
@@ -192,10 +234,7 @@ impl AimxConnection {
                             "protocol version mismatch: server rejected client version {PROTOCOL_VERSION}"
                         ),
                     ),
-                    _ => ClientError::connection_failed(
-                        label,
-                        "handshake failed (engine could not reach server)",
-                    ),
+                    _ => ClientError::connection_failed(label, UNREACHABLE),
                 })?;
             let welcome = from_payload::<WelcomeMessage>(&reply)?;
             // Reverse gate: a server of another major (an older one ignores our

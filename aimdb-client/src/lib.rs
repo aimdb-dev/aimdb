@@ -45,6 +45,11 @@ pub mod endpoint;
 pub mod engine;
 pub mod error;
 pub mod protocol;
+// Serial ports on this host: list, probe, explain a failed open.
+#[cfg(feature = "transport-serial")]
+pub mod serial;
+// Saved endpoints, dialed as `@name`.
+pub mod targets;
 pub mod watch;
 mod wire;
 

@@ -393,8 +393,9 @@ records pick one for links:
 |---|---|
 | `unix:///tmp/aimdb.sock` / `uds:///tmp/aimdb.sock` | Unix domain socket |
 | `/tmp/aimdb.sock` (bare path) | Unix domain socket (the `unix://` shorthand) |
-| `serial:///dev/ttyACM0?baud=115200` | Serial/UART (requires the `transport-serial` build feature) |
+| `serial:///dev/ttyACM0?baud=115200` | Serial/UART (`?baud=` defaults to 115200) |
 | `tcp://127.0.0.1:7001` | TCP (requires the `transport-tcp` build feature) |
+| `@board` | A target saved with `aimdb target add` |
 
 ```bash
 # Explicit endpoint
@@ -403,8 +404,11 @@ aimdb --connect unix:///tmp/aimdb.sock record list
 # Bare path shorthand
 aimdb --connect /tmp/aimdb.sock record list
 
-# Serial board (CLI built with --features transport-serial)
+# Serial board
 aimdb --connect serial:///dev/ttyACM0?baud=115200 record list
+
+# A saved target
+aimdb --connect @board record list
 
 # TCP endpoint (CLI built with --features transport-tcp)
 aimdb --connect tcp://127.0.0.1:7001 record list
@@ -429,15 +433,51 @@ aimdb record list   # uses $AIMDB_CONNECT
 
 `instance list` is always discovery-only and ignores `--connect`.
 
-### Transport features
+### Serial boards
 
-The Unix-socket transport is built in by default. The serial transport is
-**off by default** (it pulls `tokio-serial` → libudev on Linux); enable it when
-building:
+`aimdb serial list` shows the USB serial ports a board could be on, with their
+USB vendor:product ID, description and serial number. It opens nothing.
+`--all` adds built-in UARTs and Bluetooth ports.
 
 ```bash
-cargo build --release -p aimdb-cli --features transport-serial
+aimdb serial list
+aimdb serial list --probe              # ask each port for an AimX server
+aimdb serial list --probe --baud 9600 --probe-timeout 3000
+```
+
+`--probe` opens each listed port and writes one `hello`, so use it when you
+expect a board there: opening a port can reset a board that wires DTR to
+reset, and a device that does not speak AimX receives a few stray bytes. A
+port another program holds is reported as unavailable and not touched.
+
+When a serial connect fails, the error says why: the device does not exist,
+it is in use by another program, your user may not open it (on Linux, join
+the `dialout` group), or it opens but no AimX server answers at that baud.
+
+### Saved targets
+
+Save an endpoint under a name instead of retyping the device path:
+
+```bash
+aimdb target add board serial:///dev/cu.usbmodem1103
+aimdb --connect @board record list
+AIMDB_CONNECT=@board aimdb watch counter
+aimdb target list
+aimdb target remove board
+```
+
+Targets live in `targets.json` in `$AIMDB_CONFIG_DIR`, else
+`$XDG_CONFIG_HOME/aimdb` or `~/.config/aimdb` (Unix), `%APPDATA%\aimdb`
+(Windows). `aimdb mcp` and `aimdb-mcp` resolve `@NAME` the same way.
+
+### Transport features
+
+The Unix-socket and serial transports are built in by default. TCP is off by
+default:
+
+```bash
 cargo build --release -p aimdb-cli --features transport-tcp
+cargo build --release -p aimdb-cli --no-default-features   # no serial transport
 ```
 
 ## Error Handling

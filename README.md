@@ -118,6 +118,7 @@ The same `aimdb` CLI talks to the hub over TCP and to a microcontroller over a s
 ```bash
 aimdb --connect tcp://hub.local:7001 record list      # every record, with live values
 aimdb --connect tcp://hub.local:7001 graph dot | dot -Tsvg > fleet.svg
+aimdb serial list                                     # which USB port is the board?
 aimdb --connect serial:///dev/ttyACM0?baud=115200 record list
 ```
 
