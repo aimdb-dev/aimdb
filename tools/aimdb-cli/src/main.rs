@@ -8,7 +8,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use commands::{
     graph::GraphCommand, instance::InstanceCommand, mcp::McpCommand, record::RecordCommand,
-    watch::WatchCommand, Target,
+    target::TargetCommand, watch::WatchCommand, Target,
 };
 
 mod commands;
@@ -24,8 +24,9 @@ struct Cli {
     command: Command,
 
     /// Endpoint of the AimDB instance: a `scheme://` URL (`unix://PATH`,
-    /// `serial://DEVICE?baud=N`, `tcp://HOST:PORT`) or a bare path (the
-    /// `unix://` shorthand).
+    /// `serial://DEVICE?baud=N`, `tcp://HOST:PORT`), a bare path (the
+    /// `unix://` shorthand), or `@NAME` for a target saved with
+    /// `aimdb target add`.
     /// Falls back to the `AIMDB_CONNECT` env var, then auto-discovery.
     #[arg(long, global = true)]
     connect: Option<String>,
@@ -66,6 +67,15 @@ enum Command {
     #[command(name = "watch")]
     Watch(WatchCommand),
 
+    /// List serial ports a board could be on
+    #[cfg(feature = "transport-serial")]
+    #[command(name = "serial")]
+    Serial(commands::serial::SerialCommand),
+
+    /// Save endpoints under a name, for `--connect @NAME`
+    #[command(name = "target")]
+    Target(TargetCommand),
+
     /// Serve MCP over stdio for an LLM client; `mcp install` registers it
     #[command(name = "mcp")]
     Mcp(McpCommand),
@@ -85,6 +95,19 @@ async fn main() {
         .connect
         .or_else(|| std::env::var("AIMDB_CONNECT").ok())
         .filter(|s| !s.is_empty());
+    // Resolve `@NAME` only for the commands that dial: `aimdb mcp` resolves
+    // per call, and `target` must work with a stale AIMDB_CONNECT.
+    let dials = matches!(
+        cli.command,
+        Command::Instance(_) | Command::Record(_) | Command::Graph(_) | Command::Watch(_)
+    );
+    let endpoint = match endpoint {
+        Some(ep) if dials => match aimdb_client::targets::resolve(&ep) {
+            Ok(ep) => Some(ep),
+            Err(e) => fail(e.into()),
+        },
+        other => other,
+    };
     let target = Target {
         endpoint: endpoint.as_deref(),
         request_timeout: Duration::from_secs(cli.request_timeout),
@@ -95,11 +118,18 @@ async fn main() {
         Command::Record(cmd) => cmd.execute(target).await,
         Command::Graph(cmd) => cmd.execute(target).await,
         Command::Watch(cmd) => cmd.execute(target).await,
+        #[cfg(feature = "transport-serial")]
+        Command::Serial(cmd) => cmd.execute().await,
+        Command::Target(cmd) => cmd.execute().await,
         Command::Mcp(cmd) => cmd.execute(explicit_connect).await,
     };
 
     if let Err(e) = result {
-        eprintln!("Error: {}", e);
-        std::process::exit(e.exit_code());
+        fail(e);
     }
+}
+
+fn fail(e: error::CliError) -> ! {
+    eprintln!("Error: {}", e);
+    std::process::exit(e.exit_code());
 }

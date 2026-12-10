@@ -6,6 +6,9 @@ pub mod graph;
 pub mod instance;
 pub mod mcp;
 pub mod record;
+#[cfg(feature = "transport-serial")]
+pub mod serial;
+pub mod target;
 pub mod watch;
 
 use std::time::Duration;

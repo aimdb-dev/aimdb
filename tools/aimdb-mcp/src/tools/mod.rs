@@ -49,11 +49,12 @@ pub(crate) async fn shared_client(
 
 /// Resolve the endpoint from an explicit argument, the `--connect` flag, or the
 /// `AIMDB_CONNECT` env var (checked in that order). The value is a `scheme://`
-/// URL (`unix://PATH`, `serial://DEVICE?baud=N`, `tcp://HOST:PORT`) or a bare path.
+/// URL (`unix://PATH`, `serial://DEVICE?baud=N`, `tcp://HOST:PORT`), a bare
+/// path, or `@NAME` for a saved target.
 ///
 /// Returns an error if none are set.
 pub(crate) fn resolve_endpoint(explicit: Option<String>) -> crate::error::McpResult<String> {
-    explicit
+    let endpoint = explicit
         .or_else(|| DEFAULT_ENDPOINT.get().cloned())
         .or_else(|| std::env::var("AIMDB_CONNECT").ok())
         .filter(|s| !s.is_empty())
@@ -62,7 +63,11 @@ pub(crate) fn resolve_endpoint(explicit: Option<String>) -> crate::error::McpRes
                 "Missing endpoint (pass it explicitly, use --connect, or set AIMDB_CONNECT env var)"
                     .into(),
             )
-        })
+        })?;
+    // `@NAME`: a target saved with `aimdb target add`, read on each call so
+    // an edit applies without restarting the server.
+    aimdb_client::targets::resolve(&endpoint)
+        .map_err(|e| crate::error::McpError::InvalidParams(e.to_string()))
 }
 
 // Re-export tool functions

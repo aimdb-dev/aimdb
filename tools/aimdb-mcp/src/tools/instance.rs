@@ -6,58 +6,241 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tracing::debug;
 
-/// Result from discover_instances tool
+/// One entry in `discover_instances`: a running instance on a Unix socket, or
+/// a serial port an instance could be on.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveredInstance {
-    /// Unix socket path
-    pub socket_path: String,
+    /// `unix` or `serial`
+    pub transport: String,
+    /// The endpoint to pass to the other tools
+    pub endpoint: String,
+    /// Unix socket path (Unix sockets only)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socket_path: Option<String>,
+    /// `running` (an instance answered), `not_probed` (a serial port nobody
+    /// asked yet), `no_answer` (the port opened, nothing answered) or
+    /// `unavailable` (the port would not open; see `reason`)
+    pub status: String,
+    /// Why a serial port is `unavailable`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// Server version
-    pub server_version: String,
+    pub server_version: Option<String>,
     /// Protocol version
-    pub protocol_version: String,
+    pub protocol_version: Option<String>,
     /// Permissions granted to the client
+    #[serde(default)]
     pub permissions: Vec<String>,
     /// Names of writable records
+    #[serde(default)]
     pub writable_records: Vec<String>,
     /// Maximum subscriptions allowed (if any)
     pub max_subscriptions: Option<usize>,
     /// Whether authentication is required
+    #[serde(default)]
     pub authenticated: bool,
     /// Instance name given at startup (protocol 3.1); `null` when unset
     #[serde(default)]
     pub name: Option<String>,
+    /// The serial port's USB identity (serial ports only)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<Value>,
+    /// Saved targets (`@NAME`) that point at this serial port
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<String>,
 }
 
-/// Discover all running AimDB instances
+impl DiscoveredInstance {
+    fn running(transport: &str, endpoint: String, welcome: aimdb_client::WelcomeMessage) -> Self {
+        Self {
+            transport: transport.to_string(),
+            endpoint,
+            socket_path: None,
+            status: "running".to_string(),
+            reason: None,
+            server_version: Some(welcome.server),
+            protocol_version: Some(welcome.version),
+            permissions: welcome.permissions,
+            writable_records: welcome.writable_records,
+            max_subscriptions: welcome.max_subscriptions,
+            authenticated: welcome.authenticated.unwrap_or(false),
+            name: welcome.instance_name,
+            port: None,
+            targets: Vec::new(),
+        }
+    }
+}
+
+/// Parameters for discover_instances
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "transport-serial"), allow(dead_code))]
+struct DiscoverParams {
+    /// Ask each USB serial port for an AimX server
+    #[serde(default)]
+    probe_serial: bool,
+    /// Baud for serial endpoints and probes
+    #[serde(default)]
+    baud: Option<u32>,
+    /// Milliseconds to wait for each probed port
+    #[serde(default)]
+    probe_timeout_ms: Option<u64>,
+}
+
+/// Discover AimDB instances: the Unix sockets in /tmp and /var/run/aimdb
+/// (each connected to), and, with `include_serial`, the USB serial ports.
 ///
-/// Scans /tmp/*.sock and /var/run/aimdb/*.sock for AimDB instances.
-/// Connects to each and retrieves instance information.
-pub async fn discover_instances(_args: Option<Value>) -> McpResult<Value> {
+/// Serial ports are listed without being opened unless `probe_serial` is set.
+/// A port the connection pool already holds is reported from that connection
+/// and never probed, and a probe that finds an instance leaves its connection
+/// in the pool for the next call.
+pub async fn discover_instances(args: Option<Value>, include_serial: bool) -> McpResult<Value> {
     debug!("🔍 Discovering AimDB instances...");
+    let params: DiscoverParams = match args {
+        Some(v) if !v.as_object().is_some_and(|o| o.is_empty()) => serde_json::from_value(v)
+            .map_err(|e| {
+                crate::error::McpError::InvalidParams(format!("discover_instances: {e}"))
+            })?,
+        _ => DiscoverParams::default(),
+    };
 
-    // Use aimdb_client discovery
-    let instances = aimdb_client::discover_instances().await?;
-
-    debug!("✅ Found {} instance(s)", instances.len());
-
-    // Convert to our result format
-    let discovered: Vec<DiscoveredInstance> = instances
+    let sockets = match aimdb_client::discover_instances().await {
+        Ok(found) => found,
+        Err(aimdb_client::ClientError::NoInstancesFound) => Vec::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let mut discovered: Vec<DiscoveredInstance> = sockets
         .into_iter()
-        .map(|info| DiscoveredInstance {
-            socket_path: info.endpoint.display().to_string(),
-            server_version: info.server_version,
-            protocol_version: info.protocol_version,
-            permissions: info.permissions,
-            writable_records: info.writable_records,
-            max_subscriptions: info.max_subscriptions,
-            authenticated: info.authenticated,
-            name: info.name,
+        .map(|info| {
+            let path = info.endpoint.display().to_string();
+            let mut entry = DiscoveredInstance::running(
+                "unix",
+                format!("unix://{path}"),
+                aimdb_client::WelcomeMessage {
+                    version: info.protocol_version,
+                    server: info.server_version,
+                    permissions: info.permissions,
+                    writable_records: info.writable_records,
+                    max_subscriptions: info.max_subscriptions,
+                    authenticated: Some(info.authenticated),
+                    instance_name: info.name,
+                },
+            );
+            entry.socket_path = Some(path);
+            entry
         })
         .collect();
 
-    // Convert to JSON
-    let result = serde_json::to_value(discovered)?;
-    Ok(result)
+    if include_serial {
+        discovered.extend(serial_entries(&params).await?);
+    }
+
+    debug!("✅ Found {} instance(s)", discovered.len());
+    if discovered.is_empty() {
+        return Err(aimdb_client::ClientError::NoInstancesFound.into());
+    }
+    Ok(serde_json::to_value(discovered)?)
+}
+
+#[cfg(feature = "transport-serial")]
+async fn serial_entries(params: &DiscoverParams) -> McpResult<Vec<DiscoveredInstance>> {
+    use aimdb_client::endpoint::{parse_endpoint, DEFAULT_SERIAL_BAUD};
+    use aimdb_client::serial;
+    use std::time::Duration;
+
+    let baud = params.baud.unwrap_or(DEFAULT_SERIAL_BAUD);
+    let timeout = Duration::from_millis(params.probe_timeout_ms.unwrap_or(1500));
+    let pool = super::connection_pool();
+    // Saved targets, by the serial device they dial. A broken targets file
+    // only costs the names.
+    let saved = aimdb_client::targets::Targets::load().ok();
+
+    let mut entries = Vec::new();
+    for port in serial::list_ports(false)? {
+        let endpoint = port.endpoint(baud);
+        let held = match pool {
+            Some(pool) => pool.live_serial(&port.path).await,
+            None => None,
+        };
+        let mut entry = if let Some((endpoint, welcome)) = held {
+            DiscoveredInstance::running("serial", endpoint, welcome)
+        } else if params.probe_serial {
+            probe(pool, &port, &endpoint, baud, timeout).await
+        } else {
+            unanswered(endpoint, "not_probed", None)
+        };
+        entry.port = Some(serde_json::json!({
+            "path": port.path,
+            "kind": port.kind.as_str(),
+            "usb_id": port.usb_id(),
+            "vid": port.vid,
+            "pid": port.pid,
+            "serial_number": port.serial_number,
+            "manufacturer": port.manufacturer,
+            "product": port.product,
+        }));
+        if let Some(saved) = &saved {
+            entry.targets = saved
+                .iter()
+                .filter(|(_, ep)| parse_endpoint(ep).is_ok_and(|p| p.target == port.path))
+                .map(|(name, _)| format!("@{name}"))
+                .collect();
+        }
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
+#[cfg(feature = "transport-serial")]
+async fn probe(
+    pool: Option<&crate::connection::ConnectionPool>,
+    port: &aimdb_client::serial::SerialPortCandidate,
+    endpoint: &str,
+    baud: u32,
+    timeout: std::time::Duration,
+) -> DiscoveredInstance {
+    let connected = match pool {
+        Some(pool) => pool.get_client_within(endpoint, timeout).await.ok(),
+        None => None,
+    };
+    if let Some(client) = connected {
+        let welcome = client.lock().await.server_info().clone();
+        return DiscoveredInstance::running("serial", endpoint.to_string(), welcome);
+    }
+    match aimdb_client::serial::open_failure(&port.path, baud).await {
+        Some(why) => unanswered(endpoint.to_string(), "unavailable", Some(why)),
+        None => unanswered(endpoint.to_string(), "no_answer", None),
+    }
+}
+
+#[cfg(feature = "transport-serial")]
+fn unanswered(endpoint: String, status: &str, reason: Option<String>) -> DiscoveredInstance {
+    DiscoveredInstance {
+        transport: "serial".to_string(),
+        endpoint,
+        socket_path: None,
+        status: status.to_string(),
+        reason,
+        server_version: None,
+        protocol_version: None,
+        permissions: Vec::new(),
+        writable_records: Vec::new(),
+        max_subscriptions: None,
+        authenticated: false,
+        name: None,
+        port: None,
+        targets: Vec::new(),
+    }
+}
+
+#[cfg(not(feature = "transport-serial"))]
+async fn serial_entries(params: &DiscoverParams) -> McpResult<Vec<DiscoveredInstance>> {
+    if params.probe_serial {
+        return Err(crate::error::McpError::InvalidParams(
+            "discover_instances: probe_serial needs the transport-serial feature".into(),
+        ));
+    }
+    Ok(Vec::new())
 }
 
 /// Parameters for get_instance_info tool
@@ -141,7 +324,7 @@ mod tests {
     #[tokio::test]
     async fn test_discover_instances() {
         // Discovery should either succeed (if instances exist) or fail gracefully
-        let result = discover_instances(None).await;
+        let result = discover_instances(None, true).await;
 
         match result {
             Ok(value) => {
@@ -201,18 +384,27 @@ mod tests {
 
     #[test]
     fn discovered_instance_carries_the_name() {
-        let value = serde_json::to_value(DiscoveredInstance {
-            socket_path: "/tmp/aimdb.sock".to_string(),
-            server_version: "aimdb".to_string(),
-            protocol_version: "3.1".to_string(),
-            permissions: vec![],
-            writable_records: vec![],
-            max_subscriptions: None,
-            authenticated: false,
-            name: Some("gateway-3".to_string()),
-        })
-        .unwrap();
+        let mut entry = DiscoveredInstance::running(
+            "unix",
+            "unix:///tmp/aimdb.sock".to_string(),
+            aimdb_client::WelcomeMessage {
+                version: "3.1".to_string(),
+                server: "aimdb".to_string(),
+                permissions: vec![],
+                writable_records: vec![],
+                max_subscriptions: None,
+                authenticated: None,
+                instance_name: Some("gateway-3".to_string()),
+            },
+        );
+        entry.socket_path = Some("/tmp/aimdb.sock".to_string());
+        let value = serde_json::to_value(entry).unwrap();
         assert_eq!(value["name"], "gateway-3");
+        assert_eq!(value["status"], "running");
+        assert_eq!(value["socket_path"], "/tmp/aimdb.sock");
+        // Serial-only fields stay out of a socket entry.
+        assert!(value.get("port").is_none());
+        assert!(value.get("targets").is_none());
     }
 
     #[tokio::test]

@@ -47,9 +47,47 @@ cargo build            # → ../../target/thumbv8m.main-none-eabihf/debug/embass
 # RTT shows: "serving AimX over USART3 / ST-LINK VCP (records: counter, setting) — connect the host now"
 ```
 
-**3. Query it from the host** over the VCP (run from the **workspace root** — the
-demo dir pins a different toolchain/target). Replace the device with yours
-(`/dev/ttyACM0` on Linux, `/dev/cu.usbmodem…` on macOS):
+**3. Find the port and inspect the board with the `aimdb` CLI.** The CLI
+speaks serial out of the box (`cargo install aimdb-cli`, or `cargo run -p
+aimdb-cli --` from the workspace root):
+
+```bash
+aimdb serial list
+```
+
+```
+┌───────────────────────┬──────┬───────────┬──────────────────────────────┬──────────────────────────┐
+│ Port                  │ Kind │ USB ID    │ Description                  │ Serial No.               │
+├───────────────────────┼──────┼───────────┼──────────────────────────────┼──────────────────────────┤
+│ /dev/cu.usbmodem14503 │ usb  │ 0483:374e │ STMicroelectronics STLINK_V3 │ 002F00283133511939363430 │
+└───────────────────────┴──────┴───────────┴──────────────────────────────┴──────────────────────────┘
+```
+
+The ST-LINK's virtual COM port is the board (`0483:` is ST; on Linux it is
+`/dev/ttyACM0`). `aimdb serial list --probe` asks each port for an AimX server
+and fills in an `AimDB` column. Save the port under a name, then list and read
+the records:
+
+```bash
+aimdb target add nucleo serial:///dev/cu.usbmodem14503
+aimdb --connect @nucleo record list
+aimdb --connect @nucleo record get counter
+aimdb --connect @nucleo watch counter --count 3
+aimdb --connect @nucleo record set setting '{"level":1}'
+```
+
+An AI client gets the same through the MCP server: `aimdb --connect @nucleo
+mcp install --claude-code` registers it with the board pinned; then ask *"Which AimDB instances are on this machine?"* — `discover_instances`
+lists the port, and probes it when asked to.
+
+If the connect fails, the error says why: the device is gone (replug, then
+`aimdb serial list` again), another program holds it, your user may not open
+it, or the port opens but nothing answers (firmware not serving AimX, or a
+baud mismatch). See [Troubleshooting](#troubleshooting).
+
+**Or use the raw example client** over the VCP (run from the **workspace root**
+— the demo dir pins a different toolchain/target). Replace the device with
+yours (`/dev/ttyACM0` on Linux, `/dev/cu.usbmodem…` on macOS):
 
 ```bash
 cd ../..   # workspace root
@@ -110,7 +148,8 @@ These bit us during bring-up — check them first:
   it keeps the port open and silently eats the board's replies. Find and kill
   leftovers: `lsof <device>` then `kill -9 <pid>`; quit `screen` with `Ctrl-A` `K`
   (not by closing the window).
-- **Wrong device** — the VCP may enumerate with a different suffix. Linux:
+- **Wrong device** — the VCP may enumerate with a different suffix; `aimdb serial
+  list` shows the current one (then `aimdb target add nucleo …` again). Linux:
   `ls /dev/ttyACM*` (or `dmesg | tail`). macOS: `ls /dev/cu.usbmodem*`, and use the
   `cu.*` node (the `tty.*` node blocks on open waiting for carrier-detect).
 - **Permission denied (Linux)** — add yourself to the `dialout` group

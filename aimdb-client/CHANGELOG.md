@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Serial ports and saved targets (#583).** `serial` (feature `transport-serial`): `list_ports`, `probe`, `open_failure`. A failed `serial://` connect now reports why the port would not open, or that it opened and nothing answered. `targets`: endpoints saved by name in `targets.json`, resolved from `@NAME` with `targets::resolve`. `aimdb-uds-connector` is a Unix-only dependency, so the crate builds on Windows; `unix://` is refused there.
 - **Requests time out (#474).** Every typed call that awaits a reply
   (`get_record`, `set_record`, `list_records`, `drain_record`, `query`,
   `graph_*`, `instance_info`, each `post_link` chunk, the resets) is bounded by

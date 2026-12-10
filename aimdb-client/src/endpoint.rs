@@ -19,6 +19,15 @@ use crate::error::{ClientError, ClientResult};
 /// Default serial baud when a `serial://` endpoint omits `?baud=`.
 pub const DEFAULT_SERIAL_BAUD: u32 = 115_200;
 
+/// `serial://PATH`, with `?baud=N` unless `baud` is the default.
+pub fn serial_endpoint(path: &str, baud: u32) -> String {
+    if baud == DEFAULT_SERIAL_BAUD {
+        format!("serial://{path}")
+    } else {
+        format!("serial://{path}?baud={baud}")
+    }
+}
+
 /// Schemes the resolver's *grammar* understands, independent of which transports
 /// are compiled in. Used to phrase the "unknown scheme" error.
 const KNOWN_SCHEMES: &[&str] = &["unix", "uds", "serial", "tcp"];
@@ -119,9 +128,16 @@ pub fn dial(endpoint: &str) -> ClientResult<Box<dyn Dialer>> {
     let parsed = parse_endpoint(endpoint)?;
     match parsed.scheme {
         Scheme::Unix => {
-            #[cfg(feature = "transport-uds")]
+            #[cfg(all(feature = "transport-uds", unix))]
             {
                 Ok(Box::new(aimdb_uds_connector::UdsDialer::new(parsed.target)))
+            }
+            #[cfg(all(feature = "transport-uds", not(unix)))]
+            {
+                Err(ClientError::unsupported_endpoint(
+                    endpoint,
+                    "Unix-domain sockets are not available on this platform",
+                ))
             }
             #[cfg(not(feature = "transport-uds"))]
             {
@@ -338,7 +354,7 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "transport-uds")]
+    #[cfg(all(feature = "transport-uds", unix))]
     #[test]
     fn dial_builds_a_unix_dialer() {
         assert!(dial("unix:///tmp/aimdb.sock").is_ok());

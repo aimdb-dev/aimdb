@@ -20,7 +20,8 @@ path = "src/main.rs"
 aimdb-client = { version = "0.8.0", path = "../../aimdb-client" }
 
 # `aimdb mcp`: the MCP server, as a subcommand.
-aimdb-mcp = { version = "0.11.0", path = "../aimdb-mcp" }
+# No default features, so this crate's `transport-*` features decide.
+aimdb-mcp = { version = "0.11.0", path = "../aimdb-mcp", default-features = false }
 
 # Core dependencies - reuse protocol types from aimdb-core.
 # `observability` keeps the optional RecordMetadata fields (signal_stats,
@@ -61,10 +62,11 @@ chrono = "0.4"
 serde_yaml = { version = "0.9", optional = true }
 
 [features]
-default = []
+default = ["transport-serial"]
 yaml = ["serde_yaml"]
-# Add the serial transport to the endpoint resolver, so `--connect serial://…`
-# works. Off by default (pulls tokio-serial → libudev on Linux).
+# The serial transport: `--connect serial://…` and `aimdb serial list`. On by
+# default; it links no system library (ports are listed from sysfs on Linux,
+# not libudev).
 transport-serial = ["aimdb-client/transport-serial", "aimdb-mcp/transport-serial"]
 # Add the TCP transport to the endpoint resolver, so `--connect tcp://HOST:PORT`
 # works.

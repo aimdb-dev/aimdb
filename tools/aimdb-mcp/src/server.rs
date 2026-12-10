@@ -180,10 +180,31 @@ impl McpServer {
         let mut tools = vec![
             Tool {
                 name: "discover_instances".to_string(),
-                description: "Discover all running AimDB instances on the system. Scans /tmp/*.sock and /var/run/aimdb/*.sock for AimDB servers. Each result carries the instance name, if one was given.".to_string(),
+                description: "Discover AimDB instances on this host. Connects to each Unix socket in /tmp/*.sock and /var/run/aimdb/*.sock, \
+                    and lists the USB serial ports a board could be on (with USB vendor/product IDs). Each entry has a transport \
+                    (unix or serial), the endpoint to pass to the other tools, and a status: running, not_probed, no_answer or \
+                    unavailable (with a reason, such as the port being in use or a missing permission). Serial ports are not \
+                    opened unless probe_serial is true: a probe writes one hello to each port, and opening a port can reset a \
+                    board, so probe only when the user expects a board on serial. A port this server already has a connection \
+                    to is reported from that connection, never probed again. Running entries carry the instance name, if one was given.".to_string(),
                 input_schema: json!({
                     "type": "object",
-                    "properties": {},
+                    "properties": {
+                        "probe_serial": {
+                            "type": "boolean",
+                            "description": "Ask each USB serial port for an AimX server (default false)"
+                        },
+                        "baud": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "Baud for serial endpoints and probes (default 115200)"
+                        },
+                        "probe_timeout_ms": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "How long to wait for each probed port, in milliseconds (default 1500)"
+                        }
+                    },
                     "additionalProperties": false
                 }),
             },
@@ -473,7 +494,12 @@ impl McpServer {
         };
 
         let result = match params.name.as_str() {
-            "discover_instances" => tools::discover_instances(params.arguments).await,
+            // Public mode lists sockets only: a client must not open, or even
+            // enumerate, the host's serial ports.
+            "discover_instances" if self.public_mode => {
+                tools::discover_instances(None, false).await
+            }
+            "discover_instances" => tools::discover_instances(params.arguments, true).await,
             "list_records" => tools::list_records(params.arguments).await,
             "get_record" => tools::get_record(params.arguments).await,
             "set_record" => tools::set_record(params.arguments).await,
