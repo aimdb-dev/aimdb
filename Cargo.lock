@@ -110,6 +110,7 @@ version = "0.8.0"
 dependencies = [
  "aimdb-client",
  "aimdb-core",
+ "aimdb-mcp",
  "anyhow",
  "chrono",
  "clap",
@@ -244,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "aimdb-mcp"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aimdb-client",
  "aimdb-core",

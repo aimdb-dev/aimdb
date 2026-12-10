@@ -103,6 +103,25 @@ aimdb record set server::Config '{"log_level":"debug","max_connections":100}'
 
 ## Command Reference
 
+### MCP
+
+`aimdb mcp` serves the MCP server over stdio, the same server as `aimdb-mcp`:
+
+```bash
+aimdb mcp                      # read-only tools
+aimdb mcp --allow-writes       # also set_record and the reset tools
+aimdb mcp install --claude-code  # .mcp.json in this directory
+aimdb mcp --allow-writes install --claude-code --dry-run
+```
+
+`install` writes an `aimdb` entry that runs this binary with `mcp` and the
+flags given before `install`. Other servers in the file are kept, and the
+file is replaced atomically. `--connect` is written only when given on the
+command line, never taken from `AIMDB_CONNECT`. `--dry-run` prints only the
+`aimdb` entry. A symlinked config is refused; pass `--path` with the file it
+points to. Other MCP clients (Claude Desktop, VS Code, …) are configured by
+hand; see the `aimdb-mcp` README.
+
 All commands accept a global `--connect <ENDPOINT>` flag to choose the target
 instance (see [Connecting to an Instance](#connecting-to-an-instance)). When
 omitted, the CLI reads the `AIMDB_CONNECT` env var, then falls back to UDS

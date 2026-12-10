@@ -52,6 +52,22 @@ cargo build --release -p aimdb-mcp
 
 Binary will be at `target/release/aimdb-mcp`.
 
+The same server is also built into the `aimdb` CLI as `aimdb mcp`, which can
+write the Claude Code configuration for you:
+
+```bash
+cargo build --release -p aimdb-cli
+aimdb mcp install --claude-code   # .mcp.json in this directory
+aimdb mcp --allow-writes install --claude-code --dry-run   # print, write nothing
+```
+
+Other servers in the file are kept. Other clients (Claude Desktop, VS Code, opencode, …) are
+configured by hand as below. The examples run the standalone `aimdb-mcp`
+binary with `"args": []`. To run the CLI instead, use `"command":
+"/path/to/aimdb"` with `"args": ["mcp"]`; `aimdb` without the `mcp`
+subcommand does not serve MCP. Server flags go after `mcp`, for example
+`["mcp", "--allow-writes"]`.
+
 ### VS Code Configuration
 
 Add `.vscode/mcp.json` to your workspace:
@@ -98,6 +114,7 @@ Every tool that talks to an instance takes an optional `endpoint` argument — a
 | `unix:///tmp/aimdb.sock` / `uds:///tmp/aimdb.sock` | Unix domain socket |
 | `/tmp/aimdb.sock` (bare path) | Unix domain socket (the `unix://` shorthand) |
 | `serial:///dev/ttyACM0?baud=115200` | Serial/UART (requires the `transport-serial` build feature) |
+| `tcp://127.0.0.1:7001` | TCP (requires the `transport-tcp` build feature) |
 
 When a tool's `endpoint` is omitted, the server resolves it in this order:
 
@@ -165,7 +182,9 @@ The instance's own AimX security policy still applies: an instance running
 
 The serial transport is **off by default** (it pulls `tokio-serial` → libudev on
 Linux); build with `cargo build -p aimdb-mcp --features transport-serial` to dial
-`serial://` endpoints.
+`serial://` endpoints. TCP is off by default too: build with `--features
+transport-tcp` to dial `tcp://` endpoints. `aimdb mcp` gets both transports from
+the `aimdb-cli` features of the same names.
 
 ### Test Server
 

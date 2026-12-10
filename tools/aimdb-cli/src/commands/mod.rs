@@ -4,6 +4,7 @@
 
 pub mod graph;
 pub mod instance;
+pub mod mcp;
 pub mod record;
 pub mod watch;
 

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use commands::{
-    graph::GraphCommand, instance::InstanceCommand, record::RecordCommand, watch::WatchCommand,
-    Target,
+    graph::GraphCommand, instance::InstanceCommand, mcp::McpCommand, record::RecordCommand,
+    watch::WatchCommand, Target,
 };
 
 mod commands;
@@ -65,11 +65,20 @@ enum Command {
     /// Watch a record in real-time
     #[command(name = "watch")]
     Watch(WatchCommand),
+
+    /// Serve MCP over stdio for an LLM client; `mcp install` registers it
+    #[command(name = "mcp")]
+    Mcp(McpCommand),
 }
 
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
+
+    // `aimdb mcp` gets only an explicit --connect: its tools fall back to
+    // AIMDB_CONNECT themselves when they run, and `mcp install` must not write
+    // the installing shell's AIMDB_CONNECT into a client config.
+    let explicit_connect = cli.connect.clone().filter(|s| !s.is_empty());
 
     // Endpoint precedence: --connect, then AIMDB_CONNECT, else auto-discovery (None).
     let endpoint = cli
@@ -86,6 +95,7 @@ async fn main() {
         Command::Record(cmd) => cmd.execute(target).await,
         Command::Graph(cmd) => cmd.execute(target).await,
         Command::Watch(cmd) => cmd.execute(target).await,
+        Command::Mcp(cmd) => cmd.execute(explicit_connect).await,
     };
 
     if let Err(e) = result {

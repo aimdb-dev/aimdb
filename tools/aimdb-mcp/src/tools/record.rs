@@ -86,7 +86,7 @@ struct RecordInfo {
 /// registered records with their metadata.
 ///
 /// # Parameters
-/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
+/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`, `tcp://HOST:PORT`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
 ///
 /// # Returns
 /// - Array of records with metadata
@@ -138,7 +138,7 @@ pub async fn list_records(args: Option<Value>) -> McpResult<Value> {
 /// of the named record.
 ///
 /// # Parameters
-/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
+/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`, `tcp://HOST:PORT`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
 /// - `record_name` (required): Name of the record to retrieve
 ///
 /// # Returns
@@ -179,7 +179,7 @@ pub async fn get_record(args: Option<Value>) -> McpResult<Value> {
 /// Connects to the instance and updates the value of a writable record.
 ///
 /// # Parameters
-/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
+/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`, `tcp://HOST:PORT`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
 /// - `record_name` (required): Name of the record to update
 /// - `value` (required): New value for the record (JSON)
 ///
@@ -219,7 +219,7 @@ pub async fn set_record(args: Option<Value>) -> McpResult<Value> {
 /// of accumulated data.
 ///
 /// # Parameters
-/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
+/// - `endpoint` (optional): endpoint URL (`unix://PATH`, `serial://DEVICE?baud=N`, `tcp://HOST:PORT`) or bare path; falls back to `--connect` / `AIMDB_CONNECT`
 /// - `record_name` (required): Name of the record to drain
 /// - `limit` (optional): Maximum number of values to drain
 ///

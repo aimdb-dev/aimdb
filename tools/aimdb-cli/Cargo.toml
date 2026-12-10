@@ -19,6 +19,9 @@ path = "src/main.rs"
 # AimDB client library
 aimdb-client = { version = "0.8.0", path = "../../aimdb-client" }
 
+# `aimdb mcp`: the MCP server, as a subcommand.
+aimdb-mcp = { version = "0.11.0", path = "../aimdb-mcp" }
+
 # Core dependencies - reuse protocol types from aimdb-core.
 # `observability` keeps the optional RecordMetadata fields (signal_stats,
 # stage_profiling, buffer metrics) in the client-side struct — without it
@@ -62,10 +65,10 @@ default = []
 yaml = ["serde_yaml"]
 # Add the serial transport to the endpoint resolver, so `--connect serial://…`
 # works. Off by default (pulls tokio-serial → libudev on Linux).
-transport-serial = ["aimdb-client/transport-serial"]
+transport-serial = ["aimdb-client/transport-serial", "aimdb-mcp/transport-serial"]
 # Add the TCP transport to the endpoint resolver, so `--connect tcp://HOST:PORT`
 # works.
-transport-tcp = ["aimdb-client/transport-tcp"]
+transport-tcp = ["aimdb-client/transport-tcp", "aimdb-mcp/transport-tcp"]
 
 [dev-dependencies]
 tokio-test = "0.4"
