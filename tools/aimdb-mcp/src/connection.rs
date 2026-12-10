@@ -3,7 +3,7 @@
 //! Every tool and resource reaches an AimDB instance through this pool, so an
 //! endpoint only ever has one connection.
 
-use aimdb_client::endpoint::{parse_endpoint, Scheme, DEFAULT_SERIAL_BAUD};
+use aimdb_client::endpoint::{parse_endpoint, serial_endpoint, Scheme, DEFAULT_SERIAL_BAUD};
 use aimdb_client::{AimxConnection, ClientError, WelcomeMessage};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -97,7 +97,7 @@ impl ConnectionPool {
     }
 
     /// The `welcome` of a live client this pool holds on the serial device
-    /// `path`, at any baud, with the endpoint it was opened as. Waits for a
+    /// `path`, at any baud, with its endpoint in canonical spelling. Waits for a
     /// call or connect in flight on it.
     ///
     /// A port the pool holds must not be probed: the open would fail (ports
@@ -139,16 +139,16 @@ impl ConnectionPool {
     }
 }
 
-/// The pool's key for `endpoint`. A serial endpoint is keyed with its baud
-/// spelled out, so `serial:///dev/ttyACM0` and the same device with
-/// `?baud=115200` share one connection; two would contend for the port.
+/// The pool's key for `endpoint`. A serial endpoint is keyed in its canonical
+/// spelling (the default baud left out), so `serial:///dev/ttyACM0` and the
+/// same device with `?baud=115200` share one connection; two would contend for
+/// the port. The key doubles as the endpoint [`live_serial`](ConnectionPool::live_serial)
+/// reports.
 fn pool_key(endpoint: &str) -> String {
     match parse_endpoint(endpoint) {
-        Ok(p) if p.scheme == Scheme::Serial => format!(
-            "serial://{}?baud={}",
-            p.target,
-            p.baud.unwrap_or(DEFAULT_SERIAL_BAUD)
-        ),
+        Ok(p) if p.scheme == Scheme::Serial => {
+            serial_endpoint(&p.target, p.baud.unwrap_or(DEFAULT_SERIAL_BAUD))
+        }
         _ => endpoint.to_string(),
     }
 }
@@ -175,6 +175,7 @@ mod tests {
             pool_key("serial:///dev/ttyACM0"),
             pool_key("serial:///dev/ttyACM0?baud=115200")
         );
+        assert_eq!(pool_key("serial:///dev/ttyACM0"), "serial:///dev/ttyACM0");
         assert_ne!(
             pool_key("serial:///dev/ttyACM0"),
             pool_key("serial:///dev/ttyACM0?baud=9600")

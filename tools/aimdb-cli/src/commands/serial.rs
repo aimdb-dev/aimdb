@@ -180,7 +180,7 @@ fn value(rows: &[Row<'_>], baud: u32) -> serde_json::Value {
 fn probe_value(probe: &ProbeOutcome) -> serde_json::Value {
     match probe {
         ProbeOutcome::Instance(w) => json!({
-            "status": "aimdb",
+            "status": "running",
             "server_version": w.server,
             "protocol_version": w.version,
             "name": w.instance_name,
