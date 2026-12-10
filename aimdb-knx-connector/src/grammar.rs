@@ -1,6 +1,11 @@
 //! Inbound filters for canonical three-level KNX group addresses.
-use aimdb_core::{ExactGrammar, Spans, TopicFilter, TopicGrammar, TopicPattern};
-use alloc::{boxed::Box, format, string::String};
+use aimdb_core::{ExactGrammar, PatternPart, Spans, TopicFilter, TopicGrammar, TopicPattern};
+use alloc::{
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 
 /// Each level accepts a literal, `*`, or `{name}`. A lone `{name..}`
 /// captures the entire group address.
@@ -9,101 +14,150 @@ pub struct KnxGrammar;
 
 const LIMITS: [u8; 3] = [31, 7, 255];
 
-fn levels(s: &str) -> Option<[&str; 3]> {
-    let mut parts = s.split('/');
-    let fields = [parts.next()?, parts.next()?, parts.next()?];
-    parts.next().is_none().then_some(fields)
+/// One canonical level: decimal digits, no leading zero, at most `max`.
+fn level(s: &str, max: u8) -> Option<u8> {
+    let canonical = (s == "0" || !s.starts_with('0')) && s.bytes().all(|b| b.is_ascii_digit());
+    canonical
+        .then(|| s.parse().ok())
+        .flatten()
+        .filter(|&n| n <= max)
 }
 
-fn valid_level(s: &str, max: u8) -> bool {
-    (s == "0" || !s.starts_with('0'))
-        && s.bytes().all(|b| b.is_ascii_digit())
-        && s.parse::<u8>().is_ok_and(|n| n <= max)
+/// The levels of a canonical `main/middle/sub` address, with their spans.
+fn address(topic: &str) -> Option<[(u8, (u16, u16)); 3]> {
+    let mut out = [(0, (0, 0)); 3];
+    let mut fields = topic.split('/');
+    let mut start = 0;
+    for (slot, max) in out.iter_mut().zip(LIMITS) {
+        let field = fields.next()?;
+        let end = start + field.len();
+        *slot = (level(field, max)?, (start as u16, end as u16));
+        start = end + 1;
+    }
+    fields.next().is_none().then_some(out)
 }
 
-struct KnxFilter {
-    filter: String,
-    captures: [Option<usize>; 3],
-    whole_address: bool,
+#[derive(Debug, Clone, Copy)]
+enum Rule {
+    Any,
+    Exact(u8),
+    /// Writes the level to capture `i`.
+    Capture(usize),
+}
+
+enum KnxFilter {
+    /// `{name..}`: any valid address, captured whole.
+    WholeAddress,
+    Levels {
+        filter: String,
+        rules: [Rule; 3],
+    },
+}
+
+fn put(rules: &mut [Option<Rule>; 3], i: usize, rule: Rule, topic: &str) -> Result<(), String> {
+    match rules.get_mut(i) {
+        Some(slot @ None) => {
+            *slot = Some(rule);
+            Ok(())
+        }
+        Some(Some(_)) => Err(format!(
+            "'{topic}': expected one literal, '*' or capture per level"
+        )),
+        None => Err(format!("'{topic}': expected main/middle/sub")),
+    }
 }
 
 impl TopicGrammar for KnxGrammar {
     fn compile(&self, pattern: &TopicPattern<'_>) -> Result<Box<dyn TopicFilter>, String> {
         let topic = pattern.as_str();
-        if !pattern.has_captures() && !topic.contains('*') {
-            return ExactGrammar.compile(pattern);
+        if let [PatternPart::Capture { name, multi }] = pattern.parts() {
+            return if *multi {
+                Ok(Box::new(KnxFilter::WholeAddress))
+            } else {
+                Err(format!(
+                    "'{topic}': capture the whole address with '{{{name}..}}'"
+                ))
+            };
         }
-        let whole_address = matches!(
-            pattern.parts(),
-            [aimdb_core::PatternPart::Capture { multi: true, .. }]
-        );
-        let fields = if whole_address {
-            ["*"; 3]
-        } else {
-            levels(topic).ok_or_else(|| format!("'{topic}': expected main/middle/sub"))?
-        };
-        let mut normalized = fields;
-        let mut captures = [None; 3];
-        let mut next = 0;
-        for (i, field) in fields.into_iter().enumerate() {
-            if let Some(name) = field.strip_prefix('{').and_then(|f| f.strip_suffix('}')) {
-                // Core validated the names. Require exactly one single-level capture.
-                if name.contains(['{', '}', '.']) {
-                    return Err(format!("'{field}': expected one capture per level"));
+        let mut rules = [None; 3];
+        let mut i = 0;
+        let mut captures = 0;
+        for part in pattern.parts() {
+            match part {
+                PatternPart::Text(text) => {
+                    for (n, field) in text.split('/').enumerate() {
+                        if n > 0 {
+                            i += 1;
+                        }
+                        if field.is_empty() {
+                            continue;
+                        }
+                        let rule = match LIMITS.get(i) {
+                            Some(_) if field == "*" => Rule::Any,
+                            Some(&max) => Rule::Exact(level(field, max).ok_or_else(|| {
+                                format!("'{field}': expected 0..={max}, '*' or a capture")
+                            })?),
+                            None => return Err(format!("'{topic}': expected main/middle/sub")),
+                        };
+                        put(&mut rules, i, rule, topic)?;
+                    }
                 }
-                captures[i] = Some(next);
-                next += 1;
-                normalized[i] = "*";
-            } else if field != "*" && !valid_level(field, LIMITS[i]) {
-                return Err(format!(
-                    "'{field}': expected 0..={}, '*' or a capture",
-                    LIMITS[i]
-                ));
+                PatternPart::Capture { multi: true, .. } => {
+                    return Err(format!(
+                        "'{topic}': a '..' capture must be the whole address"
+                    ));
+                }
+                PatternPart::Capture { .. } => {
+                    put(&mut rules, i, Rule::Capture(captures), topic)?;
+                    captures += 1;
+                }
             }
         }
-        Ok(Box::new(KnxFilter {
-            filter: normalized.join("/"),
-            captures,
-            whole_address,
-        }))
-    }
-
-    fn covers(&self, a: &str, b: &str) -> bool {
-        if a == b {
-            return true;
-        }
-        let (Some(a), Some(b)) = (levels(a), levels(b)) else {
-            return false;
+        let (2, [Some(main), Some(middle), Some(sub)]) = (i, rules) else {
+            return Err(format!("'{topic}': expected main/middle/sub"));
         };
-        (0..3).all(|i| a[i] == b[i] || (a[i] == "*" && valid_level(b[i], LIMITS[i])))
+        let rules = [main, middle, sub];
+        // Validated literal addresses route exactly.
+        if rules.iter().all(|r| matches!(r, Rule::Exact(_))) {
+            return ExactGrammar.compile(pattern);
+        }
+        let filter = rules
+            .iter()
+            .map(|r| match r {
+                Rule::Exact(n) => n.to_string(),
+                _ => "*".into(),
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        Ok(Box::new(KnxFilter::Levels { filter, rules }))
     }
 }
 
 impl TopicFilter for KnxFilter {
     fn filter(&self) -> &str {
-        &self.filter
+        match self {
+            Self::WholeAddress => "*/*/*",
+            Self::Levels { filter, .. } => filter,
+        }
     }
     fn is_literal(&self) -> bool {
         false
     }
 
     fn matches(&self, topic: &str, spans: &mut Spans) -> bool {
-        let Some(fields) = levels(topic) else {
+        let Some(address) = address(topic) else {
             return false;
         };
-        let mut start = 0;
-        for (i, (field, rule)) in fields.into_iter().zip(self.filter.split('/')).enumerate() {
-            if !valid_level(field, LIMITS[i]) || (rule != "*" && rule != field) {
-                return false;
-            }
-            let end = start + field.len();
-            if let Some(index) = self.captures[i] {
-                spans[index] = (start as u16, end as u16);
-            }
-            start = end + 1;
-        }
-        if self.whole_address {
+        let Self::Levels { rules, .. } = self else {
             spans[0] = (0, topic.len() as u16);
+            return true;
+        };
+        for (rule, (value, span)) in rules.iter().zip(address) {
+            match *rule {
+                Rule::Exact(n) if n != value => return false,
+                Rule::Capture(c) => spans[c] = span,
+                _ => {}
+            }
         }
         true
     }
@@ -135,24 +189,31 @@ mod tests {
         assert!(compile("{address..}").unwrap().matches("1/0/7", &mut spans));
         assert_eq!(spans[0], (0, 5));
         assert!(compile("1/0/7").unwrap().is_literal());
+        let wildcard = compile("*/*/*").unwrap();
+        assert!(!wildcard.is_literal());
+        assert!(wildcard.matches("31/7/255", &mut spans));
+        assert!(!wildcard.matches("1/8/0", &mut spans));
+        assert!(compile("{address}").err().unwrap().contains("{address..}"));
         for s in [
+            "32/0/0",
+            "1/8/0",
+            "1/0/256",
+            "1/0/07",
+            "01/0/7",
+            "1/7",
+            "1/0/7/1",
             "1/{sub}",
             "1/0/{sub..}",
             "1/{a}{b}/0",
+            "1{a}/0/0",
+            "1//7",
+            "1/0/7/",
+            "{a}/{b..}",
             "32/*/*",
             "*/8/*",
             "*/*/256",
         ] {
             assert!(compile(s).is_err());
         }
-    }
-
-    #[test]
-    fn coverage_respects_ranges_and_fixed_levels() {
-        assert!(KnxGrammar.covers("*/*/*", "1/*/2"));
-        assert!(KnxGrammar.covers("1/*/*", "1/7/255"));
-        assert!(!KnxGrammar.covers("1/*/*", "*/*/*"));
-        assert!(!KnxGrammar.covers("*/*/*", "1/8/0"));
-        assert!(!KnxGrammar.covers("*/*/*", "1/7"));
     }
 }
