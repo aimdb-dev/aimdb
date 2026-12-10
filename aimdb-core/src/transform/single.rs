@@ -1,6 +1,5 @@
 use crate::transform::events::{report, TransformEvent};
 
-use core::any::{type_name, TypeId};
 use core::fmt::Debug;
 use core::marker::PhantomData;
 
@@ -256,13 +255,11 @@ where
     H: Send + Sync + 'static,
 {
     let input_key_clone = input_key.clone();
-    let input_keys = vec![input_key];
     let (shared, bind) = shared.into_parts();
 
     TransformDescriptor {
-        input_keys,
-        input_types: vec![(TypeId::of::<I>(), type_name::<I>())],
-        shared,
+        triggers: vec![crate::stage::DeclaredRead::of::<I>(input_key)],
+        sampled: shared,
         build_fn: Box::new(move |producer, db, output_key, profiling| {
             // Subscribe and bind now, during `build()`: a ring reader taken on
             // the task's first poll would miss values written before it.

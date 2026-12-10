@@ -41,11 +41,12 @@ struct GraphTopoOrderParams {
 ///   - `origin`: How the record gets its values
 ///   - `buffer_type`: Buffer type used
 ///   - `buffer_capacity`: Optional buffer capacity
-///   - `tap_count`: Number of taps attached
 ///   - `has_outbound_link`: Whether an outbound connector is configured
 ///   - `outbound_links`: The address of each outbound link (e.g. "mqtt://plant/boiler/flow_avg")
 ///   - `schema`: `{ name, version }` of the record's data contract, or null
-///   - `shared`: Records its transform reads with `.shared()` (never triggers)
+///   - `shared`: Records its source or transform reads with `.shared()` (never triggers)
+///   - `tap_count`: Number of taps attached (`taps.len()`)
+///   - `taps`: One entry per tap, by tap index: the records that tap reads with `.shared()`
 pub async fn graph_nodes(args: Option<Value>) -> McpResult<Value> {
     debug!("🔗 graph_nodes called with args: {:?}", args.as_ref());
 
@@ -81,7 +82,7 @@ pub async fn graph_nodes(args: Option<Value>) -> McpResult<Value> {
 /// - Array of GraphEdge objects with:
 ///   - `from`: Source record key (None for external origins)
 ///   - `to`: Target record key (None for side-effects)
-///   - `edge_type`: Classification of the edge; `shared` for a `.shared()` read
+///   - `edge_type`: Writer samples use `shared`. Observer samples use `{"tap_shared":{"record":…,"index":…}}` with a null `to`.
 pub async fn graph_edges(args: Option<Value>) -> McpResult<Value> {
     debug!("🔗 graph_edges called with args: {:?}", args.as_ref());
 

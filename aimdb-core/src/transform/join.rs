@@ -1,6 +1,6 @@
 use crate::transform::events::{report, TransformEvent};
 
-use core::any::{type_name, Any, TypeId};
+use core::any::Any;
 use core::fmt::Debug;
 use core::marker::PhantomData;
 
@@ -155,9 +155,7 @@ type JoinInputFactory = Box<
 ///
 /// Obtain via [`RecordRegistrar::transform_join`](crate::RecordRegistrar::transform_join).
 pub struct JoinBuilder<O> {
-    inputs: Vec<(String, JoinInputFactory)>,
-    /// Type each input is read as, parallel to `inputs`.
-    input_types: Vec<(TypeId, &'static str)>,
+    inputs: Vec<(crate::stage::DeclaredRead, JoinInputFactory)>,
     _phantom: PhantomData<O>,
 }
 
@@ -168,7 +166,6 @@ where
     pub(crate) fn new() -> Self {
         Self {
             inputs: Vec::new(),
-            input_types: Vec::new(),
             _phantom: PhantomData,
         }
     }
@@ -234,8 +231,8 @@ where
             },
         );
 
-        self.inputs.push((key_str, factory));
-        self.input_types.push((TypeId::of::<I>(), type_name::<I>()));
+        self.inputs
+            .push((crate::stage::DeclaredRead::of::<I>(key_str), factory));
         self
     }
 
@@ -336,22 +333,20 @@ where
         F: FnOnce(JoinEventRx, crate::Producer<O>, H) -> Fut + Send + 'static,
         Fut: core::future::Future<Output = ()> + Send + 'static,
     {
-        let inputs = self.inputs;
-        let input_types = self.input_types;
-        let input_keys_for_descriptor: Vec<String> =
-            inputs.iter().map(|(k, _)| k.clone()).collect();
+        let (triggers, inputs): (Vec<_>, Vec<_>) = self.inputs.into_iter().unzip();
+        let input_keys: Vec<String> = triggers.iter().map(|r| r.key.clone()).collect();
         let (shared, bind) = shared.into_parts();
 
         JoinPipeline {
             spawn_factory: Box::new(move |_| TransformDescriptor {
-                input_keys: input_keys_for_descriptor,
-                input_types,
-                shared,
+                triggers,
+                sampled: shared,
                 build_fn: Box::new(move |producer, db, output_key, _profiling| {
                     // Bound during `build()`, like the inputs' readers.
                     match bind(&db) {
                         Ok(handles) => build_join_collected(
                             db,
+                            input_keys,
                             inputs,
                             producer,
                             move |rx, producer| handler(rx, producer, handles),
@@ -453,7 +448,8 @@ where
 
 fn build_join_collected<O, F, Fut>(
     db: Arc<crate::AimDb>,
-    inputs: Vec<(String, JoinInputFactory)>,
+    input_keys: Vec<String>,
+    inputs: Vec<JoinInputFactory>,
     producer: crate::Producer<O>,
     handler: F,
     output_key: &str,
@@ -467,7 +463,6 @@ where
     // unambiguous when multiple records share output type `O`.
     // Owned copies are build-time, one-shot allocations.
     let output_key = output_key.to_string();
-    let input_keys: Vec<String> = inputs.iter().map(|(k, _)| k.clone()).collect();
     log_info!(
         "🔄 Join transform building: {:?} → '{}'",
         input_keys,
@@ -480,7 +475,7 @@ where
     let fanin_futures: Vec<BoxFuture<'static, ()>> = inputs
         .into_iter()
         .enumerate()
-        .map(|(index, (_key, factory))| {
+        .map(|(index, factory)| {
             let sender = tx.clone();
             factory(db.clone(), index, sender)
         })

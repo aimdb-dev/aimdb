@@ -107,6 +107,19 @@ fn registered(
     rec
 }
 
+#[cfg(feature = "observability")]
+#[test]
+fn low_level_and_fluent_taps_share_the_registration_index() {
+    let rec = registered(|reg| {
+        reg.rec.add_consumer(|_, _| async {});
+        reg.tap(|_, _| async {}).with_name("second");
+    });
+    let profile = rec.profiling();
+    assert_eq!(profile.tap_count(), rec.consumer_count());
+    assert_eq!(profile.tap(0).unwrap().name, None);
+    assert_eq!(profile.tap(1).unwrap().name.as_deref(), Some("second"));
+}
+
 fn match_de(
     _ctx: &crate::RuntimeContext,
     _m: &crate::TopicMatch<'_>,
@@ -381,9 +394,8 @@ fn finish_with_unregistered_scheme_records_error() {
 /// Helper: build a `TransformDescriptor` with a no-op spawn function.
 fn dummy_transform_descriptor() -> crate::transform::TransformDescriptor<TestRecord> {
     crate::transform::TransformDescriptor::<TestRecord> {
-        input_keys: vec![],
-        input_types: vec![],
-        shared: vec![],
+        triggers: vec![],
+        sampled: vec![],
         build_fn: Box::new(|_p, _db, _output_key, _profiling| {
             crate::transform::CollectedTransform {
                 task_future: Box::pin(async {}),

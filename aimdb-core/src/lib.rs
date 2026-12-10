@@ -124,7 +124,9 @@ pub mod remote;
 mod router;
 #[cfg(feature = "connector-session")]
 pub mod session;
+pub mod shared;
 pub mod signal;
+mod stage;
 pub mod stamped;
 pub mod topic_pattern;
 pub mod transform;

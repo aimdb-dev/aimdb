@@ -37,6 +37,27 @@ pub enum RecordOrigin {
     Passive,
 }
 
+impl RecordOrigin {
+    pub(crate) fn transform(mut inputs: Vec<String>) -> Self {
+        if inputs.len() == 1 {
+            Self::Transform {
+                input: inputs.remove(0),
+            }
+        } else {
+            Self::TransformJoin { inputs }
+        }
+    }
+
+    /// Trigger inputs of the writer, in declaration order.
+    fn triggers(&self) -> &[String] {
+        match self {
+            Self::Transform { input } => core::slice::from_ref(input),
+            Self::TransformJoin { inputs } => inputs,
+            _ => &[],
+        }
+    }
+}
+
 // ============================================================================
 // Schema
 // ============================================================================
@@ -59,7 +80,6 @@ pub struct SchemaInfo {
 
 /// Metadata for one node in the dependency graph.
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct GraphNode {
     /// Record key (e.g. "temp.vienna")
     pub key: String,
@@ -69,8 +89,6 @@ pub struct GraphNode {
     pub buffer_type: String,
     /// Buffer capacity (None for unbounded or non-ring buffers)
     pub buffer_capacity: Option<usize>,
-    /// Number of taps attached
-    pub tap_count: usize,
     /// Whether an outbound link is configured; `!outbound_links.is_empty()`,
     /// kept for peers that read only this flag.
     pub has_outbound_link: bool,
@@ -78,10 +96,46 @@ pub struct GraphNode {
     pub outbound_links: Vec<String>,
     /// The schema the record carries, if one was set
     pub schema: Option<SchemaInfo>,
-    /// Records this record's transform reads with `.shared()`, in
+    /// Records this record's source or transform reads with `.shared()`, in
     /// declaration order. They never trigger it and are not part of the
     /// start order.
     pub shared: Vec<String>,
+    /// One entry per tap, in registration order (the tap index): the records
+    /// that tap reads with `.shared()`. `taps.len()` is the tap count.
+    pub taps: Vec<Vec<String>>,
+}
+
+/// The AimX wire form adds `tap_count`, which AimX 4.0 peers read.
+#[cfg(feature = "serde")]
+impl serde::Serialize for GraphNode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(serde::Serialize)]
+        struct Wire<'a> {
+            key: &'a str,
+            origin: &'a RecordOrigin,
+            buffer_type: &'a str,
+            buffer_capacity: Option<usize>,
+            tap_count: usize,
+            has_outbound_link: bool,
+            outbound_links: &'a [String],
+            schema: &'a Option<SchemaInfo>,
+            shared: &'a [String],
+            taps: &'a [Vec<String>],
+        }
+        Wire {
+            key: &self.key,
+            origin: &self.origin,
+            buffer_type: &self.buffer_type,
+            buffer_capacity: self.buffer_capacity,
+            tap_count: self.taps.len(),
+            has_outbound_link: self.has_outbound_link,
+            outbound_links: &self.outbound_links,
+            schema: &self.schema,
+            shared: &self.shared,
+            taps: &self.taps,
+        }
+        .serialize(serializer)
+    }
 }
 
 // ============================================================================
@@ -118,8 +172,14 @@ pub enum EdgeType {
         protocol: String,
     },
     /// A `.shared()` read: from the record read to the record whose
-    /// transform reads it. Not a trigger and not part of the start order.
+    /// source or transform reads it. Not a trigger and not part of the start order.
     Shared,
+    /// Sampled input to a tap. The side effect has no output record;
+    /// `record` and `index` identify the same observer as its trigger edge.
+    TapShared {
+        record: String,
+        index: usize,
+    },
 }
 
 // ============================================================================
@@ -130,8 +190,10 @@ pub enum EdgeType {
 /// [`DependencyGraph::read_skew_risks`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadSkewRisk {
-    /// The record whose transform or join reads both.
-    pub stage: String,
+    /// The record whose writer or tap reads both.
+    pub record: String,
+    /// The tap that reads both, by index; `None` for the record's writer.
+    pub tap: Option<usize>,
     /// The two records it reads, in the order the stage declares them:
     /// trigger inputs first, then `.shared()` reads.
     pub reads: (String, String),
@@ -140,8 +202,10 @@ pub struct ReadSkewRisk {
     /// other.
     pub common: Vec<String>,
     /// Whether at least one of the two is a `.shared()` read. `build()`
-    /// rejects those; a join over trigger inputs alone is logged as a
-    /// warning.
+    /// rejects those on a writer. A join over trigger inputs alone, and any
+    /// tap, is logged as a warning: a tap writes no record, so the
+    /// disagreement cannot propagate, and a tap gating on current state
+    /// usually wants exactly that state.
     pub via_shared: bool,
 }
 
@@ -149,6 +213,9 @@ impl core::fmt::Display for ReadSkewRisk {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let (a, b) = &self.reads;
         let root = &self.common[0];
+        if let Some(index) = self.tap {
+            write!(f, "tap {index} ")?;
+        }
         write!(
             f,
             "reads '{a}' and '{b}', both derived from '{root}': they can come from \
@@ -231,24 +298,16 @@ impl DependencyGraph {
                 nodes.iter().map(|info| info.key.as_str()).collect();
 
             // Extract transform inputs for validation and edge construction
-            let mut transform_inputs: Vec<(&str, Vec<&str>)> = Vec::new();
-            for info in &nodes {
-                match &info.origin {
-                    RecordOrigin::Transform { input } => {
-                        transform_inputs.push((info.key.as_str(), alloc::vec![input.as_str()]));
-                    }
-                    RecordOrigin::TransformJoin { inputs } => {
-                        let input_refs: Vec<&str> = inputs.iter().map(|s| s.as_str()).collect();
-                        transform_inputs.push((info.key.as_str(), input_refs));
-                    }
-                    _ => {}
-                }
-            }
+            let transform_inputs = || {
+                nodes
+                    .iter()
+                    .map(|node| (node.key.as_str(), node.origin.triggers()))
+            };
 
             // Validate: check all transform input keys exist
-            for (output_key, input_keys) in &transform_inputs {
+            for (output_key, input_keys) in transform_inputs() {
                 for input_key in input_keys {
-                    if !all_keys.contains(input_key) {
+                    if !all_keys.contains(input_key.as_str()) {
                         return Err(crate::DbError::TransformInputNotFound {
                             output_key: output_key.to_string(),
                             input_key: input_key.to_string(),
@@ -268,10 +327,13 @@ impl DependencyGraph {
             }
 
             // Add transform edges: input → output
-            for (output_key, input_keys) in &transform_inputs {
+            for (output_key, input_keys) in transform_inputs() {
                 for input_key in input_keys {
-                    adjacency.entry(*input_key).or_default().push(*output_key);
-                    *in_degree.entry(*output_key).or_insert(0) += 1;
+                    adjacency
+                        .entry(input_key.as_str())
+                        .or_default()
+                        .push(output_key);
+                    *in_degree.entry(output_key).or_insert(0) += 1;
                 }
             }
 
@@ -373,6 +435,25 @@ impl DependencyGraph {
                     });
                 }
 
+                // One trigger edge per tap, then one edge per record it samples
+                for (index, sampled) in info.taps.iter().enumerate() {
+                    edges.push(GraphEdge {
+                        from: Some(info.key.clone()),
+                        to: None,
+                        edge_type: EdgeType::Tap { index },
+                    });
+                    for shared in sampled {
+                        edges.push(GraphEdge {
+                            from: Some(shared.clone()),
+                            to: None,
+                            edge_type: EdgeType::TapShared {
+                                record: info.key.clone(),
+                                index,
+                            },
+                        });
+                    }
+                }
+
                 // One edge per outbound link, named by its scheme
                 for address in &info.outbound_links {
                     let protocol = address.split_once("://").map_or("", |(scheme, _)| scheme);
@@ -382,15 +463,6 @@ impl DependencyGraph {
                         edge_type: EdgeType::LinkOut {
                             protocol: protocol.to_string(),
                         },
-                    });
-                }
-
-                // Add tap edges
-                for tap_idx in 0..info.tap_count {
-                    edges.push(GraphEdge {
-                        from: Some(info.key.clone()),
-                        to: None,
-                        edge_type: EdgeType::Tap { index: tap_idx },
                     });
                 }
             }
@@ -426,15 +498,12 @@ impl DependencyGraph {
             let Some(node) = by_key.get(key) else {
                 return Vec::new();
             };
-            let mut parents: Vec<&str> = match &node.origin {
-                RecordOrigin::Transform { input } => alloc::vec![input.as_str()],
-                RecordOrigin::TransformJoin { inputs } => {
-                    inputs.iter().map(String::as_str).collect()
-                }
-                _ => Vec::new(),
-            };
-            parents.extend(node.shared.iter().map(String::as_str));
-            parents
+            node.origin
+                .triggers()
+                .iter()
+                .chain(&node.shared)
+                .map(String::as_str)
+                .collect()
         };
         // The record itself and everything it derives from.
         let lineage = |key: &str| -> hashbrown::HashSet<String> {
@@ -451,21 +520,9 @@ impl DependencyGraph {
         let start_position = |key: &String| self.topo_order.iter().position(|t| t == key);
 
         let mut risks = Vec::new();
-        for node in &self.nodes {
-            let triggers: Vec<&String> = match &node.origin {
-                RecordOrigin::Transform { input } => alloc::vec![input],
-                RecordOrigin::TransformJoin { inputs } => inputs.iter().collect(),
-                _ => continue,
-            };
-            let reads: Vec<(&String, bool)> = triggers
-                .into_iter()
-                .map(|k| (k, false))
-                .chain(node.shared.iter().map(|k| (k, true)))
-                .collect();
-            // One read has nothing to disagree with; skip its ancestry walk,
-            // so a chain of single-input transforms stays linear.
+        let mut check = |record: &str, tap: Option<usize>, reads: Vec<(&String, bool)>| {
             if reads.len() < 2 {
-                continue;
+                return;
             }
             let lineages: Vec<_> = reads.iter().map(|(k, _)| lineage(k)).collect();
             for i in 0..reads.len() {
@@ -477,12 +534,31 @@ impl DependencyGraph {
                     }
                     common.sort_by_key(start_position);
                     risks.push(ReadSkewRisk {
-                        stage: node.key.clone(),
+                        record: record.to_string(),
+                        tap,
                         reads: (reads[i].0.clone(), reads[j].0.clone()),
                         common,
                         via_shared: reads[i].1 || reads[j].1,
                     });
                 }
+            }
+        };
+        for node in &self.nodes {
+            // The writer: its trigger inputs, then its `.shared()` reads.
+            let reads = node
+                .origin
+                .triggers()
+                .iter()
+                .map(|key| (key, false))
+                .chain(node.shared.iter().map(|key| (key, true)))
+                .collect();
+            check(&node.key, None, reads);
+            // Each tap: the record it observes, then its `.shared()` reads.
+            for (index, sampled) in node.taps.iter().enumerate() {
+                let reads = core::iter::once((&node.key, false))
+                    .chain(sampled.iter().map(|key| (key, true)))
+                    .collect();
+                check(&node.key, Some(index), reads);
             }
         }
         risks
@@ -520,12 +596,35 @@ mod tests {
             origin,
             buffer_type: "single_latest".to_string(),
             buffer_capacity: None,
-            tap_count: 0,
             has_outbound_link: false,
             outbound_links: Vec::new(),
             schema: None,
             shared: Vec::new(),
+            taps: Vec::new(),
         }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn taps_are_indexed_in_registration_order_and_counted_on_the_wire() {
+        let mut sample = node("sample", RecordOrigin::Source);
+        sample.shared.push("config".into());
+        sample.taps = vec![vec![], vec!["mode".into()]];
+        let value = serde_json::to_value(&sample).unwrap();
+        assert_eq!(value["origin"], "source");
+        assert_eq!(value["shared"], serde_json::json!(["config"]));
+        assert_eq!(value["taps"], serde_json::json!([[], ["mode"]]));
+        // AimX 4.0 peers read the count, not the list.
+        assert_eq!(value["tap_count"], 2);
+        let graph = DependencyGraph::build_and_validate(vec![
+            sample,
+            node("config", RecordOrigin::Source),
+            node("mode", RecordOrigin::Source),
+        ])
+        .unwrap();
+        assert!(graph.edges.iter().any(|e| e.from.as_deref() == Some("mode")
+            && e.to.is_none()
+            && matches!(&e.edge_type, EdgeType::TapShared { record, index: 1 } if record == "sample")));
     }
 
     /// Six sources and a passive record, one join, and three transforms, two
@@ -740,7 +839,8 @@ mod tests {
         assert_eq!(
             r,
             [ReadSkewRisk {
-                stage: "result".into(),
+                record: "result".into(),
+                tap: None,
                 reads: ("mode".into(), "cfg".into()),
                 common: vec!["phase".into()],
                 via_shared: true,

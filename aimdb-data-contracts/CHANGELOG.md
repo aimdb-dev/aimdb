@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Feature `shareable` (design 064): the `Shareable` contract, its `#[derive(Shareable)]`, and `ShareableExt::shared(key)` on transform and join builders. A stage reads the record's current value through a handle bound during `build()`, without being triggered by it. Only a key that declares a `Shareable` contract compiles.
+- Feature `shareable` (design 064): the `Shareable` contract, its `#[derive(Shareable)]`, and `ShareableExt::shared(key)` on transform and join builders, and on record registrars before `.source()` or `.tap()`. A stage reads the record's current value through a handle bound during `build()`, without being triggered by it. Only a key that declares a `Shareable` contract compiles.
 
 ### Breaking — taps receive a `Reader<T>`
 

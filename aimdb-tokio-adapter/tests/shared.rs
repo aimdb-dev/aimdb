@@ -417,3 +417,115 @@ async fn a_shared_record_must_have_a_buffer() {
         "{errors:?}"
     );
 }
+
+#[tokio::test]
+async fn source_and_tap_bind_their_own_shared_handles() {
+    let mut b = builder();
+    state_record(&mut b, MODE);
+    state_record(&mut b, OTHER);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    b.configure(TICK, |r| {
+        r.buffer(RING)
+            .shared(MODE)
+            .source(|_, out, mode| async move {
+                if mode.latest().unwrap().value == Mode::On {
+                    out.produce(7);
+                }
+            })
+            .shared(OTHER)
+            .tap(|_, mut events, other| async move {
+                let tick = events.recv().await.unwrap().value;
+                tx.send((tick, other.latest().unwrap().value)).unwrap();
+            });
+    });
+    let (db, runner) = b.build().await.unwrap();
+    let graph = db.inner().dependency_graph();
+    let node = graph.node("s.tick").unwrap();
+    assert_eq!(node.shared, ["s.mode"]);
+    assert_eq!(node.taps, [["s.other"]]);
+    let edges: Vec<_> = graph
+        .edges
+        .iter()
+        .filter(|e| matches!(e.edge_type, EdgeType::Shared) && e.to.as_deref() == Some("s.tick"))
+        .map(|e| e.from.as_deref())
+        .collect();
+    assert_eq!(edges, [Some("s.mode")]);
+    assert!(graph.edges.iter().any(|e| e.from.as_deref() == Some("s.other")
+        && e.to.is_none()
+        && matches!(&e.edge_type, EdgeType::TapShared { record, index: 0 } if record == "s.tick")));
+    db.producer(MODE).unwrap().produce(Mode::On);
+    db.producer(OTHER).unwrap().produce(Mode::Off);
+    tokio::spawn(runner.run());
+    assert_eq!(timeout(WAIT, rx).await.unwrap().unwrap(), (7, Mode::Off));
+}
+
+#[tokio::test]
+async fn skew_is_checked_within_each_callback() {
+    for separate_taps in [true, false] {
+        let mut b = builder();
+        state_record(&mut b, MODE);
+        b.configure(OTHER, |r| {
+            r.buffer(BufferCfg::SingleLatest)
+                .single_writer()
+                .transform(MODE, |t| t.map(|mode| Some(*mode)));
+        });
+        b.configure(TICK, |r| {
+            r.buffer(RING);
+            if separate_taps {
+                r.shared(MODE)
+                    .tap(|_, _, _| async {})
+                    .shared(OTHER)
+                    .tap(|_, _, _| async {});
+            } else {
+                r.shared(MODE).shared(OTHER).source(|_, _, (_, _)| async {});
+            }
+        });
+        let result = b.build().await;
+        if separate_taps {
+            result.unwrap();
+        } else {
+            assert!(messages(result).iter().any(|e| e.contains("read skew")));
+        }
+    }
+}
+
+/// The gate from #581: the source pauses on MODE and the tap on TICK sends
+/// only in the current MODE. The tap may see a tick produced under an older
+/// MODE, which is what a gate wants, so the risk is reported but `build()`
+/// succeeds.
+#[tokio::test]
+async fn a_tap_gating_on_its_records_state_builds_with_a_warning() {
+    let mut b = builder();
+    state_record(&mut b, MODE);
+    b.configure(TICK, |r| {
+        r.buffer(RING)
+            .shared(MODE)
+            .source(|_, _, _| async {})
+            .shared(MODE)
+            .tap(|_, _, _| async {});
+    });
+    let (db, _) = b.build().await.unwrap();
+    let risks = db.inner().dependency_graph().read_skew_risks();
+    assert_eq!(risks.len(), 1, "{risks:?}");
+    assert_eq!(
+        (risks[0].record.as_str(), risks[0].tap),
+        ("s.tick", Some(0))
+    );
+    assert!(risks[0]
+        .to_string()
+        .starts_with("tap 0 reads 's.tick' and 's.mode'"));
+}
+
+/// A tap can sample MODE without making the observed TICK derive from MODE.
+/// A downstream writer may therefore read both.
+#[tokio::test]
+async fn observer_inputs_do_not_become_writer_ancestors() {
+    let mut b = builder();
+    state_record(&mut b, MODE);
+    b.configure(TICK, |r| {
+        r.buffer(RING).shared(MODE).tap(|_, _, _| async {});
+    });
+    transform_reading_mode(&mut b);
+    let (db, _) = b.build().await.unwrap();
+    assert!(db.inner().dependency_graph().read_skew_risks().is_empty());
+}

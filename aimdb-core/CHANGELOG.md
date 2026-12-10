@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `.shared()` on sources and taps: `r.shared(KEY).source(…)` and `r.shared(KEY).tap(…)` pass the handles after the producer or reader (#581). Each callback is checked for read skew on its own; on a tap a finding is a warning, since a tap writes nothing and a gate wants the current state. A tap's reads show as `TapShared { record, index }` edges and do not count toward the record's ancestry.
+
 - `OnLag` and `TransformPipeline::on_lag(policy)` for single-input transforms (#565). `OnLag::Skip`, the default and the behavior so far, reports lag and goes on with the oldest value still held. `OnLag::Stop` reports a `LaggedStop` error and ends the transform on its first lag, for transforms deriving commands where a lost value is a lost command. Each transform's policy applies to its own reader only.
 - `WaitSet`, `Waited` and `Deadline` (design 064 §3.5): wait on several `Reader`s and one timeout at once. Inputs are handled in the order they were added and nothing is taken from inputs not chosen. An expired deadline wins over ready inputs, and `Waited::Closed` reports that every input closed with no deadline armed. Runtime-neutral, `no_std` + `alloc`.
 - `.shared()` reads (design 064 §2.2): a transform or join reads another record's current value through a `Shared<T>` handle bound during `build()`, without being triggered by it. The declaring verb is `ShareableExt::shared` in `aimdb-data-contracts`. `build()` fails unless the record read exists, holds that type, has a `SingleLatest` buffer and is `.single_writer()`. The dependency graph shows each read as a `Shared` edge, outside the start order.
@@ -16,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking — graph metadata
 
-- `GraphNode` gains `shared: Vec<String>` and `EdgeType` gains `Shared` (design 064). Code that builds a `GraphNode` or matches `EdgeType` exhaustively must add them.
+- `GraphNode` gains `shared: Vec<String>` and `taps: Vec<Vec<String>>` (each tap's `.shared()` reads, by tap index). The Rust field `tap_count` is replaced by `taps.len()`; the wire keeps `tap_count` beside `taps`, so AimX 4.0 peers still read it. `EdgeType` gains `Shared` and `TapShared`. `ReadSkewRisk.stage` becomes `record` plus `tap: Option<usize>`.
+- `AnyRecord` implementations: `transform_input_types()` returns `Vec<DeclaredRead>` (fields `key`, `type_id`, `type_name`) instead of tuples; `transform_shared()` becomes `writer_shared()`, the `.shared()` reads of the source or transform; and `tap_shared()` is new, returning each tap's `.shared()` reads by tap index.
 
 ### Fixed
 
