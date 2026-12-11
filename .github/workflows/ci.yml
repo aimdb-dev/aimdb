@@ -42,7 +42,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # macOS removed for now: hosted macOS runners were repeatedly not
+        # acquired within GitHub's queue limit, cancelling the job.
+        os: [windows-latest]
     steps:
     - uses: actions/checkout@v7
 
