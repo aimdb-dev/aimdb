@@ -544,15 +544,17 @@ Each matching route counts its own result and continues after a rejection.
 
 `InboundDispatch::stats(route.id)` returns a snapshot with `accepted`, the
 rejection counters, and upgrades grouped by source version. It also holds
-`last_accepted_ns`, when the link last accepted a value, and
 `last_rejection`: the most recent rejection's reason, time, the contract
 and version the value claimed, the accepted range, and its diagnostic (cut
 at 96 bytes). Times are nanoseconds on the instance clock. Counters belong
 to the registered link and survive dispatcher clones and reconnects. With
 `observability` enabled they also appear in each record's `inbound_routes`
-metrics in `record.list` and `record.get`, beside `now_ns`, the instance
-clock at the read: `now_ns - last_accepted_ns` is how long a sender has been
-quiet.
+metrics in `record.list` and `record.get`.
+
+Record metadata includes `latest_write_ns` when the buffer exposes a current
+value. This is the value's existing write stamp in nanoseconds since instance
+start. A write through any link or producer updates it. Empty buffers and
+`SpmcRing` streams have no current value and omit the field.
 
 Contract admission uses `with_admitting_deserializer(versions, callback)`:
 the callback returns `IngestValue::current(value)` or

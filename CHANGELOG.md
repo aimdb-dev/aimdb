@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added — inbound link diagnostics (#584)
 
-- Each inbound link keeps when it last accepted a value and its most recent rejection: the reason, when, the contract and version the value claimed, the accepted range and the diagnostic. Both appear in `record.list` metadata, under `aimdb record list` and in the MCP server's `list_records`.
+- Record listings expose the current value’s write timestamp and each inbound link’s most recent rejection, including its reason, time, claimed contract, accepted range and diagnostic.
 
 ### Added — serial boards from the CLI and MCP (#583)
 

@@ -263,7 +263,8 @@ Query: "What records are in the demo instance?"
 Result: Record names, types, buffer configs, producer/consumer counts, the
 declared schema (`schema_type`, `schema_version`) where the record has one, and
 per-link admission counters (`inbound_routes`) where it has inbound links,
-with each link's last accept and most recent rejection
+with each link's most recent rejection. A record with a current value also carries
+its write stamp in `latest_write_ns` (nanoseconds since instance start).
 ```
 
 ### 4. get_record

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `list_records`: each `inbound_routes` entry carries `last_accepted_ns`, `last_rejection` and `now_ns`, so an agent can explain a rejection counter and notice a sender that went quiet (#584).
+- `list_records` exposes the current value’s write stamp as `latest_write_ns` and the most recent rejection in each inbound link’s stats (#584).
 
 ### Changed
 

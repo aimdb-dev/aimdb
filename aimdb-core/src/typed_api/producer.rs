@@ -86,17 +86,11 @@ where
     /// }
     /// ```
     pub fn produce(&self, value: T) {
-        self.produce_stamped(value);
-    }
-
-    /// [`produce`](Self::produce), returning the value's write stamp; `None`
-    /// for a record without a buffer.
-    pub(crate) fn produce_stamped(&self, value: T) -> Option<crate::clock::Stamp> {
         #[cfg(feature = "observability")]
         if let Some(state) = &self.profiling {
             state.record_produce();
         }
-        self.write.push_stamped(value)
+        self.write.push(value);
     }
 
     /// Lets a write handle report that it rejected a value.

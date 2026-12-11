@@ -166,13 +166,6 @@ pub(crate) trait WriteHandle<T: Clone + Send + 'static>: Send + Sync {
     /// spin-locked.
     fn push(&self, value: T);
 
-    /// [`push`](Self::push), returning the stamp the value was written with;
-    /// `None` when nothing was written or the handle does not stamp.
-    fn push_stamped(&self, value: T) -> Option<crate::clock::Stamp> {
-        self.push(value);
-        None
-    }
-
     /// Default: delegate to `push` and return `Ok(())`. Overwriting buffers
     /// cannot fail, so the value is always accepted. Bounded / non-overwriting
     /// buffers override this to return `Full(value)` or `Closed(value)`.

@@ -27,7 +27,7 @@ use crate::record_id::{RecordId, RecordKey};
 ///
 /// A `record.list` reply enumerates records the server **registered**, not
 /// records that have carried a value — a server registering a fixed pool up
-/// front lists the whole pool. Only `produced_count` distinguishes them, and
+/// front lists the whole pool. Across all buffer types, `produced_count` distinguishes them, and
 /// it is `observability`-gated by design (liveness
 /// derives from buffer counters, which constrained targets compile away). So a
 /// server whose clients need that distinction must be built with
@@ -49,6 +49,11 @@ pub struct RecordMetadata {
 
     /// How the record gets its values (Source, Link, Transform, Passive)
     pub origin: RecordOrigin,
+
+    /// Instance-clock write stamp of the current value, in nanoseconds.
+    /// Absent for empty buffers and streams without a canonical latest value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_write_ns: Option<u64>,
 
     /// Buffer type: "spmc_ring", "single_latest", "mailbox", or "none"
     pub buffer_type: String,
@@ -190,6 +195,7 @@ impl RecordMetadata {
             name,
             type_id: format!("{:?}", type_id),
             origin,
+            latest_write_ns: None,
             buffer_type,
             buffer_capacity,
             producer_count,

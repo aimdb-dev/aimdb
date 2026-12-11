@@ -170,8 +170,7 @@ impl Router {
                 let m = TopicMatch::new(resource_id, &route.names, &spans, key);
                 match (route.ingest)(ctx, &m, payload) {
                     Ok(outcome) => {
-                        let at = outcome.stamp().unwrap_or_else(|| ctx.clock().now());
-                        route.stats.accept(outcome, at);
+                        route.stats.accept(outcome);
                         routed = true;
 
                         log_debug!("Routed message on '{}' to producer", resource_id);
@@ -391,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn a_route_keeps_its_last_accept_and_rejection_on_the_instance_clock() {
+    fn a_route_keeps_its_last_rejection_on_the_instance_clock() {
         use crate::executor::test_support::ManualClockRuntimeOps;
         use crate::{IngestError, IngestOutcome, Rejection};
         use core::time::Duration;
@@ -416,7 +415,6 @@ mod tests {
         router.route("unrouted", b"good", &ctx).unwrap();
 
         let stats = router.stats(0).unwrap();
-        assert_eq!(stats.last_accepted_ns, Some(100));
         let last = stats.last_rejection.unwrap();
         assert_eq!((last.reason.as_str(), last.at_ns), ("too_old", 150));
         assert_eq!(last.detail, "below minimum");

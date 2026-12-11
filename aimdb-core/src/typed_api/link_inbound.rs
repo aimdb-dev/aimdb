@@ -54,8 +54,8 @@ where
         Arc::new(
             move |ctx: &crate::RuntimeContext, m: &crate::TopicMatch<'_>, payload: &[u8]| {
                 let admitted = deser(ctx, m, payload)?;
-                let stamp = producer.produce_stamped(admitted.value);
-                Ok(admitted.outcome.with_stamp(stamp))
+                producer.produce(admitted.value);
+                Ok(admitted.outcome)
             },
         ) as crate::connector::IngestFn
     })

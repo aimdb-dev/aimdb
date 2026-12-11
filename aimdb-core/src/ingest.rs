@@ -200,32 +200,20 @@ impl core::error::Error for IngestError {}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IngestOutcome {
     upgraded_from: Option<u32>,
-    /// The produced value's write stamp, set by core's fused ingest: the
-    /// router keeps it as the link's last accept without reading the clock
-    /// again.
-    stamp: Option<Stamp>,
 }
 impl IngestOutcome {
     pub const fn current() -> Self {
         Self {
             upgraded_from: None,
-            stamp: None,
         }
     }
     pub const fn upgraded(from: u32) -> Self {
         Self {
             upgraded_from: Some(from),
-            stamp: None,
         }
     }
     pub const fn upgraded_from(self) -> Option<u32> {
         self.upgraded_from
-    }
-    pub(crate) const fn with_stamp(self, stamp: Option<Stamp>) -> Self {
-        Self { stamp, ..self }
-    }
-    pub(crate) const fn stamp(self) -> Option<Stamp> {
-        self.stamp
     }
 }
 
@@ -286,13 +274,6 @@ pub struct InboundRouteStats {
     pub upgraded: Vec<UpgradeCount>,
     /// Custom ingest callbacks that reported a version not declared at registration.
     pub untracked_upgrades: u64,
-    /// When the link last accepted a value, on the instance clock
-    /// (nanoseconds since the instance started); `None` before the first.
-    #[cfg_attr(
-        feature = "remote",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    pub last_accepted_ns: Option<u64>,
     /// The link's most recent rejection; `None` before the first.
     #[cfg_attr(
         feature = "remote",
@@ -351,13 +332,6 @@ pub const REJECTION_DETAIL_CAPACITY: usize = 96;
 pub struct InboundRouteMetrics {
     pub link: String,
     pub stats: InboundRouteStats,
-    /// The instance clock when `stats` was read: `now_ns - last_accepted_ns`
-    /// is how long the link has gone without accepting a value.
-    #[cfg_attr(
-        feature = "remote",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    pub now_ns: Option<u64>,
 }
 
 /// One always-on counter, on native atomics only: recording never takes a
@@ -430,7 +404,7 @@ impl<const N: usize> SeqSlot<N> {
         if seq & 1 == 1
             || self
                 .seq
-                .compare_exchange(seq, seq.wrapping_add(1), Relaxed, Relaxed)
+                .compare_exchange(seq, seq.wrapping_add(1), Acquire, Relaxed)
                 .is_err()
         {
             return;
@@ -466,44 +440,6 @@ impl<const N: usize> SeqSlot<N> {
             core::hint::spin_loop();
         }
         None
-    }
-}
-
-/// When a link last accepted a value: one store on the accept path.
-#[cfg(target_has_atomic = "64")]
-#[derive(Default)]
-struct LastStamp(core::sync::atomic::AtomicU64);
-
-#[cfg(target_has_atomic = "64")]
-impl LastStamp {
-    fn set(&self, at: Stamp) {
-        // `0` means "never".
-        self.0.store(at.as_nanos().saturating_add(1), Relaxed);
-    }
-    fn get(&self) -> Option<u64> {
-        self.0.load(Relaxed).checked_sub(1)
-    }
-}
-
-#[cfg(not(target_has_atomic = "64"))]
-type LastStamp = NarrowStamp;
-
-/// The [`LastStamp`] of targets without 64-bit atomics: two words in a
-/// [`SeqSlot`].
-#[cfg(any(test, not(target_has_atomic = "64")))]
-#[derive(Default)]
-struct NarrowStamp(SeqSlot<2>);
-
-#[cfg(any(test, not(target_has_atomic = "64")))]
-impl NarrowStamp {
-    fn set(&self, at: Stamp) {
-        let ns = at.as_nanos();
-        self.0.write(&[ns as u32, (ns >> 32) as u32]);
-    }
-    fn get(&self) -> Option<u64> {
-        self.0
-            .read()
-            .map(|[lo, hi]| u64::from(hi) << 32 | u64::from(lo))
     }
 }
 
@@ -613,8 +549,7 @@ fn decode_rejection(words: &[u32; REJECTION_WORDS]) -> LastRejection {
 /// may already count a message in `accepted` but not yet in its upgrade
 /// counter. Once dispatch is idle, a snapshot is exact.
 ///
-/// Besides the counters, a link keeps when it last accepted a value and its
-/// most recent rejection ([`LastRejection`]), both in fixed atomic words.
+/// The most recent rejection is kept in fixed atomic words.
 pub(crate) struct InboundStats {
     accepted: Counter,
     /// Indexed by [`rejection_index`].
@@ -622,7 +557,6 @@ pub(crate) struct InboundStats {
     untracked_upgrades: Counter,
     /// Sorted by source version, fixed at registration.
     upgraded: Box<[(u32, Counter)]>,
-    last_accepted: LastStamp,
     last_rejection: SeqSlot<REJECTION_WORDS>,
 }
 
@@ -666,7 +600,6 @@ impl InboundStats {
                 .into_iter()
                 .map(|from| (from, Counter::default()))
                 .collect(),
-            last_accepted: LastStamp::default(),
             last_rejection: SeqSlot::default(),
         }
     }
@@ -692,14 +625,11 @@ impl InboundStats {
                 })
                 .collect(),
             untracked_upgrades: self.untracked_upgrades.get(),
-            last_accepted_ns: self.last_accepted.get(),
             last_rejection: self.last_rejection.read().map(|w| decode_rejection(&w)),
         }
     }
-    /// Counts an accepted value, produced at `at` on the instance clock.
-    pub(crate) fn accept(&self, outcome: IngestOutcome, at: Stamp) {
+    pub(crate) fn accept(&self, outcome: IngestOutcome) {
         self.accepted.increment();
-        self.last_accepted.set(at);
         if let Some(from) = outcome.upgraded_from() {
             match self.upgraded.binary_search_by_key(&from, |(v, _)| *v) {
                 Ok(i) => self.upgraded[i].1.increment(),
@@ -778,9 +708,9 @@ mod tests {
     fn snapshot_copies_every_counter() {
         let stats = InboundStats::new(&[3, 1, 3]);
         let at = Stamp::from_nanos;
-        stats.accept(IngestOutcome::current(), at(10));
-        stats.accept(IngestOutcome::upgraded(1), at(20));
-        stats.accept(IngestOutcome::upgraded(2), at(30)); // not declared
+        stats.accept(IngestOutcome::current());
+        stats.accept(IngestOutcome::upgraded(1));
+        stats.accept(IngestOutcome::upgraded(2)); // not declared
         stats.reject(&IngestError::new(Rejection::TooNew, "newer"), at(40));
         stats.reject(&IngestError::from("bad"), at(50));
         let snapshot = stats.snapshot();
@@ -795,7 +725,6 @@ mod tests {
                     UpgradeCount { from: 3, count: 0 },
                 ],
                 untracked_upgrades: 1,
-                last_accepted_ns: Some(30),
                 last_rejection: Some(LastRejection {
                     reason: "decode_error".into(),
                     at_ns: 50,
@@ -811,14 +740,8 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_link_has_no_last_values() {
-        let snapshot = InboundStats::new(&[]).snapshot();
-        assert_eq!(snapshot.last_accepted_ns, None);
-        assert_eq!(snapshot.last_rejection, None);
-        // Stamp zero is a real time, not "never".
-        let stats = InboundStats::new(&[]);
-        stats.accept(IngestOutcome::current(), Stamp::from_nanos(0));
-        assert_eq!(stats.snapshot().last_accepted_ns, Some(0));
+    fn a_fresh_link_has_no_rejection() {
+        assert_eq!(InboundStats::new(&[]).snapshot().last_rejection, None);
     }
 
     #[test]
@@ -887,16 +810,6 @@ mod tests {
         for (i, reason) in REJECTIONS_BY_INDEX.iter().enumerate() {
             assert_eq!(rejection_index(*reason), i);
         }
-    }
-
-    #[test]
-    fn the_narrow_stamp_keeps_all_64_bits() {
-        let stamp = NarrowStamp::default();
-        assert_eq!(stamp.get(), None);
-        stamp.set(Stamp::from_nanos(0));
-        assert_eq!(stamp.get(), Some(0));
-        stamp.set(Stamp::from_nanos(0x1234_5678_9abc_def0));
-        assert_eq!(stamp.get(), Some(0x1234_5678_9abc_def0));
     }
 
     #[test]

@@ -44,6 +44,27 @@ impl DynBuffer<Stamped<u32>> for PeekBuffer {
     }
 }
 
+#[test]
+fn metadata_uses_the_current_values_write_stamp() {
+    let mut record = TypedRecord::<u32>::new();
+    let metadata = |record: &TypedRecord<u32>| {
+        record.collect_metadata(
+            core::any::TypeId::of::<u32>(),
+            crate::record_id::StringKey::new("test.stamp"),
+            crate::record_id::RecordId::new(0),
+        )
+    };
+    let empty = serde_json::to_value(metadata(&record)).unwrap();
+    assert!(empty.get("latest_write_ns").is_none());
+    record.buffer = Some(Arc::new(PeekBuffer(0)));
+    assert_eq!(metadata(&record).latest_write_ns, Some(0));
+    record.buffer = Some(Arc::new(PeekBuffer(17)));
+    assert_eq!(
+        metadata(&record).latest_write_ns,
+        Some(record.latest().unwrap().stamp().as_nanos())
+    );
+}
+
 struct TrackingCodec {
     tree_calls: Arc<AtomicUsize>,
     byte_calls: Arc<AtomicUsize>,

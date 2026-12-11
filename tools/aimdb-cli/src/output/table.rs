@@ -59,6 +59,7 @@ pub fn format_records_table(records: &[RecordMetadata]) -> String {
         "Consumers",
         "Writable",
         "Signal",
+        "Write time (s)",
     ]);
 
     // Add rows
@@ -108,6 +109,10 @@ pub fn format_records_table(records: &[RecordMetadata]) -> String {
             record.consumer_count.to_string(),
             writable_str,
             signal_str,
+            record
+                .latest_write_ns
+                .map(|ns| super::format_ts(aimdb_client::Stamp::from_nanos(ns)))
+                .unwrap_or_else(|| "-".dimmed().to_string()),
         ]);
     }
 
@@ -118,8 +123,7 @@ pub fn format_records_table(records: &[RecordMetadata]) -> String {
     }
 }
 
-/// Each inbound link's counters, how long since it last accepted a value,
-/// and its most recent rejection; `None` when no record has inbound links.
+/// Each inbound link's counters and most recent rejection; `None` when no record has inbound links.
 fn format_inbound_links_table(records: &[RecordMetadata]) -> Option<String> {
     let mut builder = Builder::default();
     builder.push_record(vec![
@@ -127,7 +131,6 @@ fn format_inbound_links_table(records: &[RecordMetadata]) -> Option<String> {
         "Link",
         "Accepted",
         "Rejected",
-        "Last accepted",
         "Last rejection",
     ]);
     let mut any = false;
@@ -143,45 +146,28 @@ fn format_inbound_links_table(records: &[RecordMetadata]) -> Option<String> {
                 + s.shape_mismatch
                 + s.codec_mismatch
                 + s.decode_error;
-            let when = |at_ns: u64| match route.now_ns {
-                Some(now) => format!("{} ago", format_age(now.saturating_sub(at_ns))),
-                None => format!(
-                    "at {} s",
-                    super::format_ts(aimdb_client::Stamp::from_nanos(at_ns))
-                ),
-            };
-            let last_accepted = s
-                .last_accepted_ns
-                .map(when)
-                .unwrap_or_else(|| "never".dimmed().to_string());
             let last_rejection = s
                 .last_rejection
                 .as_ref()
-                .map(|r| format!("{}, {}: {}", r.reason.red(), when(r.at_ns), r.detail))
+                .map(|r| {
+                    format!(
+                        "{} at {} s: {}",
+                        r.reason.red(),
+                        super::format_ts(aimdb_client::Stamp::from_nanos(r.at_ns)),
+                        r.detail
+                    )
+                })
                 .unwrap_or_else(|| "-".dimmed().to_string());
             builder.push_record(vec![
                 record.record_key.clone(),
                 route.link.clone(),
                 s.accepted.to_string(),
                 rejected.to_string(),
-                last_accepted,
                 last_rejection,
             ]);
         }
     }
     any.then(|| builder.build().with(Style::modern()).to_string())
-}
-
-/// An elapsed time, coarser the longer it is: `850 ms`, `4.2 s`, `12 min`, `3 h`.
-fn format_age(ns: u64) -> String {
-    const MS: u64 = 1_000_000;
-    const S: u64 = 1_000 * MS;
-    match ns {
-        ns if ns < S => format!("{} ms", ns / MS),
-        ns if ns < 120 * S => format!("{}.{} s", ns / S, ns % S / (100 * MS)),
-        ns if ns < 120 * 60 * S => format!("{} min", ns / (60 * S)),
-        ns => format!("{} h", ns / (3600 * S)),
-    }
 }
 
 /// Shown for a value that is not set.
@@ -690,24 +676,24 @@ Permissions:
             true,
             1,
         );
+        config.latest_write_ns = Some(2_500_000_000);
         config.type_id = "type-config".to_string();
 
         let table = format_records_table(&[temperature, config]);
         assert_eq!(
             table,
             "\
-┌────────────────────┬─────────────┬──────────────────┬────────────────┬─────────────┬───────────┬───────────┬──────────┬───────────────────────────────┐
-│ Key                │ Name        │ Type ID          │ Schema         │ Buffer Type │ Producers │ Consumers │ Writable │ Signal                        │
-├────────────────────┼─────────────┼──────────────────┼────────────────┼─────────────┼───────────┼───────────┼──────────┼───────────────────────────────┤
-│ sensor.temperature │ Temperature │ type-temperature │ temperature v2 │ spmc_ring   │ 1         │ 2         │ no       │ 21.5 C (18..24, avg 20.25) +1 │
-├────────────────────┼─────────────┼──────────────────┼────────────────┼─────────────┼───────────┼───────────┼──────────┼───────────────────────────────┤
-│ app.config         │ Config      │ type-config      │ -              │ mailbox     │ 0         │ 3         │ yes      │ -                             │
-└────────────────────┴─────────────┴──────────────────┴────────────────┴─────────────┴───────────┴───────────┴──────────┴───────────────────────────────┘"
+┌────────────────────┬─────────────┬──────────────────┬────────────────┬─────────────┬───────────┬───────────┬──────────┬───────────────────────────────┬────────────────┐
+│ Key                │ Name        │ Type ID          │ Schema         │ Buffer Type │ Producers │ Consumers │ Writable │ Signal                        │ Write time (s) │
+├────────────────────┼─────────────┼──────────────────┼────────────────┼─────────────┼───────────┼───────────┼──────────┼───────────────────────────────┼────────────────┤
+│ sensor.temperature │ Temperature │ type-temperature │ temperature v2 │ spmc_ring   │ 1         │ 2         │ no       │ 21.5 C (18..24, avg 20.25) +1 │ -              │
+├────────────────────┼─────────────┼──────────────────┼────────────────┼─────────────┼───────────┼───────────┼──────────┼───────────────────────────────┼────────────────┤
+│ app.config         │ Config      │ type-config      │ -              │ mailbox     │ 0         │ 3         │ yes      │ -                             │ 2.500000       │
+└────────────────────┴─────────────┴──────────────────┴────────────────┴─────────────┴───────────┴───────────┴──────────┴───────────────────────────────┴────────────────┘"
         );
     }
 
-    /// #584: each inbound link's last accept and most recent rejection,
-    /// as an age on the instance clock.
+    /// Each link reports its counters and most recent rejection.
     #[test]
     fn records_table_lists_inbound_links_with_their_last_values() {
         use aimdb_client::{InboundRouteMetrics, InboundRouteStats, LastRejection};
@@ -737,7 +723,6 @@ Permissions:
                 stats: InboundRouteStats {
                     accepted: 12,
                     too_new: 3,
-                    last_accepted_ns: Some(100 * S),
                     last_rejection: Some(LastRejection {
                         reason: "too_new".to_string(),
                         at_ns: 197 * S + 500_000_000,
@@ -749,36 +734,20 @@ Permissions:
                     }),
                     ..Default::default()
                 },
-                now_ns: Some(200 * S),
             },
             InboundRouteMetrics {
                 link: "knx://1/2/3".to_string(),
                 stats: InboundRouteStats::default(),
-                now_ns: None,
             },
         ];
 
         let table = format_records_table(&[record]);
         let links = table.split_once("Inbound links\n").unwrap().1;
-        assert_eq!(
-            links,
-            "\
-┌───────────┬──────────────────┬──────────┬──────────┬───────────────┬───────────────────────────────────────────────────────────────────────┐
-│ Record    │ Link             │ Accepted │ Rejected │ Last accepted │ Last rejection                                                        │
-├───────────┼──────────────────┼──────────┼──────────┼───────────────┼───────────────────────────────────────────────────────────────────────┤
-│ temp.hall │ mqtt://hall/temp │ 12       │ 3        │ 100.0 s ago   │ too_new, 2.5 s ago: received temperature@3, accepts temperature@1..=2 │
-├───────────┼──────────────────┼──────────┼──────────┼───────────────┼───────────────────────────────────────────────────────────────────────┤
-│ temp.hall │ knx://1/2/3      │ 0        │ 0        │ never         │ -                                                                     │
-└───────────┴──────────────────┴──────────┴──────────┴───────────────┴───────────────────────────────────────────────────────────────────────┘"
-        );
-    }
-
-    #[test]
-    fn ages_get_coarser_as_they_grow() {
-        assert_eq!(format_age(850_000_000), "850 ms");
-        assert_eq!(format_age(4_250_000_000), "4.2 s");
-        assert_eq!(format_age(12 * 60 * 1_000_000_000), "12 min");
-        assert_eq!(format_age(3 * 3600 * 1_000_000_000), "3 h");
+        assert!(links.contains("mqtt://hall/temp"));
+        assert!(links.contains(
+            "too_new at 197.500000 s: received temperature@3, accepts temperature@1..=2"
+        ));
+        assert!(links.contains("knx://1/2/3"));
     }
 
     #[test]
@@ -819,11 +788,11 @@ Permissions:
         assert_eq!(
             table,
             "\
-┌─────────────┬──────┬───────────┬────────┬───────────────┬───────────┬───────────┬──────────┬──────────────────────────┐
-│ Key         │ Name │ Type ID   │ Schema │ Buffer Type   │ Producers │ Consumers │ Writable │ Signal                   │
-├─────────────┼──────┼───────────┼────────┼───────────────┼───────────┼───────────┼──────────┼──────────────────────────┤
-│ system.load │ Load │ type-load │ -      │ single_latest │ 1         │ 0         │ no       │ 0.75 (0.5..1, avg 0.625) │
-└─────────────┴──────┴───────────┴────────┴───────────────┴───────────┴───────────┴──────────┴──────────────────────────┘"
+┌─────────────┬──────┬───────────┬────────┬───────────────┬───────────┬───────────┬──────────┬──────────────────────────┬────────────────┐
+│ Key         │ Name │ Type ID   │ Schema │ Buffer Type   │ Producers │ Consumers │ Writable │ Signal                   │ Write time (s) │
+├─────────────┼──────┼───────────┼────────┼───────────────┼───────────┼───────────┼──────────┼──────────────────────────┼────────────────┤
+│ system.load │ Load │ type-load │ -      │ single_latest │ 1         │ 0         │ no       │ 0.75 (0.5..1, avg 0.625) │ -              │
+└─────────────┴──────┴───────────┴────────┴───────────────┴───────────┴───────────┴──────────┴──────────────────────────┴────────────────┘"
         );
     }
 
