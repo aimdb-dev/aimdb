@@ -326,8 +326,9 @@ impl AimxSession {
     /// ([`try_latest_as_json_bytes`](crate::AimDb::try_latest_as_json_bytes)):
     /// it returns at once and never touches this connection's drain cursor.
     ///
-    /// - `NotFound`: no such record, or a record with a snapshot (`SingleLatest`,
-    ///   `Mailbox`) that holds no value yet.
+    /// - `NotFound`: no such record.
+    /// - `NoValue`: the record exists, but its snapshot (`SingleLatest`,
+    ///   `Mailbox`) holds no value yet.
     /// - `Unsupported`: an [`SpmcRing`](crate::buffer::BufferCfg::SpmcRing). A
     ///   ring is a stream with no snapshot; read it with `record.drain`
     ///   (unread events) or `record.subscribe` (future events). An application
@@ -336,7 +337,7 @@ impl AimxSession {
     ///
     /// The ring check reads the declared [`BufferCfg`](crate::buffer::BufferCfg):
     /// a ring registered with `buffer_raw()` and no `buffer_cfg()` reports
-    /// `NotFound`, because core cannot tell it is a ring.
+    /// `NoValue`, because core cannot tell it is a ring.
     fn record_get(&self, name: &str) -> Result<Payload, RpcError> {
         if let Some(sample) = self.db.try_latest_as_json_bytes(name) {
             return Ok(super::value_reply(&sample.value, sample.stamp()));
@@ -351,7 +352,7 @@ impl AimxSession {
         if record.buffer_info().0 == ring {
             Err(RpcError::Unsupported)
         } else {
-            Err(RpcError::NotFound)
+            Err(RpcError::NoValue)
         }
     }
 

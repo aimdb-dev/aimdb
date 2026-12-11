@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The bridge's error text covers `no_value`: `record.get` on a record with no value yet (#596).
+
 ### Changed (breaking, wire)
 
 - A `record.set` value the record's type rejects now reports

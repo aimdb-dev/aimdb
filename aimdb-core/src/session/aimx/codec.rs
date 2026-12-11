@@ -148,6 +148,7 @@ fn err_code(e: &RpcError) -> &'static str {
     match e {
         RpcError::NotFound => "not_found",
         RpcError::Unsupported => "unsupported",
+        RpcError::NoValue => "no_value",
         RpcError::Denied => "denied",
         RpcError::InvalidValue => "invalid_value",
         RpcError::Internal => "internal",
@@ -161,6 +162,7 @@ fn code_err(s: &str) -> RpcError {
     match s {
         "not_found" => RpcError::NotFound,
         "unsupported" => RpcError::Unsupported,
+        "no_value" => RpcError::NoValue,
         "denied" => RpcError::Denied,
         "invalid_value" => RpcError::InvalidValue,
         "version_mismatch" => RpcError::VersionMismatch,
@@ -520,6 +522,7 @@ mod tests {
         for err in [
             RpcError::NotFound,
             RpcError::Unsupported,
+            RpcError::NoValue,
             RpcError::Denied,
             RpcError::InvalidValue,
             RpcError::Internal,

@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `aimdb record get` on a record nothing has written yet says "record `NAME` exists but has no value yet" (`no_value`), not "method or record not found" (#596).
 - **`aimdb watch <record>` starts with the record's current value as a
   snapshot (#438),** followed by the `📸 snapshot complete` line. The value
   arrived before too, as a plain first event; it still counts toward

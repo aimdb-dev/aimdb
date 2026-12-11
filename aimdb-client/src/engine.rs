@@ -327,7 +327,10 @@ impl AimxConnection {
     /// `Mailbox`). It returns at once and never moves this connection's drain
     /// cursor. Server errors:
     ///
-    /// - `not_found`: no such record, or no value yet.
+    /// - `not_found`: no such record. A server older than `no_value` also
+    ///   sends it for a record with no value yet.
+    /// - `no_value`: the record exists but holds no value yet (nothing has
+    ///   written it).
     /// - `unsupported`: the record is a ring (`SpmcRing`), which has no current
     ///   value. Use [`drain_record`](Self::drain_record) for unread events or
     ///   [`subscribe`](Self::subscribe) for new ones.
@@ -337,7 +340,17 @@ impl AimxConnection {
     pub async fn get_record(&self, name: &str) -> ClientResult<Stamped<serde_json::Value>> {
         let reply = self
             .call("record.get", to_payload(&json!({ "name": name }))?)
-            .await?;
+            .await
+            .map_err(|e| match e {
+                ClientError::ServerError { code, .. } if code == "no_value" => {
+                    ClientError::server_error(
+                        "no_value",
+                        format!("record `{name}` exists but has no value yet"),
+                        None,
+                    )
+                }
+                e => e,
+            })?;
         crate::wire::decode_get(&reply)
     }
 
@@ -681,6 +694,9 @@ fn rpc_err(e: RpcError) -> ClientError {
              use drain_record for unread events or subscribe for new ones)",
             None,
         ),
+        RpcError::NoValue => {
+            ClientError::server_error("no_value", "the record exists but has no value yet", None)
+        }
         // `Internal` today, plus any future non-exhaustive variant.
         _ => ClientError::server_error("internal", "engine/transport failure", None),
     }
