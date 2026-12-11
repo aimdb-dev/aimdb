@@ -2,10 +2,18 @@
   <img src="assets/aimdb-logo.svg" alt="AimDB" width="340">
 </p>
 
-<p align="center"><strong>Evolve your data contracts without updating every device at once.</strong></p>
+<p align="center"><strong>Distributed by design. Data-driven by default.</strong></p>
 
 <p align="center">
-AimDB is a Rust data ingestion layer for distributed systems. Share typed contracts from microcontroller to cloud, upgrade older payloads at the hub, and inspect every node with one CLI.
+AimDB is an embedded, in-memory database for distributed systems, from microcontrollers to the cloud.
+</p>
+
+<p align="center">
+Define typed records, react to changes, and evolve data contracts without updating your entire fleet at once.
+</p>
+
+<p align="center">
+  Rust · <code>no_std</code> · Tokio · Embassy · WebAssembly
 </p>
 
 <p align="center">
@@ -19,7 +27,8 @@ AimDB is a Rust data ingestion layer for distributed systems. Share typed contra
 
 <p align="center">
   <a href="https://aimdb.dev/demo">Live demo</a> ·
-  <a href="#quick-start">Get started</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/aimdb-usage-guide.md">Documentation</a> ·
   <a href="#use-it-from-your-language">Python, C++, TypeScript</a> ·
   <a href="https://github.com/aimdb-dev/aimdb/discussions">Discussions</a>
 </p>
@@ -36,9 +45,11 @@ AimDB is a Rust data ingestion layer for distributed systems. Share typed contra
 
 ## Where AimDB fits
 
-If you already use MQTT, keep your broker. MQTT carries the messages. AimDB runs inside your application, where it turns incoming payloads into typed records that tasks can read, transform and publish.
+AimDB runs inside your application. Each node keeps its own records in memory. A record can hold the latest sensor reading or buffer a stream of readings for tasks to process.
 
-Records live in memory by default. For history across restarts, opt into [SQLite persistence](aimdb-persistence) with `.persist()`.
+For data ingestion over MQTT, keep your broker. AimDB maps incoming messages to typed records so your tasks can react to updates, transform values and publish results.
+
+For history across restarts, opt into [SQLite persistence](aimdb-persistence) with `.persist()`.
 
 AimDB is especially useful when devices and services update on different schedules. If you only forward opaque messages between endpoints, an MQTT client may be enough.
 
