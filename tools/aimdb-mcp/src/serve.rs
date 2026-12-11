@@ -114,6 +114,18 @@ async fn run_server(server: &McpServer, transport: &mut impl RequestTransport) {
 }
 
 /// Process a single JSON-RPC request
+async fn write_error_response(
+    transport: &mut impl RequestTransport,
+    id: Value,
+    code: i32,
+    message: String,
+) {
+    let error_response = JsonRpcErrorResponse::new(id, JsonRpcError::new(code, message, None));
+    if let Ok(response_line) = serde_json::to_string(&error_response) {
+        let _ = transport.write_line(&response_line).await;
+    }
+}
+
 async fn process_request(
     server: &McpServer,
     transport: &mut impl RequestTransport,
@@ -160,13 +172,17 @@ async fn process_request(
             {
                 Ok(params) => match server.handle_initialize(params).await {
                     Ok(result) => match serde_json::to_value(result) {
-                        Ok(v) => {
-                            report(McpEvent::Initialized);
-                            Some(v)
-                        }
+                        Ok(v) => Some(v),
                         Err(e) => {
                             report(McpEvent::InitializeResultEncodeFailed { error: &e });
-                            None
+                            write_error_response(
+                                transport,
+                                request_id.clone(),
+                                -32603,
+                                format!("Failed to encode response: {e}"),
+                            )
+                            .await;
+                            return Ok(());
                         }
                     },
                     Err(e) => {
@@ -201,7 +217,14 @@ async fn process_request(
                     Ok(v) => Some(v),
                     Err(e) => {
                         report(McpEvent::ToolsListEncodeFailed { error: &e });
-                        None
+                        write_error_response(
+                            transport,
+                            request_id.clone(),
+                            -32603,
+                            format!("Failed to encode response: {e}"),
+                        )
+                        .await;
+                        return Ok(());
                     }
                 },
                 Err(e) => {
@@ -225,7 +248,14 @@ async fn process_request(
                         Ok(v) => Some(v),
                         Err(e) => {
                             report(McpEvent::ToolCallEncodeFailed { error: &e });
-                            None
+                            write_error_response(
+                                transport,
+                                request_id.clone(),
+                                -32603,
+                                format!("Failed to encode response: {e}"),
+                            )
+                            .await;
+                            return Ok(());
                         }
                     },
                     Err(e) => {
@@ -260,7 +290,14 @@ async fn process_request(
                     Ok(v) => Some(v),
                     Err(e) => {
                         report(McpEvent::ResourcesListEncodeFailed { error: &e });
-                        None
+                        write_error_response(
+                            transport,
+                            request_id.clone(),
+                            -32603,
+                            format!("Failed to encode response: {e}"),
+                        )
+                        .await;
+                        return Ok(());
                     }
                 },
                 Err(e) => {
@@ -286,7 +323,14 @@ async fn process_request(
                         Ok(v) => Some(v),
                         Err(e) => {
                             report(McpEvent::ResourceReadEncodeFailed { error: &e });
-                            None
+                            write_error_response(
+                                transport,
+                                request_id.clone(),
+                                -32603,
+                                format!("Failed to encode response: {e}"),
+                            )
+                            .await;
+                            return Ok(());
                         }
                     },
                     Err(e) => {
@@ -351,7 +395,14 @@ async fn process_request(
                     Ok(v) => Some(v),
                     Err(e) => {
                         report(McpEvent::PromptsListEncodeFailed { error: &e });
-                        None
+                        write_error_response(
+                            transport,
+                            request_id.clone(),
+                            -32603,
+                            format!("Failed to encode response: {e}"),
+                        )
+                        .await;
+                        return Ok(());
                     }
                 },
                 Err(e) => {
@@ -376,7 +427,14 @@ async fn process_request(
                         Ok(v) => Some(v),
                         Err(e) => {
                             report(McpEvent::PromptGetEncodeFailed { error: &e });
-                            None
+                            write_error_response(
+                                transport,
+                                request_id.clone(),
+                                -32603,
+                                format!("Failed to encode response: {e}"),
+                            )
+                            .await;
+                            return Ok(());
                         }
                     },
                     Err(e) => {
@@ -419,16 +477,26 @@ async fn process_request(
 
     // Send response if we have a result
     if let Some(result) = response_value {
-        let response = JsonRpcResponse::new(request_id, result);
+        let response = JsonRpcResponse::new(request_id.clone(), result);
         match serde_json::to_string(&response) {
             Ok(response_line) => {
                 if let Err(e) = transport.write_line(&response_line).await {
                     report(McpEvent::ResponseWriteFailed { error: &e });
                     return Err(e.into());
                 }
+                if method == "initialize" {
+                    report(McpEvent::Initialized);
+                }
             }
             Err(e) => {
                 report(McpEvent::ResponseEncodeFailed { error: &e });
+                write_error_response(
+                    transport,
+                    request_id,
+                    -32603,
+                    format!("Failed to encode response: {e}"),
+                )
+                .await;
             }
         }
     }
@@ -539,6 +607,71 @@ mod event_tests {
         assert_eq!(io.output[0]["id"], 1);
         assert_eq!(io.output[0]["jsonrpc"], "2.0");
         assert!(io.output[0]["result"].is_object());
+    }
+
+    #[tokio::test]
+    async fn initialized_is_reported_only_after_a_successful_write() {
+        fn init_observer() -> (
+            crate::events::capture::Observer,
+            Arc<Mutex<Vec<&'static str>>>,
+        ) {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let seen2 = seen.clone();
+            let observer: crate::events::capture::Observer =
+                Arc::new(move |event: &McpEvent<'_>| {
+                    seen2.lock().unwrap().push(match event {
+                        McpEvent::InitializeStarted => "started",
+                        McpEvent::Initialized => "initialized",
+                        McpEvent::ResponseWriteFailed { .. } => "write",
+                        other => panic!("unexpected {other:?}"),
+                    });
+                });
+            (observer, seen)
+        }
+        let request = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#.to_string();
+        let server = McpServer::new();
+
+        let mut io = FakeTransport::default();
+        let (observer, seen) = init_observer();
+        crate::events::capture::future(
+            observer,
+            process_request(&server, &mut io, request.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(*seen.lock().unwrap(), ["started", "initialized"]);
+        assert_eq!(io.output.len(), 1);
+
+        // When the write itself fails, the handshake never finished, so
+        // Initialized must not be reported.
+        let mut io = FakeTransport {
+            fail_write: true,
+            ..Default::default()
+        };
+        let (observer, seen) = init_observer();
+        let _ =
+            crate::events::capture::future(observer, process_request(&server, &mut io, request))
+                .await;
+        assert_eq!(*seen.lock().unwrap(), ["started", "write"]);
+    }
+
+    #[tokio::test]
+    async fn error_response_helper_writes_a_json_rpc_error() {
+        let mut io = FakeTransport::default();
+        write_error_response(
+            &mut io,
+            serde_json::json!(7),
+            -32603,
+            "Failed to encode response: boom".into(),
+        )
+        .await;
+        assert_eq!(io.output.len(), 1);
+        assert_eq!(io.output[0]["id"], 7);
+        assert_eq!(io.output[0]["error"]["code"], -32603);
+        assert_eq!(
+            io.output[0]["error"]["message"],
+            "Failed to encode response: boom"
+        );
     }
 
     #[tokio::test]
