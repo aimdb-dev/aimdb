@@ -58,6 +58,12 @@ pub struct ClientConfig {
     /// Upper bound (ms) for the reconnect backoff. Defaults to
     /// [`reconnect_delay`](Self::reconnect_delay) (a fixed delay).
     pub max_reconnect_delay: u64,
+    /// Randomize each redial delay with full jitter (see
+    /// [`backoff`](crate::backoff)), drawing from the runtime's
+    /// [`random_u32`](crate::RuntimeOps::random_u32), so clients that lost the
+    /// same server don't redial in lockstep. `false` sleeps the exact
+    /// exponential delay, for deterministic timing. Defaults to `true`.
+    pub reconnect_jitter: bool,
     /// Maximum redial attempts before giving up. `0` = unlimited (default).
     pub max_reconnect_attempts: usize,
     /// Send a keepalive `Ping` after this many ms of an idle connection; any
@@ -91,6 +97,7 @@ impl Default for ClientConfig {
             reconnect: true,
             reconnect_delay: 200,
             max_reconnect_delay: 200,
+            reconnect_jitter: true,
             max_reconnect_attempts: 0,
             keepalive_interval: None,
             max_offline_queue: 256,
@@ -104,13 +111,18 @@ impl Default for ClientConfig {
 /// call or subscription.
 const HELLO_ID: u64 = 0;
 
-/// Exponential backoff (ms) for the `attempt`-th redial (1-based), capped at
-/// [`ClientConfig::max_reconnect_delay`].
-fn backoff_delay(config: &ClientConfig, attempt: usize) -> u64 {
-    let base = config.reconnect_delay;
-    let cap = config.max_reconnect_delay.max(base);
-    let shift = attempt.saturating_sub(1).min(16) as u32;
-    base.saturating_mul(1u64 << shift).min(cap)
+/// Backoff (ms) for the `attempt`-th redial (1-based): exponential from
+/// [`ClientConfig::reconnect_delay`], capped at
+/// [`ClientConfig::max_reconnect_delay`], full-jittered with `random` unless
+/// [`ClientConfig::reconnect_jitter`] is off.
+fn backoff_delay(config: &ClientConfig, attempt: usize, random: u32) -> u64 {
+    let policy = crate::backoff::Backoff {
+        base_ms: config.reconnect_delay,
+        max_ms: config.max_reconnect_delay,
+        jitter: config.reconnect_jitter,
+    };
+    let attempt = u32::try_from(attempt).unwrap_or(u32::MAX);
+    crate::backoff::delay_ms(attempt, random, &policy)
 }
 
 /// A cheap-clone handle to a running [`run_client`] engine — the caller-facing
@@ -584,10 +596,9 @@ async fn reconnect_after(
         });
         return false;
     }
+    let delay = backoff_delay(config, *attempt, ctx.ops().random_u32());
     ctx.time()
-        .sleep(core::time::Duration::from_millis(backoff_delay(
-            config, *attempt,
-        )))
+        .sleep(core::time::Duration::from_millis(delay))
         .await;
     true
 }

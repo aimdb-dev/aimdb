@@ -159,6 +159,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** the session client engine jitters its reconnect backoff (#602). `ClientConfig` gains `reconnect_jitter` (default `true`): each redial waits a delay drawn uniformly from `[0, d)`, where `d` is the exponential delay from `reconnect_delay` capped at `max_reconnect_delay`, with the random value from `RuntimeOps::random_u32`. Set it to `false` for the exact delays of before. `ClientConfig` literals must add the field, or use `..ClientConfig::default()`.
 - **A refused fire-and-forget write is logged.** The session server discarded
   the error of a `write` it could not apply (no permission, unknown record, a
   value that does not decode), so the writer had no way to learn of it. It now

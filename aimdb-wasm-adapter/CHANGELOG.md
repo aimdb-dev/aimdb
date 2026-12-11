@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The `WsBridge` reconnect ladder (500 ms doubling to 8 s) is now full-jittered through the core engine's `reconnect_jitter` (#602). The WASM adapter keeps `RuntimeOps::random_u32`'s default, weak entropy.
+
 ### Changed (breaking, wire)
 
 - A `record.set` value the record's type rejects now reports
