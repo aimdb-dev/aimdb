@@ -371,14 +371,12 @@ async fn a_held_port_is_reported_and_not_reopened() {
     let pool = aimdb_mcp::connection::ConnectionPool::new();
     pool.get_client(&endpoint).await.expect("connect");
 
-    // `discover_instances` reports a held port from its session.
+    // `discover_instances` reports the canonical endpoint without the default baud.
     let (held_as, welcome) = pool.live_serial(&path).await.expect("held");
-    assert_eq!(held_as, endpoint);
+    assert_eq!(held_as, format!("serial://{path}"));
     assert!(welcome.permissions.iter().any(|p| p == "read"));
     // The default baud left out is the same port, the same session.
-    pool.get_client(&format!("serial://{path}"))
-        .await
-        .expect("same client");
+    pool.get_client(&held_as).await.expect("same client");
     assert_eq!(hellos.load(SeqCst), 1, "one connect, one hello");
 
     // Ports open exclusively: a second opener gets the reason.

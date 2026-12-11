@@ -55,7 +55,7 @@ jobs:
       run: cargo build --package aimdb-cli --package aimdb-mcp
 
     - name: Test serial port listing and saved targets
-      run: cargo test --package aimdb-client --lib -- serial:: targets::
+      run: 'cargo test --package aimdb-client --lib -- serial:: targets::'
 
     - name: List serial ports
       run: cargo run --package aimdb-cli -- serial list --all
