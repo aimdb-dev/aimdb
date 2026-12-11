@@ -166,6 +166,21 @@ impl RuntimeOps for TokioAdapter {
     fn new_clock(&self) -> std::sync::Arc<dyn InstanceClock> {
         std::sync::Arc::new(TokioClock::new())
     }
+
+    /// Randomness seeded by the operating system, without a dependency: std's
+    /// `RandomState` keys its SipHash from the OS on first use per thread, so
+    /// hashing a process-wide counter with a fresh `RandomState` gives values
+    /// that differ between processes and hosts. Good enough for reconnect
+    /// jitter; not for cryptography.
+    fn random_u32(&self) -> u32 {
+        use std::hash::{BuildHasher, Hasher};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
+        let h = hasher.finish();
+        (h ^ (h >> 32)) as u32
+    }
 }
 
 #[cfg(all(test, feature = "tokio-runtime"))]
@@ -179,6 +194,20 @@ mod runtime_ops_tests {
         // `Arc<dyn RuntimeOps>` must be constructible from the adapter.
         let ops: Arc<dyn RuntimeOps> = Arc::new(TokioAdapter);
         aimdb_core::executor::test_support::assert_runtime_ops_contract(ops.as_ref()).await;
+    }
+
+    /// OS-seeded draws: no repeats in a small sample, and every bit set
+    /// about half the time.
+    #[test]
+    fn random_u32_is_spread() {
+        let ops = TokioAdapter;
+        let draws: Vec<u32> = (0..4_096).map(|_| ops.random_u32()).collect();
+        let unique: std::collections::HashSet<_> = draws.iter().collect();
+        assert!(unique.len() >= 4_090, "{} unique of 4096", unique.len());
+        for bit in 0..32 {
+            let ones = draws.iter().filter(|d| *d >> bit & 1 == 1).count();
+            assert!((1_700..=2_400).contains(&ones), "bit {bit}: {ones} ones");
+        }
     }
 
     #[tokio::test]
