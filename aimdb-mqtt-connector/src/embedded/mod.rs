@@ -126,6 +126,7 @@ where
                 opts,
                 write_buffer,
                 clock: db.runtime_ctx().clock().clone(),
+                runtime: db.runtime_ops(),
             },
         ))
     })
@@ -187,6 +188,7 @@ where
                 opts,
                 write_buffer: backend.write_buffer,
                 clock: db.runtime_ctx().clock().clone(),
+                runtime: db.runtime_ops(),
             },
         )
     })

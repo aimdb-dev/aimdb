@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The embedded client's reconnect backoff goes through `aimdb_core::backoff` and is full-jittered (#602). The crate-internal session settings gain `reconnection_delay_max` (default 2 s, the same as `reconnection_delay`, so the delay does not grow yet) and `reconnection_jitter` (default `true`): consecutive failures double the delay up to the cap, a successful dial (plain) or TLS handshake starts over, and each delay is drawn from `[0, d)` with the runtime's `random_u32()`. The native (`rumqttc`) backend is unchanged.
+
 ### Removed (breaking)
 
 - **The deprecated `tokio-runtime` feature alias (#458).** Enable `std`

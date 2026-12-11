@@ -50,8 +50,19 @@ pub struct Settings {
     /// One and a half keep-alives, mirroring the rule MQTT gives the *broker*
     /// for disconnecting a silent client, so the two sides give up together.
     pub connection_event_max_interval: Duration,
-    /// Wait between a failed session and the next dial.
+    /// Wait before the first redial after a failed dial or session.
+    /// Consecutive failures double it, up to
+    /// [`reconnection_delay_max`](Self::reconnection_delay_max); a successful
+    /// dial starts over. See [`aimdb_core::backoff`].
     pub reconnection_delay: Duration,
+    /// Upper bound for the reconnect backoff. A value at or below
+    /// [`reconnection_delay`](Self::reconnection_delay) keeps the delay fixed.
+    pub reconnection_delay_max: Duration,
+    /// Draw each reconnect delay uniformly from `[0, d)` (full jitter), from
+    /// the runtime's [`random_u32`](aimdb_core::RuntimeOps::random_u32), so
+    /// devices that lost the same broker don't redial it in lockstep. `false`
+    /// waits exactly `d`.
+    pub reconnection_jitter: bool,
     /// Maximum round-trip wait for a packet that expects one — CONNACK, SUBACK,
     /// or the PUBACK of a QoS 1 publish. A whole keep-alive, which puts it
     /// between the ping interval and the liveness window: a ping is never
@@ -74,8 +85,24 @@ impl Settings {
             // Backoff between dials, not a cadence: nothing about the
             // keep-alive says how long to wait before trying again.
             reconnection_delay: Duration::from_millis(2_000),
+            reconnection_delay_max: Duration::from_millis(2_000),
+            reconnection_jitter: true,
             response_timeout: keep_alive,
         }
+    }
+}
+
+impl Settings {
+    /// Delay before the next redial, after `failures` consecutive failures
+    /// (1-based), with `random` from the runtime.
+    pub(crate) fn reconnect_delay(&self, failures: u32, random: u32) -> Duration {
+        let ms = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        let policy = aimdb_core::backoff::Backoff {
+            base_ms: ms(self.reconnection_delay),
+            max_ms: ms(self.reconnection_delay_max),
+            jitter: self.reconnection_jitter,
+        };
+        Duration::from_millis(aimdb_core::backoff::delay_ms(failures, random, &policy))
     }
 }
 
@@ -120,6 +147,50 @@ mod tests {
                 "ping < response < liveness must hold at every keep-alive"
             );
         }
+    }
+
+    #[test]
+    fn reconnect_delay_doubles_up_to_the_cap_without_jitter() {
+        let s = Settings {
+            reconnection_delay: Duration::from_millis(500),
+            reconnection_delay_max: Duration::from_millis(3_000),
+            reconnection_jitter: false,
+            ..Settings::default()
+        };
+        let delays: [u64; 5] =
+            core::array::from_fn(|i| s.reconnect_delay(i as u32 + 1, 0).as_millis() as u64);
+        assert_eq!(delays, [500, 1_000, 2_000, 3_000, 3_000]);
+    }
+
+    #[test]
+    fn seeded_reconnect_jitter_stays_below_the_delay() {
+        let s = Settings {
+            reconnection_delay_max: Duration::from_millis(16_000),
+            ..Settings::default()
+        };
+        // xorshift32 with a fixed seed: reproducible draws.
+        let mut x: u32 = 0xC0DE;
+        for failures in 1..=10 {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            let ceiling = Settings {
+                reconnection_jitter: false,
+                ..s
+            }
+            .reconnect_delay(failures, 0);
+            assert!(s.reconnect_delay(failures, x) < ceiling);
+        }
+    }
+
+    /// The default keeps the fixed 2 s ceiling; jitter spreads it over [0, 2 s).
+    #[test]
+    fn the_default_reconnect_is_jittered_below_two_seconds() {
+        let s = Settings::default();
+        assert!(s.reconnection_jitter);
+        assert_eq!(s.reconnect_delay(1, u32::MAX), Duration::from_millis(1_999));
+        assert_eq!(s.reconnect_delay(9, u32::MAX), Duration::from_millis(1_999));
+        assert_eq!(s.reconnect_delay(1, 0), Duration::ZERO);
     }
 
     /// The default is the same 60 s the CONNECT used to carry by accident.
