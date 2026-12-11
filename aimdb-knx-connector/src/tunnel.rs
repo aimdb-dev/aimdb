@@ -175,7 +175,7 @@ impl Default for TunnelConfig {
             heartbeat_ms: 55_000,
             heartbeat_response_timeout_ms: 10_000,
             reconnect_backoff_ms: 5_000,
-            reconnect_backoff_max_ms: 5_000,
+            reconnect_backoff_max_ms: 60_000,
             reconnect_jitter: true,
         }
     }

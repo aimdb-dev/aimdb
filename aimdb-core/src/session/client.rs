@@ -55,8 +55,8 @@ pub struct ClientConfig {
     /// Base delay (ms) before the first redial; subsequent redials grow
     /// exponentially, capped at [`max_reconnect_delay`](Self::max_reconnect_delay).
     pub reconnect_delay: u64,
-    /// Upper bound (ms) for the reconnect backoff. Defaults to
-    /// [`reconnect_delay`](Self::reconnect_delay) (a fixed delay).
+    /// Upper bound (ms) for the reconnect backoff. Defaults to 30 s: from the
+    /// default 200 ms base, the delay reaches it on the ninth redial.
     pub max_reconnect_delay: u64,
     /// Randomize each redial delay with full jitter (see
     /// [`backoff`](crate::backoff)), drawing from the runtime's
@@ -96,7 +96,7 @@ impl Default for ClientConfig {
         Self {
             reconnect: true,
             reconnect_delay: 200,
-            max_reconnect_delay: 200,
+            max_reconnect_delay: 30_000,
             reconnect_jitter: true,
             max_reconnect_attempts: 0,
             keepalive_interval: None,

@@ -159,6 +159,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Visible behavior:** `ClientConfig::default()` caps the reconnect backoff at 30 s instead of 200 ms (#602). The base stays 200 ms, so the first redial is as quick as before; a server that stays down is now retried at a falling rate (200 ms, 400 ms, … 30 s, all full-jittered) rather than five times a second forever. A `SessionClientConnector` without `with_config` inherits it; the WebSocket client and `WsBridge` set their own values and are unchanged. To keep the old flat cadence, set `max_reconnect_delay: 200` and `reconnect_jitter: false`.
 - **Breaking:** the session client engine jitters its reconnect backoff (#602). `ClientConfig` gains `reconnect_jitter` (default `true`): each redial waits a delay drawn uniformly from `[0, d)`, where `d` is the exponential delay from `reconnect_delay` capped at `max_reconnect_delay`, with the random value from `RuntimeOps::random_u32`. Set it to `false` for the exact delays of before. `ClientConfig` literals must add the field, or use `..ClientConfig::default()`.
 - **A refused fire-and-forget write is logged.** The session server discarded
   the error of a `write` it could not apply (no permission, unknown record, a

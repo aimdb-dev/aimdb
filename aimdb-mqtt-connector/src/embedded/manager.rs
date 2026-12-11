@@ -85,7 +85,7 @@ impl Settings {
             // Backoff between dials, not a cadence: nothing about the
             // keep-alive says how long to wait before trying again.
             reconnection_delay: Duration::from_millis(2_000),
-            reconnection_delay_max: Duration::from_millis(2_000),
+            reconnection_delay_max: Duration::from_secs(30),
             reconnection_jitter: true,
             response_timeout: keep_alive,
         }
@@ -183,13 +183,20 @@ mod tests {
         }
     }
 
-    /// The default keeps the fixed 2 s ceiling; jitter spreads it over [0, 2 s).
+    /// The default starts at 2 s, doubles to a 30 s cap, and jitters every
+    /// delay over [0, d).
     #[test]
-    fn the_default_reconnect_is_jittered_below_two_seconds() {
+    fn the_default_reconnect_grows_from_two_to_thirty_seconds() {
         let s = Settings::default();
         assert!(s.reconnection_jitter);
+        let fixed = Settings {
+            reconnection_jitter: false,
+            ..s
+        };
+        let ceilings: [u64; 6] =
+            core::array::from_fn(|i| fixed.reconnect_delay(i as u32 + 1, 0).as_millis() as u64);
+        assert_eq!(ceilings, [2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
         assert_eq!(s.reconnect_delay(1, u32::MAX), Duration::from_millis(1_999));
-        assert_eq!(s.reconnect_delay(9, u32::MAX), Duration::from_millis(1_999));
         assert_eq!(s.reconnect_delay(1, 0), Duration::ZERO);
     }
 

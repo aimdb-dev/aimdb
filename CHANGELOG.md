@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Record listings expose the current value’s write timestamp and each inbound link’s most recent rejection, including its reason, time, claimed contract, accepted range and diagnostic.
 
+### Changed — jittered reconnect backoff and longer default caps (#602)
+
+- One sans-IO reconnect policy in `aimdb-core` (`backoff`): exponential, capped, full jitter, no new dependency. The session client engine, the KNX tunnel and the embedded MQTT client use it, with randomness from the new `RuntimeOps::random_u32` (OS-seeded on Tokio, user-seeded on Embassy), so devices that lost the same server spread their redials instead of returning in lockstep. Jitter is on by default and can be turned off per config.
+- Default caps grow instead of staying flat; the base delays are unchanged: `ClientConfig` 200 ms → 30 s, KNX tunnel 5 s → 60 s, embedded MQTT 2 s → 30 s. Full jitter alone would halve the mean delay at a flat cap; the growth keeps a server that stays down from being redialed more often than before. See the core, KNX and MQTT changelogs for the new config fields.
+
 ### Added — serial boards from the CLI and MCP (#583)
 
 - `aimdb` and `aimdb-mcp` dial `serial://` by default. `aimdb serial list [--probe]` finds the port, `aimdb target add NAME ENDPOINT` saves it for `--connect @NAME`, and `discover_instances` lists serial ports next to sockets. Serial connect errors name the cause. The CLI and MCP server now build on Windows; CI builds them on macOS and Windows.
