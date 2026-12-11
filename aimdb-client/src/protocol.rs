@@ -7,8 +7,8 @@
 // Re-export protocol types from aimdb-core
 pub use aimdb_core::remote::{
     version_compatible, BuildReply, HelloMessage, InstanceIdentityReply, InstanceInfoReply,
-    PostLinkChunk, PostLinkReply, RecordMetadata, WelcomeMessage, CAP_NO_VALUE,
-    POST_LINK_CHUNK_MAX, PROTOCOL_VERSION,
+    PostLinkChunk, PostLinkReply, RecordMetadata, WelcomeMessage, POST_LINK_CHUNK_MAX,
+    PROTOCOL_VERSION,
 };
 
 /// Client identifier

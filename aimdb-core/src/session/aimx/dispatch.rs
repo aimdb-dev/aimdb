@@ -75,7 +75,6 @@ impl Dispatch for AimxDispatch {
             config: self.config.clone(),
             drain_readers: HashMap::new(),
             pending_snapshots: Vec::new(),
-            no_value: false,
         })
     }
 }
@@ -91,9 +90,6 @@ struct AimxSession {
     /// Late-join snapshots read by the last `subscribe`, handed to the engine
     /// by `snapshots`, which it calls right after.
     pending_snapshots: Vec<(String, Payload, crate::Stamp)>,
-    /// Whether the client listed [`CAP_NO_VALUE`](crate::remote::CAP_NO_VALUE)
-    /// in its `hello`. Without it, an empty record answers `not_found`.
-    no_value: bool,
 }
 
 /// Internal dispatch result. Most methods still build a JSON tree; hot record
@@ -332,9 +328,7 @@ impl AimxSession {
     ///
     /// - `NotFound`: no such record, or one without remote access.
     /// - `NoValue`: the record exists, but its snapshot (`SingleLatest`,
-    ///   `Mailbox`) holds no value yet. A client that did not list
-    ///   [`CAP_NO_VALUE`](crate::remote::CAP_NO_VALUE) in `hello` gets
-    ///   `NotFound` instead.
+    ///   `Mailbox`) holds no value yet.
     /// - `Internal`: the record holds a value its codec failed to encode.
     /// - `Unsupported`: an [`SpmcRing`](crate::buffer::BufferCfg::SpmcRing). A
     ///   ring is a stream with no snapshot; read it with `record.drain`
@@ -361,10 +355,8 @@ impl AimxSession {
                 let ring = crate::buffer::BufferCfg::SpmcRing { capacity: 0 }.name();
                 if record.buffer_info().0 == ring {
                     Err(RpcError::Unsupported)
-                } else if self.no_value {
-                    Err(RpcError::NoValue)
                 } else {
-                    Err(RpcError::NotFound)
+                    Err(RpcError::NoValue)
                 }
             }
             Err(LatestJsonMiss::EncodeFailed) => Err(RpcError::Internal),
@@ -478,10 +470,7 @@ impl AimxSession {
     /// [`RpcError::VersionMismatch`], rather than completing the handshake and
     /// letting the client trip over the new `reply`/`event` shapes on its first
     /// `record.query` — a hard refusal at `hello`.
-    ///
-    /// It also records whether the client understands `no_value`
-    /// ([`CAP_NO_VALUE`](crate::remote::CAP_NO_VALUE) in `capabilities`).
-    fn hello(&mut self, params: Value) -> Result<Value, RpcError> {
+    fn hello(&self, params: Value) -> Result<Value, RpcError> {
         let version = str_field(&params, "version").unwrap_or_default();
         if !crate::remote::version_compatible(&version) {
             report(SessionEvent::HandshakeVersionRejected {
@@ -490,13 +479,6 @@ impl AimxSession {
             });
             return Err(RpcError::VersionMismatch);
         }
-        self.no_value = params
-            .get("capabilities")
-            .and_then(Value::as_array)
-            .is_some_and(|caps| {
-                caps.iter()
-                    .any(|c| c.as_str() == Some(crate::remote::CAP_NO_VALUE))
-            });
         Ok(self.welcome())
     }
 
@@ -784,7 +766,7 @@ mod tests {
 
     /// `record.get` tells its misses apart: an unknown name, a record without
     /// remote access, an empty record, a ring, and a written value that fails
-    /// to encode. `no_value` goes only to a client that listed it in `hello`.
+    /// to encode.
     #[tokio::test]
     async fn record_get_misses_say_why() {
         use crate::buffer::BufferCfg;
@@ -815,18 +797,20 @@ mod tests {
         db.produce(key_bad, Unencodable).expect("write bad");
         let dispatch = AimxDispatch::new(Arc::new(db), AimxConfig::uds_default());
 
-        let caps = json!({ "version": PROTOCOL_VERSION, "capabilities": ["no_value"] });
-        let old = json!({ "version": PROTOCOL_VERSION });
-        for (hello, empty) in [(caps, RpcError::NoValue), (old, RpcError::NotFound)] {
-            let mut session = dispatch.open(&SessionCtx::default());
-            call(&mut session, "hello", hello).await.expect("hello");
-            assert_eq!(get(&mut session, "empty").await, Err(empty));
-            assert_eq!(get(&mut session, "missing").await, Err(RpcError::NotFound));
-            assert_eq!(get(&mut session, "plain").await, Err(RpcError::NotFound));
-            assert_eq!(get(&mut session, "ring").await, Err(RpcError::Unsupported));
-            // Written, so not `no_value`: the codec failed.
-            assert_eq!(get(&mut session, "bad").await, Err(RpcError::Internal));
-        }
+        let mut session = dispatch.open(&SessionCtx::default());
+        call(
+            &mut session,
+            "hello",
+            json!({ "version": PROTOCOL_VERSION }),
+        )
+        .await
+        .expect("hello");
+        assert_eq!(get(&mut session, "empty").await, Err(RpcError::NoValue));
+        assert_eq!(get(&mut session, "missing").await, Err(RpcError::NotFound));
+        assert_eq!(get(&mut session, "plain").await, Err(RpcError::NotFound));
+        assert_eq!(get(&mut session, "ring").await, Err(RpcError::Unsupported));
+        // Written, so not `no_value`: the codec failed.
+        assert_eq!(get(&mut session, "bad").await, Err(RpcError::Internal));
     }
 
     // ── instance.info / instance.post_link (3.1) ─────────────────────────

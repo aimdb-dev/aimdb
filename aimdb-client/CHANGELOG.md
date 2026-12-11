@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `hello` lists the `no_value` capability, so `get_record` on a record with no value yet fails with `no_value` and the message "record `NAME` exists but has no value yet", not `not_found` (#596). `watch::arm` takes no baseline for it, as for `not_found`.
+- `get_record` on a record with no value yet fails with `no_value` and the message "record `NAME` exists but has no value yet", not `not_found` (#596). `watch::arm` takes no baseline for it, as for `not_found`.
 - **`write_record` sends the value unwrapped (wire).** It sent
   `{"value": <value>}`, which the server unwrapped by guessing; the guess lost
   every write of a record type with a field named `value`. The payload is now

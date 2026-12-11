@@ -15,15 +15,6 @@ use serde_json::Value as JsonValue;
 /// Version of the AimX wire protocol spoken by this crate.
 pub const PROTOCOL_VERSION: &str = "4.0";
 
-/// `hello` capability: the client understands the `no_value` error code.
-///
-/// `record.get` on a record that exists but holds no value yet answers
-/// `no_value` to a client that lists this in `hello`'s `capabilities`, and
-/// `not_found` to one that does not. A client from before the code decodes it
-/// as `internal`, which would, for example, end its `watch` on an empty
-/// record instead of waiting for the first write.
-pub const CAP_NO_VALUE: &str = "no_value";
-
 /// Query-parameter name a WebSocket client uses to declare its
 /// [`PROTOCOL_VERSION`] at the HTTP upgrade. The socket transports gate the
 /// version inside the `hello` handshake, but a browser cannot set custom
