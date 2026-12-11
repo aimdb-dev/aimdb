@@ -551,10 +551,18 @@ to the registered link and survive dispatcher clones and reconnects. With
 `observability` enabled they also appear in each record's `inbound_routes`
 metrics in `record.list` and `record.get`.
 
-Record metadata includes `latest_write_ns` when the buffer exposes a current
-value. This is the value's existing write stamp in nanoseconds since instance
-start. A write through any link or producer updates it. Empty buffers and
-`SpmcRing` streams have no current value and omit the field.
+Record metadata includes `latest_write_ns` when the record holds state: the
+write stamp of its current value, in nanoseconds since instance start. A
+write through any link or producer updates it. Only state has a current
+value, so the field appears for a written `SingleLatest`, and for a
+`Mailbox` only while a value is pending. `SpmcRing` streams never carry it;
+streams and state stay separate.
+
+To notice a sender that went quiet, compare two reads: for state,
+`latest_write_ns` stops changing; for a stream, the link's `accepted`
+counter (or the record's `produced_count`) stops growing. The counters are
+per link; the write stamp is per record, so it cannot tell which of several
+writers into one record stopped.
 
 Contract admission uses `with_admitting_deserializer(versions, callback)`:
 the callback returns `IngestValue::current(value)` or

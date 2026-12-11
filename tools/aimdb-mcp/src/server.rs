@@ -217,9 +217,13 @@ impl McpServer {
                     rejected values (too_new, shape_mismatch, malformed, decode_error, ...), \
                     and last_rejection: the most recent rejection's reason, \
                     at_ns, the contract the value claimed (received_name_id, received_version), \
-                    the accepted range and a detail text. The record-level latest_write_ns is the current value's write stamp in \
-                    nanoseconds since instance start, when available. Use \
-                    get_record to see an observed value.".to_string(),
+                    the accepted range and a detail text. latest_write_ns is the write stamp of \
+                    the record's current value, in nanoseconds since instance start. Only state \
+                    has one (single_latest, or a mailbox while a value is pending); spmc_ring \
+                    streams never carry it. To tell whether a sender went quiet, compare two \
+                    list_records calls: latest_write_ns unchanged for state, or a link's \
+                    accepted counter unchanged for a stream. Use get_record to see an \
+                    observed value.".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {

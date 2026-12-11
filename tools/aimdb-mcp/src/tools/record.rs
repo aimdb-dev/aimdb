@@ -74,7 +74,9 @@ struct RecordInfo {
     /// declares no schema.
     #[serde(skip_serializing_if = "Option::is_none")]
     schema_version: Option<u32>,
-    /// Instance-clock write stamp of the current record value in nanoseconds.
+    /// Write stamp of the current value, in nanoseconds on the instance
+    /// clock. Only state has one: a written `single_latest`, or a `mailbox`
+    /// while a value is pending. Absent for `spmc_ring` streams.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     latest_write_ns: Option<u64>,
     /// Per-link ingress counters (accepted, upgraded and each rejection
