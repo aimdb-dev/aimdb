@@ -2,10 +2,10 @@
   <img src="assets/aimdb-logo.svg" alt="AimDB" width="340">
 </p>
 
-<p align="center"><strong>Distributed by design. Data-driven by default.</strong></p>
+<p align="center"><strong>Evolve your data contracts without updating every device at once.</strong></p>
 
 <p align="center">
-AimDB is the data ingestion layer for distributed systems: typed contracts, safe schema evolution and one place to see and manage every node. From microcontroller to cloud.
+AimDB is a Rust data ingestion layer for distributed systems. Share typed contracts from microcontroller to cloud, upgrade older payloads at the hub, and inspect every node with one CLI.
 </p>
 
 <p align="center">
@@ -24,153 +24,33 @@ AimDB is the data ingestion layer for distributed systems: typed contracts, safe
   <a href="https://github.com/aimdb-dev/aimdb/discussions">Discussions</a>
 </p>
 
-## The problem
+[![AimDB live demo: a reading sent as old firmware power_reading @1 is upgraded to @2 by the hub and admitted](assets/demo-older-firmware.gif)](https://aimdb.dev/demo)
 
-Every distributed system has an ingestion layer and it is usually the most fragile part.
+**[Try the live demo](https://aimdb.dev/demo)**. Switch off the simulated fleet and send a `power_reading` as firmware `@1` from your phone or browser. Watch the hub upgrade it to `@2`. Send the same reading as `@3` to see the hub reject an unsupported version.
+
+## The problem
 
 - **Formats drift.** A firmware team renames a field and the dashboard goes quiet three days later.
 - **Fleets never update at once.** Devices in the field run last year's firmware next to this week's release.
 - **Nobody has the full picture.** Which device sends what, in which version, over which link, lives in people's heads and old wiki pages.
 
-AimDB makes that layer explicit, typed and versioned.
+## Where AimDB fits
+
+If you already use MQTT, keep your broker. MQTT carries the messages. AimDB runs inside your application, where it turns incoming payloads into typed records that tasks can read, transform and publish.
+
+Records live in memory by default. For history across restarts, opt into [SQLite persistence](aimdb-persistence) with `.persist()`.
+
+AimDB is especially useful when devices and services update on different schedules. If you only forward opaque messages between endpoints, an MQTT client may be enough.
 
 ## How AimDB solves it
 
 | | What you get | Built on |
 | --- | --- | --- |
-| **Stable** | Every record has a typed contract. Producers and consumers can't disagree about the shape of the data. | `SchemaType`, compile-time checks |
+| **Stable** | Every record has a typed contract. Rust checks local record types at compile time. The hub checks incoming schema versions at runtime. | `SchemaType`, compile-time checks |
 | **Evolvable** | Old and new nodes run side by side. The hub upgrades v1 payloads to v2 on arrival and can downgrade for older peers. | `migration_chain!`, works `no_std` |
 | **Centrally managed** | One shared contracts crate defines every record, key and link. The same CLI or AI client inspects and manages any node, from the cloud hub to an MCU on a serial port. | `RecordKey`, `aimdb` CLI, MCP server |
 | **Coordinated** | Tasks gate their work on a shared system state without polling or hidden globals. One orchestrator writes it, every stage reads it, and `build()` rejects reads that could disagree. | `Shareable`, `.shared()`, `WaitSet` |
 | **Testable before hardware** | Each contract can generate realistic data for itself, so you can build the hub and dashboard before a single board ships. Dev-only: CI proves release builds contain none of it. | `Simulatable`, `.simulate()` |
-
-[![AimDB live demo: a reading sent as old firmware power_reading @1 is upgraded to @2 by the hub and admitted](assets/demo-older-firmware.gif)](https://aimdb.dev/demo)
-
-> **Does your hub still read sensors on older firmware? [Check it in a minute](https://aimdb.dev/demo):** switch the simulated fleet off, send a reading as firmware `@1` from your phone or the page, and watch the hub upgrade it to `@2` and admit it. Send as `@3` and it is rejected, not guessed.
-
-## See it in three steps
-
-### 1. Define the fleet's contracts once
-
-One `no_std` crate holds every contract and record key. Stations, hub and dashboard all compile against it, so they can't disagree.
-
-```rust,ignore
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct TemperatureV2 {
-    pub celsius: f32,
-    pub timestamp: u64,
-}
-
-impl SchemaType for TemperatureV2 {
-    const NAME: &'static str = "temperature";
-    const VERSION: u32 = 2;
-}
-
-#[derive(RecordKey, Clone, Copy, PartialEq, Eq, Debug)]
-#[record_key(contract = TemperatureV2, prefix = "temp.")]
-pub enum TempKey {
-    #[key = "alpha"]
-    #[link_address = "mqtt://sensors/alpha/temperature"]
-    Alpha,
-    #[key = "beta"]
-    #[link_address = "mqtt://sensors/beta/temperature"]
-    Beta,
-}
-```
-
-### 2. Evolve a contract without a flag day
-
-v1 stations sent `temp` plus a `unit`. v2 sends `celsius`. Write the step once:
-
-```rust,ignore
-impl MigrationStep for TemperatureV1ToV2 {
-    type Older = TemperatureV1;
-    type Newer = TemperatureV2;
-    const FROM_VERSION: u32 = 1;
-    const TO_VERSION: u32 = 2;
-
-    fn up(v1: TemperatureV1) -> Result<TemperatureV2, MigrationError> {
-        let celsius = match v1.unit.as_str() {
-            "F" => (v1.temp - 32.0) * 5.0 / 9.0,
-            "K" => v1.temp - 273.15,
-            _ => v1.temp,
-        };
-        Ok(TemperatureV2 { celsius, timestamp: v1.timestamp })
-    }
-
-    fn down(v2: TemperatureV2) -> Result<TemperatureV1, MigrationError> {
-        Ok(TemperatureV1::new(v2.celsius, v2.timestamp, "C"))
-    }
-}
-
-migration_chain! {
-    type Current = TemperatureV2;
-    steps { TemperatureV1ToV2: TemperatureV1 => TemperatureV2 }
-}
-```
-
-The chain is validated at compile time, and CI builds it for a Cortex-M target: [`embedded-check-fixture`](tools/embedded-check-fixture/src/contracts.rs).
-
-### 3. Manage every node from one place
-
-The same `aimdb` CLI talks to the hub over TCP and to a microcontroller over a serial port:
-
-```bash
-aimdb --connect tcp://hub.local:7001 record list      # every record, with live values
-aimdb --connect tcp://hub.local:7001 graph dot | dot -Tsvg > fleet.svg
-aimdb serial list                                     # which USB port is the board?
-aimdb --connect serial:///dev/ttyACM0?baud=115200 record list
-```
-
-Or point an AI client at the built-in [MCP server](tools/aimdb-mcp/) (also [listed on Glama](https://glama.ai/mcp/servers/aimdb-dev/aimdb)) and ask: *"What is the current temperature at station alpha?"*
-
-## Coordinate tasks with a shared state
-
-A dosing pump must be primed before it doses. An orchestrator primes it and retries on timeout. The system state is an ordinary record, and the dose task reads it without being triggered by it:
-
-```rust,ignore
-// The public state: one writer, one current value, readable by other stages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Shareable)]
-enum SysState { Priming, Ready, Fault }
-impl SchemaType for SysState { const NAME: &'static str = "sys_state"; }
-
-const SYS_STATE: Key<SysState> = Key::new("sys.state");
-
-b.configure(SYS_STATE, |r| {
-    r.buffer(BufferCfg::SingleLatest)
-        .single_writer()
-        .transform(CTL_CMD, |t| t.map(|c| Some(state_of(c.phase))));
-});
-
-// Triggered by dose requests only. A rejection is a reply, not a dropped request.
-b.configure(DOSE_RESULT, |r| {
-    r.buffer(RING).transform(DOSE_REQUEST, |t| {
-        t.shared(SYS_STATE).map(|req, state| {
-            Some(match admit(state.latest().map(|s| s.value)) {
-                Ok(()) => DoseResult::Dosed { id: req.id, ml: req.ml },
-                Err(reason) => DoseResult::Rejected { id: req.id, reason },
-            })
-        })
-    });
-});
-```
-
-`build()` fails unless the shared record exists, is `SingleLatest` and has a single writer. It also fails when a stage reads two records derived from the same command, which could come from different writes (read skew). The orchestrator waits for the pump's reply or its deadline with `WaitSet` and `Deadline`, and its policy is pure functions you test without a runtime. It all builds for `no_std` with `alloc`, from Cortex-M to WASM.
-
-```bash
-cargo run -p hello-orchestration
-```
-
-→ [`hello-orchestration`](examples/hello-orchestration)
-
-## Use it from your language
-
-| Language | How | Where |
-| --- | --- | --- |
-| **Rust** | Native: `aimdb-core` plus a runtime adapter (Tokio, Embassy, WASM) | [crates.io](https://crates.io/crates/aimdb-core) |
-| **Python** | pyo3 bindings | [`weather-station-py`](https://github.com/aimdb-dev/aimdb-weather-mesh) |
-| **C / C++** | C ABI | [`weather-station-cpp`](https://github.com/aimdb-dev/aimdb-weather-mesh) |
-| **TypeScript / browser** | `npm i @aimdb/aimdb-wasm-adapter` | [npm](https://www.npmjs.com/package/@aimdb/aimdb-wasm-adapter) |
 
 ## Quick start
 
@@ -181,6 +61,8 @@ cargo new my-aimdb-app && cd my-aimdb-app
 cargo add aimdb-core aimdb-tokio-adapter
 cargo add tokio --features full
 ```
+
+Replace `src/main.rs` with the following code.
 
 ```rust
 use aimdb_core::{buffer::BufferCfg, AimDbBuilder};
@@ -222,22 +104,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+Run the pipeline with `cargo run`. With the default logger, look for three readings about a second apart.
+
+```text
+[info] temp: 21.0°C
+[info] temp: 22.5°C
+[info] temp: 24.1°C
+```
+
+Press Ctrl+C to stop the pipeline.
+
 ### A real fleet
 
 [`aimdb-weather-mesh`](https://github.com/aimdb-dev/aimdb-weather-mesh) is the fleet behind [aimdb.dev](https://aimdb.dev): stations on cloud APIs, a KNX bus, Python and C++ publish over MQTT, and a hub derives dew point per station and serves it over AimX. Its station templates are the starting point for your own.
 
 [Usage guide](docs/aimdb-usage-guide.md)
-
-## Runs where your data is
-
-| Tier | Runtime | Adapter | Footprint |
-| --- | --- | --- | --- |
-| Microcontrollers (Cortex-M) | Embassy, `no_std` | `aimdb-embassy-adapter` | ~50 KB+ |
-| Edge gateways (Linux, RPi) | Tokio | `aimdb-tokio-adapter` | ~10 MB+ |
-| Containers / Kubernetes | Tokio | `aimdb-tokio-adapter` | ~10 MB+ |
-| Browser | WASM | `aimdb-wasm-adapter` | ~2 MB+ |
-
-**Connectors today:** MQTT · KNX · Zenoh and ROS 2 · WebSocket · TCP · Serial · Unix sockets. Kafka and Modbus are planned. A new connector is one trait impl.
 
 ## Under the hood
 
@@ -250,7 +131,147 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - **The Rust type is the contract.** No IDL, no schema registry. CI cross-compiles the same contracts from Cortex-M to WASM. → [Data contracts](https://aimdb.dev/blog/data-contracts-deep-dive)
 - **Buffers decide how data moves.** SPMC Ring for streams and commands, SingleLatest for state, Mailbox for latest-wins work. Zero allocations per message, [measured](aimdb-bench/data/baselines). → [Buffers](aimdb-core/README.md#buffer-types)
-- **Optional persistence.** `.persist()` with a SQLite backend keeps history across restarts. → [`aimdb-persistence`](aimdb-persistence)
+
+## See it in three steps
+
+### 1. Define the fleet's contracts once
+
+One `no_std` crate holds every contract and record key. Stations, hub and dashboard all compile against it, so Rust checks their use of the shared types at compile time.
+
+```rust,ignore
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TemperatureV2 {
+    pub celsius: f32,
+    pub timestamp: u64,
+}
+
+impl SchemaType for TemperatureV2 {
+    const NAME: &'static str = "temperature";
+    const VERSION: u32 = 2;
+}
+
+#[derive(RecordKey, Clone, Copy, PartialEq, Eq, Debug)]
+#[record_key(contract = TemperatureV2, prefix = "temp.")]
+pub enum TempKey {
+    #[key = "alpha"]
+    #[link_address = "mqtt://sensors/alpha/temperature"]
+    Alpha,
+    #[key = "beta"]
+    #[link_address = "mqtt://sensors/beta/temperature"]
+    Beta,
+}
+```
+
+### 2. Evolve a contract without a flag day
+
+v1 stations sent `temp` plus a `unit`. v2 sends `celsius`. Write the step once:
+
+```rust,ignore
+impl MigrationStep for TemperatureV1ToV2 {
+    type Older = TemperatureV1;
+    type Newer = TemperatureV2;
+    const FROM_VERSION: u32 = 1;
+    const TO_VERSION: u32 = 2;
+
+    fn up(v1: TemperatureV1) -> Result<TemperatureV2, MigrationError> {
+        let celsius = match v1.unit.as_str() {
+            "F" => (v1.temp - 32.0) * 5.0 / 9.0,
+            "K" => v1.temp - 273.15,
+            "C" => v1.temp,
+            _ => return Err(MigrationError::ConversionFailed("unknown temperature unit")),
+        };
+        Ok(TemperatureV2 { celsius, timestamp: v1.timestamp })
+    }
+
+    fn down(v2: TemperatureV2) -> Result<TemperatureV1, MigrationError> {
+        Ok(TemperatureV1::new(v2.celsius, v2.timestamp, "C"))
+    }
+}
+
+migration_chain! {
+    type Current = TemperatureV2;
+    steps { TemperatureV1ToV2: TemperatureV1 => TemperatureV2 }
+}
+```
+
+The compiler checks that the migration steps form a chain. CI builds a [similar chain for Cortex-M](tools/embedded-check-fixture/src/contracts.rs).
+
+### 3. Manage every node from one place
+
+The same `aimdb` CLI talks to the hub over TCP and to a microcontroller over a serial port:
+
+```bash
+aimdb --connect tcp://hub.local:7001 record list      # every record, with live values
+aimdb --connect tcp://hub.local:7001 graph dot | dot -Tsvg > fleet.svg
+aimdb serial list                                     # which USB port is the board?
+aimdb --connect serial:///dev/ttyACM0?baud=115200 record list
+```
+
+Or point an AI client at the built-in [MCP server](tools/aimdb-mcp/) (also [listed on Glama](https://glama.ai/mcp/servers/aimdb-dev/aimdb)) and ask: *"What is the current temperature at station alpha?"*
+
+## Coordinate tasks with a shared state
+
+A dosing pump must be primed before it doses. An orchestrator primes it and retries on timeout. The system state is an ordinary record, and the dose task reads it without being triggered by it:
+
+<details>
+<summary>Show the Rust configuration and run the example</summary>
+
+```rust,ignore
+// The public state: one writer, one current value, readable by other stages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Shareable)]
+enum SysState { Priming, Ready, Fault }
+impl SchemaType for SysState { const NAME: &'static str = "sys_state"; }
+
+const SYS_STATE: Key<SysState> = Key::new("sys.state");
+
+b.configure(SYS_STATE, |r| {
+    r.buffer(BufferCfg::SingleLatest)
+        .single_writer()
+        .transform(CTL_CMD, |t| t.map(|c| Some(state_of(c.phase))));
+});
+
+// Triggered by dose requests only. A rejection is a reply, not a dropped request.
+b.configure(DOSE_RESULT, |r| {
+    r.buffer(RING).transform(DOSE_REQUEST, |t| {
+        t.shared(SYS_STATE).map(|req, state| {
+            Some(match admit(state.latest().map(|s| s.value)) {
+                Ok(()) => DoseResult::Dosed { id: req.id, ml: req.ml },
+                Err(reason) => DoseResult::Rejected { id: req.id, reason },
+            })
+        })
+    });
+});
+```
+
+`build()` fails unless the shared record exists, is `SingleLatest` and has a single writer. It also fails when a stage reads two records derived from the same command, which could come from different writes (read skew). The orchestrator waits for the pump's reply or its deadline with `WaitSet` and `Deadline`, and its policy is pure functions you test without a runtime. It all builds for `no_std` with `alloc`, from Cortex-M to WASM.
+
+```bash
+cargo run -p hello-orchestration
+```
+
+→ [`hello-orchestration`](examples/hello-orchestration)
+
+</details>
+
+## Use it from your language
+
+| Language | How | Where |
+| --- | --- | --- |
+| **Rust** | Native: `aimdb-core` plus a runtime adapter (Tokio, Embassy, WASM) | [crates.io](https://crates.io/crates/aimdb-core) |
+| **Python** | pyo3 bindings | [`weather-station-py`](https://github.com/aimdb-dev/aimdb-weather-mesh) |
+| **C / C++** | C ABI | [`weather-station-cpp`](https://github.com/aimdb-dev/aimdb-weather-mesh) |
+| **TypeScript / browser** | `npm i @aimdb/aimdb-wasm-adapter` | [npm](https://www.npmjs.com/package/@aimdb/aimdb-wasm-adapter) |
+
+## Runs where your data is
+
+| Tier | Runtime | Adapter | Footprint |
+| --- | --- | --- | --- |
+| Microcontrollers (Cortex-M) | Embassy, `no_std` | `aimdb-embassy-adapter` | ~50 KB+ |
+| Edge gateways (Linux, RPi) | Tokio | `aimdb-tokio-adapter` | ~10 MB+ |
+| Containers / Kubernetes | Tokio | `aimdb-tokio-adapter` | ~10 MB+ |
+| Browser | WASM | `aimdb-wasm-adapter` | ~2 MB+ |
+
+**Connectors today:** MQTT · KNX · Zenoh and ROS 2 · WebSocket · TCP · Serial · Unix sockets. Kafka and Modbus are planned. A new connector is one trait impl.
 
 ## Proven in the open
 
