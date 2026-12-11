@@ -27,11 +27,13 @@ use crate::record_id::{RecordId, RecordKey};
 ///
 /// A `record.list` reply enumerates records the server **registered**, not
 /// records that have carried a value — a server registering a fixed pool up
-/// front lists the whole pool. Only `produced_count` distinguishes them, and
-/// it is `observability`-gated by design (liveness
-/// derives from buffer counters, which constrained targets compile away). So a
-/// server whose clients need that distinction must be built with
-/// `observability` on; without it the honest client answer is "unknown".
+/// front lists the whole pool. `produced_count` distinguishes them for every
+/// buffer type, and it is `observability`-gated by design (liveness derives
+/// from buffer counters, which constrained targets compile away). So a server
+/// whose clients need that distinction must be built with `observability` on;
+/// without it the honest client answer is "unknown". The one exception is
+/// state: a `SingleLatest` record shows `latest_write_ns` once written, with
+/// or without `observability`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RecordMetadata {
@@ -49,6 +51,17 @@ pub struct RecordMetadata {
 
     /// How the record gets its values (Source, Link, Transform, Passive)
     pub origin: RecordOrigin,
+
+    /// Write stamp of the record's current value, in nanoseconds on the
+    /// instance clock.
+    ///
+    /// Only state has a current value: present for a written
+    /// `SingleLatest`, and for a `Mailbox` only while a value is pending.
+    /// Absent for `SpmcRing` streams by design, which have no current value.
+    /// For a stream, compare `produced_count` or a link's `accepted`
+    /// counter between two reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_write_ns: Option<u64>,
 
     /// Buffer type: "spmc_ring", "single_latest", "mailbox", or "none"
     pub buffer_type: String,
@@ -190,6 +203,7 @@ impl RecordMetadata {
             name,
             type_id: format!("{:?}", type_id),
             origin,
+            latest_write_ns: None,
             buffer_type,
             buffer_capacity,
             producer_count,

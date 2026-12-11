@@ -543,10 +543,26 @@ The reason identifies the counter; the diagnostic explains the failed value.
 Each matching route counts its own result and continues after a rejection.
 
 `InboundDispatch::stats(route.id)` returns a snapshot with `accepted`, the
-rejection counters, and upgrades grouped by source version. Counters belong
+rejection counters, and upgrades grouped by source version. It also holds
+`last_rejection`: the most recent rejection's reason, time, the contract
+and version the value claimed, the accepted range, and its diagnostic (cut
+at 96 bytes). Times are nanoseconds on the instance clock. Counters belong
 to the registered link and survive dispatcher clones and reconnects. With
 `observability` enabled they also appear in each record's `inbound_routes`
 metrics in `record.list` and `record.get`.
+
+Record metadata includes `latest_write_ns` when the record holds state: the
+write stamp of its current value, in nanoseconds since instance start. A
+write through any link or producer updates it. Only state has a current
+value, so the field appears for a written `SingleLatest`, and for a
+`Mailbox` only while a value is pending. `SpmcRing` streams never carry it;
+streams and state stay separate.
+
+To notice a sender that went quiet, compare two reads: for state,
+`latest_write_ns` stops changing; for a stream, the link's `accepted`
+counter (or the record's `produced_count`) stops growing. The counters are
+per link; the write stamp is per record, so it cannot tell which of several
+writers into one record stopped.
 
 Contract admission uses `with_admitting_deserializer(versions, callback)`:
 the callback returns `IngestValue::current(value)` or

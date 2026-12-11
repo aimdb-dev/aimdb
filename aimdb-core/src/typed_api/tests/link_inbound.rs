@@ -456,6 +456,9 @@ async fn admission_outcomes_are_counted_after_production_and_survive_reconnect()
     let snapshot = clone.stats(0).unwrap();
     assert_eq!(snapshot.accepted, 1);
     assert_eq!(snapshot.too_old, 1);
+    let last = snapshot.last_rejection.as_ref().unwrap();
+    assert_eq!(last.reason, "too_old");
+    assert_eq!(last.detail, "received v0, accepts v1..=2");
     assert_eq!(
         snapshot.upgraded[0],
         crate::UpgradeCount { from: 1, count: 1 }
@@ -479,6 +482,7 @@ async fn admission_outcomes_are_counted_after_production_and_survive_reconnect()
         assert_eq!(metrics[0].link, "mqtt://cmd/in");
         assert_eq!(metrics[0].stats, reconnected.stats(0).unwrap());
         let json = serde_json::to_value(&records).unwrap();
-        assert!(json.to_string().contains("too_old"));
+        let route = &json[0]["inbound_routes"][0];
+        assert_eq!(route["stats"]["last_rejection"]["reason"], "too_old");
     }
 }

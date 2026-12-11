@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — inbound link diagnostics (#584)
+
+- Record listings expose the current value’s write timestamp and each inbound link’s most recent rejection, including its reason, time, claimed contract, accepted range and diagnostic.
+
 ### Added — serial boards from the CLI and MCP (#583)
 
 - `aimdb` and `aimdb-mcp` dial `serial://` by default. `aimdb serial list [--probe]` finds the port, `aimdb target add NAME ENDPOINT` saves it for `--connect @NAME`, and `discover_instances` lists serial ports next to sockets. Serial connect errors name the cause. The CLI and MCP server now build on Windows; CI builds them on macOS and Windows.

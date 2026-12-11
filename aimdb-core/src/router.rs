@@ -176,7 +176,7 @@ impl Router {
                         log_debug!("Routed message on '{}' to producer", resource_id);
                     }
                     Err(_e) => {
-                        route.stats.reject(_e.reason());
+                        route.stats.reject(&_e, ctx.clock().now());
                         report(RouterEvent::IngestFailed {
                             topic: resource_id,
                             record: route.record_key.as_deref().unwrap_or(""),
@@ -387,6 +387,37 @@ mod tests {
         }
         assert_eq!(router.stats(8).unwrap().accepted, 2);
         assert_eq!(router.stats(9), None);
+    }
+
+    #[test]
+    fn a_route_keeps_its_last_rejection_on_the_instance_clock() {
+        use crate::executor::test_support::ManualClockRuntimeOps;
+        use crate::{IngestError, IngestOutcome, Rejection};
+        use core::time::Duration;
+        let ops = ManualClockRuntimeOps::default();
+        let clock = ops.clock.clone();
+        let ctx = crate::RuntimeContext::with_clock(Arc::new(ops), clock.clone());
+        let router = Router::new(
+            &Plus,
+            vec![route(
+                "r",
+                Arc::new(|_, _, payload| match payload {
+                    b"old" => Err(IngestError::new(Rejection::TooOld, "below minimum")),
+                    _ => Ok(IngestOutcome::current()),
+                }),
+            )],
+        );
+        clock.advance(Duration::from_nanos(100));
+        router.route("r", b"good", &ctx).unwrap();
+        clock.advance(Duration::from_nanos(50));
+        router.route("r", b"old", &ctx).unwrap();
+        clock.advance(Duration::from_nanos(50));
+        router.route("unrouted", b"good", &ctx).unwrap();
+
+        let stats = router.stats(0).unwrap();
+        let last = stats.last_rejection.unwrap();
+        assert_eq!((last.reason.as_str(), last.at_ns), ("too_old", 150));
+        assert_eq!(last.detail, "below minimum");
     }
 
     #[test]

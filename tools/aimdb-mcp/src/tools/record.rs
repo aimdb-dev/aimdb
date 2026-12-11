@@ -74,6 +74,11 @@ struct RecordInfo {
     /// declares no schema.
     #[serde(skip_serializing_if = "Option::is_none")]
     schema_version: Option<u32>,
+    /// Write stamp of the current value, in nanoseconds on the instance
+    /// clock. Only state has one: a written `single_latest`, or a `mailbox`
+    /// while a value is pending. Absent for `spmc_ring` streams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    latest_write_ns: Option<u64>,
     /// Per-link ingress counters (accepted, upgraded and each rejection
     /// reason), one entry per inbound link. Absent when the record has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -123,6 +128,7 @@ pub async fn list_records(args: Option<Value>) -> McpResult<Value> {
             outbound_connector_count: r.outbound_connector_count,
             schema_type: r.schema_type,
             schema_version: r.schema_version,
+            latest_write_ns: r.latest_write_ns,
             inbound_routes: r.inbound_routes,
         })
         .collect();
@@ -306,6 +312,7 @@ mod tests {
             outbound_connector_count: 0,
             schema_type: schema_type.map(str::to_string),
             schema_version,
+            latest_write_ns: None,
             inbound_routes: Vec::new(),
         }
     }
@@ -332,19 +339,34 @@ mod tests {
     #[test]
     fn record_info_includes_inbound_routes() {
         let mut info = record_info(None, None);
+        info.latest_write_ns = Some(2_000);
         info.inbound_routes = vec![aimdb_client::InboundRouteMetrics {
             link: "mqtt://sensors/temp".into(),
             stats: aimdb_client::InboundRouteStats {
                 accepted: 3,
                 too_new: 1,
+                last_rejection: Some(aimdb_client::LastRejection {
+                    reason: "too_new".into(),
+                    at_ns: 1_500,
+                    received_name_id: Some(7),
+                    received_version: Some(3),
+                    accepted_min: Some(1),
+                    accepted_max: Some(2),
+                    detail: "received temperature@3, accepts temperature@1..=2".into(),
+                }),
                 ..Default::default()
             },
         }];
         let v = serde_json::to_value(info).unwrap();
+        assert_eq!(v["latest_write_ns"], json!(2_000));
         let route = &v["inbound_routes"][0];
         assert_eq!(route["link"], json!("mqtt://sensors/temp"));
         assert_eq!(route["stats"]["accepted"], json!(3));
         assert_eq!(route["stats"]["too_new"], json!(1));
+        let last = &route["stats"]["last_rejection"];
+        assert_eq!(last["reason"], json!("too_new"));
+        assert_eq!(last["received_version"], json!(3));
+        assert_eq!(last["accepted_max"], json!(2));
     }
 
     /// A record without inbound links omits the field, as the metadata does.

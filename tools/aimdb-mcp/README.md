@@ -262,7 +262,12 @@ Query: "What records are in the demo instance?"
 
 Result: Record names, types, buffer configs, producer/consumer counts, the
 declared schema (`schema_type`, `schema_version`) where the record has one, and
-per-link admission counters (`inbound_routes`) where it has inbound links
+per-link admission counters (`inbound_routes`) where it has inbound links,
+with each link's most recent rejection. A state record (`single_latest`, or a
+`mailbox` while a value is pending) also carries its current value's write
+stamp in `latest_write_ns` (nanoseconds since instance start); streams
+(`spmc_ring`) never do. A sender that went quiet shows as `latest_write_ns`
+(state) or a link's `accepted` counter (stream) not changing between two calls.
 ```
 
 ### 4. get_record

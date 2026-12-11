@@ -1233,7 +1233,7 @@ impl<T: Send + Sync + 'static + Debug + Clone> AnyRecord for TypedRecord<T> {
 
         // Computed on demand from the record's static structure; core keeps no
         // per-record metadata state (no created_at/last_update tracking).
-        let metadata = crate::remote::RecordMetadata::new(
+        let mut metadata = crate::remote::RecordMetadata::new(
             id,
             key,
             type_id,
@@ -1247,6 +1247,11 @@ impl<T: Send + Sync + 'static + Debug + Clone> AnyRecord for TypedRecord<T> {
             self.outbound_connectors.len(),
         )
         .with_schema(self.schema.as_ref());
+        metadata.latest_write_ns = self
+            .buffer
+            .as_ref()
+            .and_then(|b| b.peek())
+            .map(|v| v.stamp().as_nanos());
 
         #[cfg(feature = "observability")]
         let metadata = {

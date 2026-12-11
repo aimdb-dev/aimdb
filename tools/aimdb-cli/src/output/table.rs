@@ -59,6 +59,7 @@ pub fn format_records_table(records: &[RecordMetadata]) -> String {
         "Consumers",
         "Writable",
         "Signal",
+        "Write time (s)",
     ]);
 
     // Add rows
@@ -108,10 +109,65 @@ pub fn format_records_table(records: &[RecordMetadata]) -> String {
             record.consumer_count.to_string(),
             writable_str,
             signal_str,
+            record
+                .latest_write_ns
+                .map(|ns| super::format_ts(aimdb_client::Stamp::from_nanos(ns)))
+                .unwrap_or_else(|| "-".dimmed().to_string()),
         ]);
     }
 
-    builder.build().with(Style::modern()).to_string()
+    let table = builder.build().with(Style::modern()).to_string();
+    match format_inbound_links_table(records) {
+        Some(links) => format!("{table}\n\n{}\n{links}", "Inbound links".bold()),
+        None => table,
+    }
+}
+
+/// Each inbound link's counters and most recent rejection; `None` when no record has inbound links.
+fn format_inbound_links_table(records: &[RecordMetadata]) -> Option<String> {
+    let mut builder = Builder::default();
+    builder.push_record(vec![
+        "Record",
+        "Link",
+        "Accepted",
+        "Rejected",
+        "Last rejection",
+    ]);
+    let mut any = false;
+    for record in records {
+        for route in &record.inbound_routes {
+            any = true;
+            let s = &route.stats;
+            let rejected = s.malformed
+                + s.unsupported_format
+                + s.contract_mismatch
+                + s.too_new
+                + s.too_old
+                + s.shape_mismatch
+                + s.codec_mismatch
+                + s.decode_error;
+            let last_rejection = s
+                .last_rejection
+                .as_ref()
+                .map(|r| {
+                    format!(
+                        "{} at {} s: {}",
+                        r.reason.red(),
+                        super::format_ts(aimdb_client::Stamp::from_nanos(r.at_ns)),
+                        r.detail
+                    )
+                })
+                .unwrap_or_else(|| "-".dimmed().to_string());
+            builder.push_record(vec![
+                record.record_key.clone(),
+                route.link.clone(),
+                s.accepted.to_string(),
+                rejected.to_string(),
+                last_rejection,
+            ]);
+        }
+    }
+    any.then(|| builder.build().with(Style::modern()).to_string())
 }
 
 /// Shown for a value that is not set.
@@ -620,20 +676,78 @@ Permissions:
             true,
             1,
         );
+        config.latest_write_ns = Some(2_500_000_000);
         config.type_id = "type-config".to_string();
 
         let table = format_records_table(&[temperature, config]);
         assert_eq!(
             table,
             "\
-┌────────────────────┬─────────────┬──────────────────┬────────────────┬─────────────┬───────────┬───────────┬──────────┬───────────────────────────────┐
-│ Key                │ Name        │ Type ID          │ Schema         │ Buffer Type │ Producers │ Consumers │ Writable │ Signal                        │
-├────────────────────┼─────────────┼──────────────────┼────────────────┼─────────────┼───────────┼───────────┼──────────┼───────────────────────────────┤
-│ sensor.temperature │ Temperature │ type-temperature │ temperature v2 │ spmc_ring   │ 1         │ 2         │ no       │ 21.5 C (18..24, avg 20.25) +1 │
-├────────────────────┼─────────────┼──────────────────┼────────────────┼─────────────┼───────────┼───────────┼──────────┼───────────────────────────────┤
-│ app.config         │ Config      │ type-config      │ -              │ mailbox     │ 0         │ 3         │ yes      │ -                             │
-└────────────────────┴─────────────┴──────────────────┴────────────────┴─────────────┴───────────┴───────────┴──────────┴───────────────────────────────┘"
+┌────────────────────┬─────────────┬──────────────────┬────────────────┬─────────────┬───────────┬───────────┬──────────┬───────────────────────────────┬────────────────┐
+│ Key                │ Name        │ Type ID          │ Schema         │ Buffer Type │ Producers │ Consumers │ Writable │ Signal                        │ Write time (s) │
+├────────────────────┼─────────────┼──────────────────┼────────────────┼─────────────┼───────────┼───────────┼──────────┼───────────────────────────────┼────────────────┤
+│ sensor.temperature │ Temperature │ type-temperature │ temperature v2 │ spmc_ring   │ 1         │ 2         │ no       │ 21.5 C (18..24, avg 20.25) +1 │ -              │
+├────────────────────┼─────────────┼──────────────────┼────────────────┼─────────────┼───────────┼───────────┼──────────┼───────────────────────────────┼────────────────┤
+│ app.config         │ Config      │ type-config      │ -              │ mailbox     │ 0         │ 3         │ yes      │ -                             │ 2.500000       │
+└────────────────────┴─────────────┴──────────────────┴────────────────┴─────────────┴───────────┴───────────┴──────────┴───────────────────────────────┴────────────────┘"
         );
+    }
+
+    /// Each link reports its counters and most recent rejection.
+    #[test]
+    fn records_table_lists_inbound_links_with_their_last_values() {
+        use aimdb_client::{InboundRouteMetrics, InboundRouteStats, LastRejection};
+        use aimdb_core::graph::RecordOrigin;
+        use aimdb_core::record_id::{RecordId, StringKey};
+        use core::any::TypeId;
+
+        colored::control::set_override(false);
+        const S: u64 = 1_000_000_000;
+        let mut record = RecordMetadata::new(
+            RecordId::new(0),
+            StringKey::new("temp.hall"),
+            TypeId::of::<i32>(),
+            "Temperature".to_string(),
+            RecordOrigin::Passive,
+            "single_latest".to_string(),
+            Some(1),
+            1,
+            0,
+            false,
+            0,
+        );
+        record.type_id = "t".to_string();
+        record.inbound_routes = vec![
+            InboundRouteMetrics {
+                link: "mqtt://hall/temp".to_string(),
+                stats: InboundRouteStats {
+                    accepted: 12,
+                    too_new: 3,
+                    last_rejection: Some(LastRejection {
+                        reason: "too_new".to_string(),
+                        at_ns: 197 * S + 500_000_000,
+                        received_name_id: Some(7),
+                        received_version: Some(3),
+                        accepted_min: Some(1),
+                        accepted_max: Some(2),
+                        detail: "received temperature@3, accepts temperature@1..=2".to_string(),
+                    }),
+                    ..Default::default()
+                },
+            },
+            InboundRouteMetrics {
+                link: "knx://1/2/3".to_string(),
+                stats: InboundRouteStats::default(),
+            },
+        ];
+
+        let table = format_records_table(&[record]);
+        let links = table.split_once("Inbound links\n").unwrap().1;
+        assert!(links.contains("mqtt://hall/temp"));
+        assert!(links.contains(
+            "too_new at 197.500000 s: received temperature@3, accepts temperature@1..=2"
+        ));
+        assert!(links.contains("knx://1/2/3"));
     }
 
     #[test]
@@ -674,11 +788,11 @@ Permissions:
         assert_eq!(
             table,
             "\
-┌─────────────┬──────┬───────────┬────────┬───────────────┬───────────┬───────────┬──────────┬──────────────────────────┐
-│ Key         │ Name │ Type ID   │ Schema │ Buffer Type   │ Producers │ Consumers │ Writable │ Signal                   │
-├─────────────┼──────┼───────────┼────────┼───────────────┼───────────┼───────────┼──────────┼──────────────────────────┤
-│ system.load │ Load │ type-load │ -      │ single_latest │ 1         │ 0         │ no       │ 0.75 (0.5..1, avg 0.625) │
-└─────────────┴──────┴───────────┴────────┴───────────────┴───────────┴───────────┴──────────┴──────────────────────────┘"
+┌─────────────┬──────┬───────────┬────────┬───────────────┬───────────┬───────────┬──────────┬──────────────────────────┬────────────────┐
+│ Key         │ Name │ Type ID   │ Schema │ Buffer Type   │ Producers │ Consumers │ Writable │ Signal                   │ Write time (s) │
+├─────────────┼──────┼───────────┼────────┼───────────────┼───────────┼───────────┼──────────┼──────────────────────────┼────────────────┤
+│ system.load │ Load │ type-load │ -      │ single_latest │ 1         │ 0         │ no       │ 0.75 (0.5..1, avg 0.625) │ -              │
+└─────────────┴──────┴───────────┴────────┴───────────────┴───────────┴───────────┴──────────┴──────────────────────────┴────────────────┘"
         );
     }
 

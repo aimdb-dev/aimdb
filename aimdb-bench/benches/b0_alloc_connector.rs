@@ -52,6 +52,7 @@ const EXPECTED: &[(&str, u64)] = &[
     ("inbound_dispatch_upgraded", 0),
     ("inbound_admit_inline", 0),
     ("inbound_admit_bound", 0),
+    ("inbound_reject_too_new", 0),
     ("inbound_dispatch_pattern", 0),
     ("inbound_dispatch_keyed_known", 0),
     ("inbound_dispatch_keyed_new", 1),
@@ -266,7 +267,10 @@ async fn measure_dispatch(upgraded: bool) -> (u64, u64) {
 }
 
 /// Full admission of a historical binary payload, including identity/shape checks.
-async fn measure_admission(inline: bool) -> (u64, u64) {
+/// Admits a `LegacyReading` frame claiming version `claimed`: `1` is
+/// upgraded, `3` (newer than the current `2`) is rejected as `too_new`,
+/// which also keeps it as the link's most recent rejection.
+async fn measure_admission(inline: bool, claimed: u32) -> (u64, u64) {
     use aimdb_core::envelope::{ContractRef, HeaderWriter, PayloadCodec};
     use aimdb_data_contracts::{
         link_codecs::Postcard, EnvelopeCarrier, EnvelopeLinkExt, LinkCodecBuilderExt,
@@ -278,7 +282,7 @@ async fn measure_admission(inline: bool) -> (u64, u64) {
         HeaderWriter::new(&mut payload)
             .contract(ContractRef::new(
                 aimdb_data_contracts::name_id("bench.reading"),
-                1,
+                claimed,
                 Some(0x1234),
             ))
             .codec(PayloadCodec::Postcard)
@@ -321,10 +325,14 @@ async fn measure_admission(inline: bool) -> (u64, u64) {
         inbound.dispatch("admission", black_box(&payload[..len]));
     }
     let measured = snapshot();
-    assert_eq!(
-        inbound.stats(0).unwrap().upgraded[0].count,
-        (WARMUP_ITERS + MEASURE_ITERS) as u64
-    );
+    let stats = inbound.stats(0).unwrap();
+    let sent = (WARMUP_ITERS + MEASURE_ITERS) as u64;
+    if claimed == 1 {
+        assert_eq!(stats.upgraded[0].count, sent);
+    } else {
+        assert_eq!(stats.too_new, sent);
+        assert_eq!(stats.last_rejection.unwrap().reason, "too_new");
+    }
     measured
 }
 
@@ -564,12 +572,17 @@ fn main() {
             (
                 "inbound_admit_inline",
                 "SpmcRing",
-                measure_admission(true).await,
+                measure_admission(true, 1).await,
             ),
             (
                 "inbound_admit_bound",
                 "SpmcRing",
-                measure_admission(false).await,
+                measure_admission(false, 1).await,
+            ),
+            (
+                "inbound_reject_too_new",
+                "SpmcRing",
+                measure_admission(true, 3).await,
             ),
             (
                 "inbound_dispatch_pattern",

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `list_records` exposes the current value’s write stamp as `latest_write_ns` and the most recent rejection in each inbound link’s stats (#584).
+
 ### Changed
 
 - `transport-serial` is a default feature (#583). `discover_instances` also lists USB serial ports, each with an endpoint, status (`running`, `not_probed`, `no_answer`, `unavailable` + reason), USB identity and saved targets; `probe_serial: true` probes them, reusing a session the server already holds. Socket entries gain `transport`, `endpoint` and `status`. `--public` lists sockets only. Endpoints accept `@NAME` saved targets. The pool keys a serial port by device and baud, so `?baud=115200` and its omission share one session.
