@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** the tunnel's reconnect backoff goes through `aimdb_core::backoff` and is full-jittered (#602). `TunnelConfig` gains `reconnect_backoff_max_ms` (default `5_000`, the same as `reconnect_backoff_ms`, so the delay does not grow yet) and `reconnect_jitter` (default `true`): consecutive failures double the delay up to the cap, a successful handshake starts over, and each delay is drawn from `[0, d)`. `TunnelConfig` literals must add both fields, or use `..TunnelConfig::default()`. `TunnelEngine::with_seed` and `client::connection_task_seeded` seed the jitter; `KnxConnector` passes the runtime's `random_u32()`. `TunnelEngine::new` and `client::connection_task` keep their signatures and use a fixed seed.
 - Inbound KNX group addresses are validated at build time; malformed or out-of-range addresses (e.g. `32/0/0`, `1/0/07`) are now a configuration error instead of a route that never matches (#579).
 
 ### Fixed

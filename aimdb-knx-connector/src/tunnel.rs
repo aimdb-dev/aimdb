@@ -149,8 +149,19 @@ pub struct TunnelConfig {
     /// that expired the tunnel never surfaces through the recv path of an
     /// unconnected UDP socket.
     pub heartbeat_response_timeout_ms: Millis,
-    /// Wait between a connection failure and the next CONNECT_REQUEST.
+    /// Wait before the first CONNECT_REQUEST after a connection failure.
+    /// Consecutive failures double it, up to
+    /// [`reconnect_backoff_max_ms`](Self::reconnect_backoff_max_ms); a
+    /// successful handshake starts over. See [`aimdb_core::backoff`].
     pub reconnect_backoff_ms: Millis,
+    /// Upper bound for the reconnect backoff. A value at or below
+    /// [`reconnect_backoff_ms`](Self::reconnect_backoff_ms) keeps the delay
+    /// fixed.
+    pub reconnect_backoff_max_ms: Millis,
+    /// Draw each reconnect delay uniformly from `[0, d)` (full jitter), so
+    /// devices that lost the same gateway don't redial it in lockstep. `false`
+    /// waits exactly `d`, for deterministic timing.
+    pub reconnect_jitter: bool,
 }
 
 impl Default for TunnelConfig {
@@ -164,6 +175,8 @@ impl Default for TunnelConfig {
             heartbeat_ms: 55_000,
             heartbeat_response_timeout_ms: 10_000,
             reconnect_backoff_ms: 5_000,
+            reconnect_backoff_max_ms: 5_000,
+            reconnect_jitter: true,
         }
     }
 }
@@ -242,15 +255,49 @@ pub struct TunnelEngine {
     cfg: TunnelConfig,
     phase: Phase,
     actions: VecDeque<Action>,
+    /// Consecutive failed connection cycles; drives the backoff growth.
+    failures: u32,
+    /// xorshift32 state for reconnect jitter. Never zero.
+    jitter_state: u32,
 }
 
 impl TunnelEngine {
+    /// An engine whose reconnect jitter starts from a fixed seed. Prefer
+    /// [`with_seed`](Self::with_seed) with the runtime's
+    /// [`random_u32`](aimdb_core::RuntimeOps::random_u32): engines built
+    /// with `new` all draw the same jitter sequence.
     pub fn new(cfg: TunnelConfig, now: Millis) -> Self {
+        Self::with_seed(cfg, now, 0)
+    }
+
+    /// An engine whose reconnect jitter is drawn from a generator seeded with
+    /// `seed`. The engine stays sans-IO: the transport supplies the seed once,
+    /// typically from [`RuntimeOps::random_u32`](aimdb_core::RuntimeOps::random_u32).
+    pub fn with_seed(cfg: TunnelConfig, now: Millis, seed: u32) -> Self {
         Self {
             cfg,
             phase: Phase::Backoff { until: now },
             actions: VecDeque::new(),
+            failures: 0,
+            // xorshift32 sticks at zero; any fixed non-zero value will do.
+            jitter_state: if seed == 0 { 0x9E37_79B9 } else { seed },
         }
+    }
+
+    /// Deadline of the next CONNECT_REQUEST after a failure at `now`.
+    fn backoff_deadline(&mut self, now: Millis) -> Millis {
+        self.failures = self.failures.saturating_add(1);
+        let mut x = self.jitter_state;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.jitter_state = x;
+        let policy = aimdb_core::backoff::Backoff {
+            base_ms: self.cfg.reconnect_backoff_ms,
+            max_ms: self.cfg.reconnect_backoff_max_ms,
+            jitter: self.cfg.reconnect_jitter,
+        };
+        now.saturating_add(aimdb_core::backoff::delay_ms(self.failures, x, &policy))
     }
 
     /// Update the HPAI used by future CONNECT_REQUESTs. Transports that
@@ -274,14 +321,14 @@ impl TunnelEngine {
             Phase::Backoff { .. } => {}
             Phase::Connecting { .. } => match parse_connect_response(data) {
                 Some((channel_id, 0)) => {
+                    self.failures = 0;
                     self.phase = Phase::Connected(ChannelState::new(channel_id, now, &self.cfg));
                 }
                 Some((_, _status)) => {
                     // Gateway refused the connection — back off and retry.
                     self.actions.push_back(Action::ResetSocket);
-                    self.phase = Phase::Backoff {
-                        until: now + self.cfg.reconnect_backoff_ms,
-                    };
+                    let until = self.backoff_deadline(now);
+                    self.phase = Phase::Backoff { until };
                 }
                 // Not a CONNECT_RESPONSE (or unparseable): keep waiting;
                 // the connect timeout covers a gateway that never answers.
@@ -406,9 +453,8 @@ impl TunnelEngine {
         // its deadline so persistent errors cannot postpone the reconnect.
         self.actions.push_back(Action::ResetSocket);
         if !matches!(self.phase, Phase::Backoff { .. }) {
-            self.phase = Phase::Backoff {
-                until: now + self.cfg.reconnect_backoff_ms,
-            };
+            let until = self.backoff_deadline(now);
+            self.phase = Phase::Backoff { until };
         }
     }
 
@@ -432,9 +478,8 @@ impl TunnelEngine {
             Phase::Connecting { sent_at } => {
                 if now >= sent_at.saturating_add(self.cfg.connect_timeout_ms) {
                     self.actions.push_back(Action::ResetSocket);
-                    self.phase = Phase::Backoff {
-                        until: now + self.cfg.reconnect_backoff_ms,
-                    };
+                    let until = self.backoff_deadline(now);
+                    self.phase = Phase::Backoff { until };
                 }
             }
             Phase::Connected(state) => {
@@ -768,6 +813,8 @@ mod tests {
         heartbeat_ms: 55_000,
         heartbeat_response_timeout_ms: 10_000,
         reconnect_backoff_ms: 5_000,
+        reconnect_backoff_max_ms: 5_000,
+        reconnect_jitter: false,
     };
 
     /// [`CFG`] with the spec-conformant retransmit knob (the shipping
@@ -776,6 +823,73 @@ mod tests {
         ack_retransmits: 1,
         ..CFG
     };
+
+    /// Let `n` handshakes time out in a row; returns each backoff delay.
+    fn failed_cycle_delays(engine: &mut TunnelEngine, n: usize) -> Vec<Millis> {
+        let mut now = 0;
+        let mut delays = Vec::new();
+        for _ in 0..n {
+            engine.poll(now); // Backoff elapsed -> CONNECT_REQUEST
+            now += engine.cfg.connect_timeout_ms;
+            engine.poll(now); // connect timeout -> Backoff
+            let until = engine.next_deadline();
+            delays.push(until - now);
+            now = until;
+            drain(engine);
+        }
+        delays
+    }
+
+    #[test]
+    fn reconnect_backoff_doubles_up_to_the_cap() {
+        let cfg = TunnelConfig {
+            reconnect_backoff_ms: 1_000,
+            reconnect_backoff_max_ms: 8_000,
+            ..CFG
+        };
+        let mut engine = TunnelEngine::new(cfg, 0);
+        assert_eq!(
+            failed_cycle_delays(&mut engine, 6),
+            [1_000, 2_000, 4_000, 8_000, 8_000, 8_000]
+        );
+    }
+
+    #[test]
+    fn a_successful_handshake_resets_the_backoff() {
+        let cfg = TunnelConfig {
+            reconnect_backoff_ms: 1_000,
+            reconnect_backoff_max_ms: 8_000,
+            ..CFG
+        };
+        let mut engine = TunnelEngine::new(cfg, 0);
+        assert_eq!(failed_cycle_delays(&mut engine, 3), [1_000, 2_000, 4_000]);
+
+        let t = engine.next_deadline();
+        engine.poll(t);
+        engine.handle_datagram(&connect_response(3, 0), t);
+        assert!(engine.is_connected());
+        engine.handle_socket_error(t + 1);
+        assert_eq!(engine.next_deadline(), t + 1 + 1_000);
+    }
+
+    #[test]
+    fn seeded_jitter_stays_inside_the_window_and_replays() {
+        let cfg = TunnelConfig {
+            reconnect_backoff_ms: 1_000,
+            reconnect_backoff_max_ms: 8_000,
+            reconnect_jitter: true,
+            ..CFG
+        };
+        let ceilings = [1_000, 2_000, 4_000, 8_000, 8_000, 8_000, 8_000, 8_000];
+        let run = |seed| failed_cycle_delays(&mut TunnelEngine::with_seed(cfg.clone(), 0, seed), 8);
+
+        let a = run(0xA11CE);
+        for (d, ceiling) in a.iter().zip(ceilings) {
+            assert!(*d < ceiling, "delay {d} not below {ceiling}");
+        }
+        assert_eq!(a, run(0xA11CE), "same seed, same delays");
+        assert_ne!(a, run(0xB0B), "different seeds spread the fleet");
+    }
 
     fn drain(engine: &mut TunnelEngine) -> Vec<Action> {
         let mut actions = Vec::new();
