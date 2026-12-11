@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The bridge's error text covers `no_value`: `record.get` on a record with no value yet (#596).
+- The bridge's error text covers `no_value`: `record.get` on a record with no current value (#596).
 
 ### Changed (breaking, wire)
 

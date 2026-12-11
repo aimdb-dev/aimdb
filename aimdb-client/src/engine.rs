@@ -328,9 +328,9 @@ impl AimxConnection {
     /// cursor. Server errors:
     ///
     /// - `not_found`: no such record. A server older than `no_value` also
-    ///   sends it for a record with no value yet.
-    /// - `no_value`: the record exists but holds no value yet (nothing has
-    ///   written it).
+    ///   sends it for a record with no current value.
+    /// - `no_value`: the record currently has no value. A mailbox can also be
+    ///   empty after a consumer takes its pending value.
     /// - `unsupported`: the record is a ring (`SpmcRing`), which has no current
     ///   value. Use [`drain_record`](Self::drain_record) for unread events or
     ///   [`subscribe`](Self::subscribe) for new ones.
@@ -345,7 +345,7 @@ impl AimxConnection {
                 ClientError::ServerError { code, .. } if code == "no_value" => {
                     ClientError::server_error(
                         "no_value",
-                        format!("record `{name}` exists but has no value yet"),
+                        format!("record `{name}` currently has no value"),
                         None,
                     )
                 }
@@ -695,7 +695,7 @@ fn rpc_err(e: RpcError) -> ClientError {
             None,
         ),
         RpcError::NoValue => {
-            ClientError::server_error("no_value", "the record exists but has no value yet", None)
+            ClientError::server_error("no_value", "the record currently has no value", None)
         }
         // `Internal` today, plus any future non-exhaustive variant.
         _ => ClientError::server_error("internal", "engine/transport failure", None),

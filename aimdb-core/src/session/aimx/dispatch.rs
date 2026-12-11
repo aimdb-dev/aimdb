@@ -328,7 +328,7 @@ impl AimxSession {
     ///
     /// - `NotFound`: no such record, or one without remote access.
     /// - `NoValue`: the record exists, but its snapshot (`SingleLatest`,
-    ///   `Mailbox`) holds no value yet.
+    ///   `Mailbox`) is currently empty.
     /// - `Internal`: the record holds a value its codec failed to encode.
     /// - `Unsupported`: an [`SpmcRing`](crate::buffer::BufferCfg::SpmcRing). A
     ///   ring is a stream with no snapshot; read it with `record.drain`

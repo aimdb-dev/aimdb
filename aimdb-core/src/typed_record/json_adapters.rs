@@ -11,8 +11,8 @@ pub enum LatestJsonMiss {
     NoRemoteAccess,
     /// The record has no buffer.
     NoBuffer,
-    /// The buffer holds no value: nothing has written it yet, or it is an
-    /// `SpmcRing`, which has no current value.
+    /// The buffer has no current value. It may be empty (including after a
+    /// mailbox receive) or an `SpmcRing`, which has no current value.
     Empty,
     /// The buffer holds a value, but the record's codec failed to encode it.
     EncodeFailed,

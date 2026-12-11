@@ -378,10 +378,10 @@ async fn record_get_answers_at_once_and_leaves_drain_intact() {
     };
     let started = std::time::Instant::now();
     assert_eq!(code(conn.get_record("state").await), "no_value", "empty");
-    // The message names the record and says it exists (#596).
+    // The message names the record and describes its current state (#596).
     match conn.get_record("state").await {
         Err(aimdb_client::ClientError::ServerError { message, .. }) => assert_eq!(
-            message, "record `state` exists but has no value yet",
+            message, "record `state` currently has no value",
             "{message}"
         ),
         other => panic!("expected no_value, got {other:?}"),
