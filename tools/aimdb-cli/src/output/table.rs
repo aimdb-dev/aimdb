@@ -111,7 +111,77 @@ pub fn format_records_table(records: &[RecordMetadata]) -> String {
         ]);
     }
 
-    builder.build().with(Style::modern()).to_string()
+    let table = builder.build().with(Style::modern()).to_string();
+    match format_inbound_links_table(records) {
+        Some(links) => format!("{table}\n\n{}\n{links}", "Inbound links".bold()),
+        None => table,
+    }
+}
+
+/// Each inbound link's counters, how long since it last accepted a value,
+/// and its most recent rejection; `None` when no record has inbound links.
+fn format_inbound_links_table(records: &[RecordMetadata]) -> Option<String> {
+    let mut builder = Builder::default();
+    builder.push_record(vec![
+        "Record",
+        "Link",
+        "Accepted",
+        "Rejected",
+        "Last accepted",
+        "Last rejection",
+    ]);
+    let mut any = false;
+    for record in records {
+        for route in &record.inbound_routes {
+            any = true;
+            let s = &route.stats;
+            let rejected = s.malformed
+                + s.unsupported_format
+                + s.contract_mismatch
+                + s.too_new
+                + s.too_old
+                + s.shape_mismatch
+                + s.codec_mismatch
+                + s.decode_error;
+            let when = |at_ns: u64| match route.now_ns {
+                Some(now) => format!("{} ago", format_age(now.saturating_sub(at_ns))),
+                None => format!(
+                    "at {} s",
+                    super::format_ts(aimdb_client::Stamp::from_nanos(at_ns))
+                ),
+            };
+            let last_accepted = s
+                .last_accepted_ns
+                .map(when)
+                .unwrap_or_else(|| "never".dimmed().to_string());
+            let last_rejection = s
+                .last_rejection
+                .as_ref()
+                .map(|r| format!("{}, {}: {}", r.reason.red(), when(r.at_ns), r.detail))
+                .unwrap_or_else(|| "-".dimmed().to_string());
+            builder.push_record(vec![
+                record.record_key.clone(),
+                route.link.clone(),
+                s.accepted.to_string(),
+                rejected.to_string(),
+                last_accepted,
+                last_rejection,
+            ]);
+        }
+    }
+    any.then(|| builder.build().with(Style::modern()).to_string())
+}
+
+/// An elapsed time, coarser the longer it is: `850 ms`, `4.2 s`, `12 min`, `3 h`.
+fn format_age(ns: u64) -> String {
+    const MS: u64 = 1_000_000;
+    const S: u64 = 1_000 * MS;
+    match ns {
+        ns if ns < S => format!("{} ms", ns / MS),
+        ns if ns < 120 * S => format!("{}.{} s", ns / S, ns % S / (100 * MS)),
+        ns if ns < 120 * 60 * S => format!("{} min", ns / (60 * S)),
+        ns => format!("{} h", ns / (3600 * S)),
+    }
 }
 
 /// Shown for a value that is not set.
@@ -634,6 +704,81 @@ Permissions:
 │ app.config         │ Config      │ type-config      │ -              │ mailbox     │ 0         │ 3         │ yes      │ -                             │
 └────────────────────┴─────────────┴──────────────────┴────────────────┴─────────────┴───────────┴───────────┴──────────┴───────────────────────────────┘"
         );
+    }
+
+    /// #584: each inbound link's last accept and most recent rejection,
+    /// as an age on the instance clock.
+    #[test]
+    fn records_table_lists_inbound_links_with_their_last_values() {
+        use aimdb_client::{InboundRouteMetrics, InboundRouteStats, LastRejection};
+        use aimdb_core::graph::RecordOrigin;
+        use aimdb_core::record_id::{RecordId, StringKey};
+        use core::any::TypeId;
+
+        colored::control::set_override(false);
+        const S: u64 = 1_000_000_000;
+        let mut record = RecordMetadata::new(
+            RecordId::new(0),
+            StringKey::new("temp.hall"),
+            TypeId::of::<i32>(),
+            "Temperature".to_string(),
+            RecordOrigin::Passive,
+            "single_latest".to_string(),
+            Some(1),
+            1,
+            0,
+            false,
+            0,
+        );
+        record.type_id = "t".to_string();
+        record.inbound_routes = vec![
+            InboundRouteMetrics {
+                link: "mqtt://hall/temp".to_string(),
+                stats: InboundRouteStats {
+                    accepted: 12,
+                    too_new: 3,
+                    last_accepted_ns: Some(100 * S),
+                    last_rejection: Some(LastRejection {
+                        reason: "too_new".to_string(),
+                        at_ns: 197 * S + 500_000_000,
+                        received_name_id: Some(7),
+                        received_version: Some(3),
+                        accepted_min: Some(1),
+                        accepted_max: Some(2),
+                        detail: "received temperature@3, accepts temperature@1..=2".to_string(),
+                    }),
+                    ..Default::default()
+                },
+                now_ns: Some(200 * S),
+            },
+            InboundRouteMetrics {
+                link: "knx://1/2/3".to_string(),
+                stats: InboundRouteStats::default(),
+                now_ns: None,
+            },
+        ];
+
+        let table = format_records_table(&[record]);
+        let links = table.split_once("Inbound links\n").unwrap().1;
+        assert_eq!(
+            links,
+            "\
+┌───────────┬──────────────────┬──────────┬──────────┬───────────────┬───────────────────────────────────────────────────────────────────────┐
+│ Record    │ Link             │ Accepted │ Rejected │ Last accepted │ Last rejection                                                        │
+├───────────┼──────────────────┼──────────┼──────────┼───────────────┼───────────────────────────────────────────────────────────────────────┤
+│ temp.hall │ mqtt://hall/temp │ 12       │ 3        │ 100.0 s ago   │ too_new, 2.5 s ago: received temperature@3, accepts temperature@1..=2 │
+├───────────┼──────────────────┼──────────┼──────────┼───────────────┼───────────────────────────────────────────────────────────────────────┤
+│ temp.hall │ knx://1/2/3      │ 0        │ 0        │ never         │ -                                                                     │
+└───────────┴──────────────────┴──────────┴──────────┴───────────────┴───────────────────────────────────────────────────────────────────────┘"
+        );
+    }
+
+    #[test]
+    fn ages_get_coarser_as_they_grow() {
+        assert_eq!(format_age(850_000_000), "850 ms");
+        assert_eq!(format_age(4_250_000_000), "4.2 s");
+        assert_eq!(format_age(12 * 60 * 1_000_000_000), "12 min");
+        assert_eq!(format_age(3 * 3600 * 1_000_000_000), "3 h");
     }
 
     #[test]

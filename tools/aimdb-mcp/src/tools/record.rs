@@ -337,14 +337,32 @@ mod tests {
             stats: aimdb_client::InboundRouteStats {
                 accepted: 3,
                 too_new: 1,
+                last_accepted_ns: Some(2_000),
+                last_rejection: Some(aimdb_client::LastRejection {
+                    reason: "too_new".into(),
+                    at_ns: 1_500,
+                    received_name_id: Some(7),
+                    received_version: Some(3),
+                    accepted_min: Some(1),
+                    accepted_max: Some(2),
+                    detail: "received temperature@3, accepts temperature@1..=2".into(),
+                }),
                 ..Default::default()
             },
+            now_ns: Some(5_000),
         }];
         let v = serde_json::to_value(info).unwrap();
         let route = &v["inbound_routes"][0];
         assert_eq!(route["link"], json!("mqtt://sensors/temp"));
         assert_eq!(route["stats"]["accepted"], json!(3));
         assert_eq!(route["stats"]["too_new"], json!(1));
+        // #584: the most recent rejection and accept, on the instance clock.
+        assert_eq!(route["stats"]["last_accepted_ns"], json!(2_000));
+        assert_eq!(route["now_ns"], json!(5_000));
+        let last = &route["stats"]["last_rejection"];
+        assert_eq!(last["reason"], json!("too_new"));
+        assert_eq!(last["received_version"], json!(3));
+        assert_eq!(last["accepted_max"], json!(2));
     }
 
     /// A record without inbound links omits the field, as the metadata does.

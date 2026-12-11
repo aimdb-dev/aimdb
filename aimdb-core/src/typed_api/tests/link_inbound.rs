@@ -456,6 +456,11 @@ async fn admission_outcomes_are_counted_after_production_and_survive_reconnect()
     let snapshot = clone.stats(0).unwrap();
     assert_eq!(snapshot.accepted, 1);
     assert_eq!(snapshot.too_old, 1);
+    // The most recent rejection and accept are kept beside the counters.
+    let last = snapshot.last_rejection.as_ref().unwrap();
+    assert_eq!(last.reason, "too_old");
+    assert_eq!(last.detail, "received v0, accepts v1..=2");
+    assert!(last.at_ns >= snapshot.last_accepted_ns.unwrap());
     assert_eq!(
         snapshot.upgraded[0],
         crate::UpgradeCount { from: 1, count: 1 }
@@ -478,7 +483,12 @@ async fn admission_outcomes_are_counted_after_production_and_survive_reconnect()
         assert_eq!(metrics.len(), 1);
         assert_eq!(metrics[0].link, "mqtt://cmd/in");
         assert_eq!(metrics[0].stats, reconnected.stats(0).unwrap());
+        let now = metrics[0].now_ns.expect("a built database has a clock");
+        assert!(now >= metrics[0].stats.last_accepted_ns.unwrap());
         let json = serde_json::to_value(&records).unwrap();
-        assert!(json.to_string().contains("too_old"));
+        let route = &json[0]["inbound_routes"][0];
+        assert_eq!(route["stats"]["last_rejection"]["reason"], "too_old");
+        assert!(route["stats"]["last_accepted_ns"].is_u64());
+        assert!(route["now_ns"].is_u64());
     }
 }

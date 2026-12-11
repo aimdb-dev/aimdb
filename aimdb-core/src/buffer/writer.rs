@@ -29,9 +29,13 @@ impl<T: Clone + Send + 'static> WriteHandle<T> for RecordWriter<T> {
     /// The one place a value is stamped (design 058 §4.3): the clock is read
     /// immediately before the value enters the buffer.
     fn push(&self, value: T) {
-        if let Some(buf) = &self.buffer {
-            let stamp = self.clock.now();
-            buf.push(Stamped::new(value, WriteMetadata::new(stamp)));
-        }
+        self.push_stamped(value);
+    }
+
+    fn push_stamped(&self, value: T) -> Option<crate::clock::Stamp> {
+        let buf = self.buffer.as_ref()?;
+        let stamp = self.clock.now();
+        buf.push(Stamped::new(value, WriteMetadata::new(stamp)));
+        Some(stamp)
     }
 }

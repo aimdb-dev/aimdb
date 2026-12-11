@@ -214,7 +214,12 @@ impl McpServer {
                     and the declared data contract as schema_type and schema_version. Those two fields \
                     are absent when the record was configured without a schema. Records with inbound \
                     links also carry inbound_routes: per-link counters of accepted, upgraded and \
-                    rejected values (too_new, shape_mismatch, malformed, decode_error, ...). Use \
+                    rejected values (too_new, shape_mismatch, malformed, decode_error, ...), \
+                    last_accepted_ns, and last_rejection: the most recent rejection's reason, \
+                    at_ns, the contract the value claimed (received_name_id, received_version), \
+                    the accepted range and a detail text. Times are nanoseconds on the instance \
+                    clock; now_ns is that clock when the counters were read, so now_ns - \
+                    last_accepted_ns is how long a link has gone quiet. Use \
                     get_record to see an observed value.".to_string(),
                 input_schema: json!({
                     "type": "object",

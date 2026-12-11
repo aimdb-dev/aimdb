@@ -111,7 +111,8 @@ pub use link_wire::EnvelopeCarrier;
 mod ingest;
 pub use ingest::{
     AdmissionContext, AdmissionDetail, InboundRouteMetrics, InboundRouteStats, IngestDetail,
-    IngestError, IngestOutcome, IngestValue, Rejection, UpgradeCount,
+    IngestError, IngestOutcome, IngestValue, LastRejection, Rejection, UpgradeCount,
+    REJECTION_DETAIL_CAPACITY,
 };
 mod inbound_dispatch;
 mod inbound_key;

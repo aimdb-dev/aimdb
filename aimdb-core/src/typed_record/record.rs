@@ -1254,9 +1254,14 @@ impl<T: Send + Sync + 'static + Debug + Clone> AnyRecord for TypedRecord<T> {
             metadata.inbound_routes = self
                 .inbound_connectors
                 .iter()
-                .map(|link| crate::InboundRouteMetrics {
-                    link: link.url.to_string(),
-                    stats: link.stats(),
+                .map(|link| {
+                    let stats = link.stats();
+                    crate::InboundRouteMetrics {
+                        link: link.url.to_string(),
+                        stats,
+                        // Read after the stats: never before their stamps.
+                        now_ns: self.clock.as_ref().map(|c| c.now().as_nanos()),
+                    }
                 })
                 .collect();
             metadata
