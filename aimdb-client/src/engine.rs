@@ -327,8 +327,9 @@ impl AimxConnection {
     /// `Mailbox`). It returns at once and never moves this connection's drain
     /// cursor. Server errors:
     ///
-    /// - `not_found`: no such record. A server older than `no_value` also
-    ///   sends it for a record with no current value.
+    /// - `not_found`: the name is unknown or remote access is disabled for this
+    ///   record. Check the name, then check for `.with_remote_access()` in the
+    ///   record configuration. Older servers also send `not_found` for an empty record.
     /// - `no_value`: the record currently has no value. A mailbox can also be
     ///   empty after a consumer takes its pending value.
     /// - `unsupported`: the record is a ring (`SpmcRing`), which has no current

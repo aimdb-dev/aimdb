@@ -187,7 +187,9 @@ with no current value, so `record get` reports `unsupported` for it; use
 `watch` to follow its events.
 An empty `single_latest` or `mailbox` record reports `no_value`. A mailbox
 can be empty before its first write or after its consumer takes the value.
-An unknown name reports `not_found`.
+If `record get` reports `not_found`, check the record name. If the name is
+correct, check that the application enabled remote access for that record
+with `.with_remote_access()`.
 
 ```bash
 aimdb record get <RECORD> [OPTIONS]

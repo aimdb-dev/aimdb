@@ -169,9 +169,9 @@ pub async fn get_record(args: Option<Value>) -> McpResult<Value> {
     let client = super::shared_client(&endpoint).await?;
     let client = client.lock().await;
 
-    // One `record.get`, no retry: `not_found` (no such record), `no_value`
-    // (currently empty) and `unsupported` (a ring) come back at once
-    // and leave the session as it is. A stopped engine is replaced by `get_client` on the next call.
+    // One `record.get`, no retry. An unknown name or a record without remote access
+    // returns `not_found`. Empty records return `no_value` and rings return `unsupported`.
+    // Each error preserves the session. `get_client` replaces a stopped engine on the next call.
     let sample = client
         .get_record(&params.record_name)
         .await
