@@ -221,7 +221,12 @@ impl AimxConnection {
         let engine = tokio::spawn(engine_fut);
 
         let server_info = async {
-            let hello = json!({ "client": "aimdb-client", "version": PROTOCOL_VERSION });
+            // `no_value`: this client tells an empty record from an unknown one.
+            let hello = json!({
+                "client": "aimdb-client",
+                "version": PROTOCOL_VERSION,
+                "capabilities": [crate::protocol::CAP_NO_VALUE],
+            });
             let reply = timeout(connect_timeout, handle.call("hello", to_payload(&hello)?))
                 .await
                 .map_err(|_| ClientError::connection_failed(label, HANDSHAKE_TIMED_OUT))?
@@ -328,7 +333,8 @@ impl AimxConnection {
     /// cursor. Server errors:
     ///
     /// - `not_found`: no such record. A server older than `no_value` also
-    ///   sends it for a record with no value yet.
+    ///   sends it for a record with no value yet. (This client lists
+    ///   `no_value` in its `hello`, so a newer server uses that code.)
     /// - `no_value`: the record exists but holds no value yet (nothing has
     ///   written it).
     /// - `unsupported`: the record is a ring (`SpmcRing`), which has no current
