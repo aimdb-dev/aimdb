@@ -125,9 +125,9 @@ Run the pipeline with `cargo run`. With the default logger, look for three readi
 
 Press Ctrl+C to stop the pipeline.
 
-### A real fleet
+### Build a weather station
 
-[`aimdb-weather-mesh`](https://github.com/aimdb-dev/aimdb-weather-mesh) is the fleet behind [aimdb.dev](https://aimdb.dev): stations on cloud APIs, a KNX bus, Python and C++ publish over MQTT, and a hub derives dew point per station and serves it over AimX. Its station templates are the starting point for your own.
+[`aimdb-weather-mesh`](https://github.com/aimdb-dev/aimdb-weather-mesh) provides station templates for publishing weather readings over MQTT. The hub calculates the dew point for each station and serves it over AimX.
 
 [Usage guide](docs/aimdb-usage-guide.md)
 
@@ -286,7 +286,7 @@ cargo run -p hello-orchestration
 
 ## Proven in the open
 
-- **A fleet that runs in public.** [aimdb.dev](https://aimdb.dev) streams live weather stations through microcontroller, edge and cloud nodes, all built on this repository.
+- **Live schema evolution.** The [aimdb.dev demo](https://aimdb.dev/demo) shows how the hub upgrades older power readings and rejects unsupported versions.
 - **Migrations are tested both ways.** [Round-trip tests](aimdb-data-contracts/tests/migration_roundtrip.rs) cover upgrade and downgrade across multi-step chains.
 - **Same behaviour on every runtime.** A [shared conformance suite](aimdb-core/src/buffer/test_support.rs) runs every buffer on Tokio, Embassy and WASM.
 - **Performance is measured.** Per-message [allocation baselines](aimdb-bench/data/baselines) for Tokio, Embassy and WASM are committed to the repo.
