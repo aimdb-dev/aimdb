@@ -181,6 +181,22 @@ impl McpServer {
 
         let mut tools = vec![
             Tool {
+                name: "watch_record".into(),
+                description: "Watch one exact record for a bounded number of value updates. The current snapshot counts unless new_only is true. Each call opens a fresh subscription. Check outcome and skipped for timeout, disconnect or lost updates.".into(),
+                input_schema: json!({
+                    "type": "object",
+                    "required": ["record_name"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "endpoint": {"type": "string", "minLength": 1, "description": "AimX endpoint or @target. Defaults to --connect or AIMDB_CONNECT."},
+                        "record_name": {"type": "string", "minLength": 1, "description": "Exact record key without wildcards."},
+                        "count": {"type": "integer", "minimum": 1, "maximum": 100, "default": 1},
+                        "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 30, "default": 10},
+                        "new_only": {"type": "boolean", "default": false}
+                    }
+                }),
+            },
+            Tool {
                 name: "watch_instance".into(),
                 description: "Read-only. First call returns a baseline. Repeat with the same endpoints to wait for reachability or declared record schema changes. Changing the endpoint set resets the baseline. Two consecutive failed reads signal unreachable. A restart cannot be inferred. No background notifications.".into(),
                 input_schema: json!({
@@ -562,6 +578,9 @@ impl McpServer {
                 tools::discover_instances(None, false).await
             }
             "discover_instances" => tools::discover_instances(params.arguments, true).await,
+            "watch_record" => {
+                tools::watch_record::watch(&self.connection_pool, params.arguments).await
+            }
             "watch_instance" => {
                 tools::watch_instance::watch(
                     &self.instance_watch,
@@ -965,14 +984,26 @@ mod tests {
     async fn public_mode_blocks_watch_targets() {
         let server = McpServer::new().with_public_mode(true);
         server.set_state(ServerState::Ready).await;
-        let params = ToolCallParams {
-            name: "watch_instance".into(),
-            arguments: Some(json!({"endpoints":["/tmp/arbitrary.sock"]})),
-        };
-        assert!(matches!(
-            server.handle_tools_call(params).await,
-            Err(McpError::MethodNotFound(_))
-        ));
+        for (name, args) in [
+            (
+                "watch_instance",
+                json!({"endpoints":["/tmp/arbitrary.sock"]}),
+            ),
+            (
+                "watch_record",
+                json!({"endpoint":"/tmp/arbitrary.sock","record_name":"temperature"}),
+            ),
+        ] {
+            let params = ToolCallParams {
+                name: name.into(),
+                arguments: Some(args),
+            };
+            assert!(matches!(
+                server.handle_tools_call(params).await,
+                Err(McpError::MethodNotFound(_))
+            ));
+        }
+        assert_eq!(server.connection_pool.connection_count().await, 0);
         assert!(server.instance_watch.lock().await.is_none());
     }
 
