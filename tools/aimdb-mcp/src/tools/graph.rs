@@ -52,7 +52,7 @@ pub async fn graph_nodes(args: Option<Value>) -> McpResult<Value> {
 
     // Parse parameters
     let params: GraphNodesParams = serde_json::from_value(args.unwrap_or(Value::Null))
-        .map_err(|e| McpError::InvalidParams(format!("Invalid parameters: {}", e)))?;
+        .map_err(|e| McpError::InvalidParams(e.to_string()))?;
     let endpoint = super::resolve_endpoint(params.endpoint)?;
 
     debug!("🔌 Connecting to {}", endpoint);
@@ -88,7 +88,7 @@ pub async fn graph_edges(args: Option<Value>) -> McpResult<Value> {
 
     // Parse parameters
     let params: GraphEdgesParams = serde_json::from_value(args.unwrap_or(Value::Null))
-        .map_err(|e| McpError::InvalidParams(format!("Invalid parameters: {}", e)))?;
+        .map_err(|e| McpError::InvalidParams(e.to_string()))?;
     let endpoint = super::resolve_endpoint(params.endpoint)?;
 
     debug!("🔌 Connecting to {}", endpoint);
@@ -122,7 +122,7 @@ pub async fn graph_topo_order(args: Option<Value>) -> McpResult<Value> {
 
     // Parse parameters
     let params: GraphTopoOrderParams = serde_json::from_value(args.unwrap_or(Value::Null))
-        .map_err(|e| McpError::InvalidParams(format!("Invalid parameters: {}", e)))?;
+        .map_err(|e| McpError::InvalidParams(e.to_string()))?;
     let endpoint = super::resolve_endpoint(params.endpoint)?;
 
     debug!("🔌 Connecting to {}", endpoint);

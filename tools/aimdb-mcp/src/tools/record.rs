@@ -100,7 +100,7 @@ pub async fn list_records(args: Option<Value>) -> McpResult<Value> {
 
     // Parse parameters
     let params: ListRecordsParams = serde_json::from_value(args.unwrap_or(Value::Null))
-        .map_err(|e| McpError::InvalidParams(format!("Invalid parameters: {}", e)))?;
+        .map_err(|e| McpError::InvalidParams(e.to_string()))?;
 
     let endpoint = super::resolve_endpoint(params.endpoint)?;
     debug!("🔌 Connecting to {}", endpoint);
@@ -154,7 +154,7 @@ pub async fn get_record(args: Option<Value>) -> McpResult<Value> {
 
     // Parse parameters
     let params: GetRecordParams = serde_json::from_value(args.unwrap_or(Value::Null))
-        .map_err(|e| McpError::InvalidParams(format!("Invalid parameters: {}", e)))?;
+        .map_err(|e| McpError::InvalidParams(e.to_string()))?;
 
     let endpoint = super::resolve_endpoint(params.endpoint)?;
     debug!(
@@ -196,7 +196,7 @@ pub async fn set_record(args: Option<Value>) -> McpResult<Value> {
 
     // Parse parameters
     let params: SetRecordParams = serde_json::from_value(args.unwrap_or(Value::Null))
-        .map_err(|e| McpError::InvalidParams(format!("Invalid parameters: {}", e)))?;
+        .map_err(|e| McpError::InvalidParams(e.to_string()))?;
 
     let endpoint = super::resolve_endpoint(params.endpoint)?;
     debug!(
@@ -236,7 +236,7 @@ pub async fn drain_record(args: Option<Value>) -> McpResult<Value> {
 
     // Parse parameters
     let params: DrainRecordParams = serde_json::from_value(args.unwrap_or(Value::Null))
-        .map_err(|e| McpError::InvalidParams(format!("Invalid parameters: {}", e)))?;
+        .map_err(|e| McpError::InvalidParams(e.to_string()))?;
 
     let endpoint = super::resolve_endpoint(params.endpoint)?;
     debug!(
@@ -374,6 +374,40 @@ mod tests {
     fn record_info_omits_empty_inbound_routes() {
         let v = serde_json::to_value(record_info(None, None)).unwrap();
         assert!(!v.as_object().unwrap().contains_key("inbound_routes"));
+    }
+
+    /// `McpError::InvalidParams` adds the "Invalid parameters: " prefix itself, so a tool
+    /// must not add it again (#619).
+    #[tokio::test]
+    async fn invalid_params_name_the_prefix_once() {
+        let not_an_object = || Some(json!("not an object"));
+        let errors = [
+            list_records(not_an_object()).await.unwrap_err(),
+            get_record(not_an_object()).await.unwrap_err(),
+            set_record(not_an_object()).await.unwrap_err(),
+            drain_record(not_an_object()).await.unwrap_err(),
+            crate::tools::graph::graph_nodes(not_an_object())
+                .await
+                .unwrap_err(),
+            crate::tools::graph::graph_edges(not_an_object())
+                .await
+                .unwrap_err(),
+            crate::tools::graph::graph_topo_order(not_an_object())
+                .await
+                .unwrap_err(),
+        ];
+        for err in errors {
+            let message = err.message();
+            assert!(
+                message.starts_with("Invalid parameters: invalid type"),
+                "{message}"
+            );
+            assert_eq!(
+                message.matches("Invalid parameters").count(),
+                1,
+                "{message}"
+            );
+        }
     }
 
     #[tokio::test]
