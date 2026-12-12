@@ -64,6 +64,10 @@ pub(crate) enum SessionEvent<'a> {
         topic: &'a str,
         skipped: u64,
     },
+    MirrorWaiting {
+        topic: &'a str,
+        error: &'a RpcError,
+    },
     MirrorInterrupted {
         topic: &'a str,
     },
@@ -72,7 +76,7 @@ pub(crate) enum SessionEvent<'a> {
     },
     MirrorStopped {
         topic: &'a str,
-        /// The permanent error, or `None` if a new subscription could not be queued.
+        /// The permanent error, or `None` when the engine stops.
         error: Option<&'a RpcError>,
     },
     HelloRefused,
@@ -169,6 +173,9 @@ pub(crate) fn report(event: SessionEvent<'_>) {
             topic,
             skipped
         ),
+        SessionEvent::MirrorWaiting { topic, error } => {
+            log_warn!(target: target::CLIENT, "subscription '{}' waiting to retry: {:?}", topic, error)
+        }
         SessionEvent::MirrorInterrupted { topic } => log_warn!(
             target: target::CLIENT,
             "inbound mirror '{}' interrupted: subscription ended",
@@ -188,7 +195,7 @@ pub(crate) fn report(event: SessionEvent<'_>) {
         ),
         SessionEvent::MirrorStopped { topic, error: None } => log_warn!(
             target: target::CLIENT,
-            "inbound mirror '{}' stopped: could not queue a subscription",
+            "inbound mirror '{}' stopped: client engine stopped",
             topic
         ),
         SessionEvent::HelloRefused => log_error!(

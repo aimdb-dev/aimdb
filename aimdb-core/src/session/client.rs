@@ -12,6 +12,9 @@
 //! `futures` channels. The demux loop uses the same **extract-then-act** shape as
 //! the server (compute a [`ClientStep`], then act once the arm borrows release).
 
+mod durable;
+use durable::{Durable, Registrations};
+
 use crate::backoff::{delay_ms, Backoff};
 use crate::session::events::{report, SessionEvent};
 
@@ -49,10 +52,8 @@ const MAX_COMMAND_QUEUE_CAP: usize = 8192;
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
     /// Redial after a dropped/failed connection instead of ending the engine.
-    /// Pending calls fail and the engine does not re-issue open subscriptions:
-    /// a [`ClientHandle::subscribe`] stream ends at the disconnect, and its
-    /// caller subscribes again to resume. [`pump_client`]'s inbound mirrors do
-    /// that themselves, so they resume once the engine is connected again.
+    /// Pending calls fail and one-shot subscriptions end. The engine replays
+    /// [`ClientHandle::subscribe_durable`] streams, including inbound mirrors.
     pub reconnect: bool,
     /// Base delay (ms) before the first redial; subsequent redials grow
     /// exponentially, capped at [`max_reconnect_delay`](Self::max_reconnect_delay).
@@ -129,8 +130,8 @@ impl ClientConfig {
 #[derive(Clone)]
 pub struct ClientHandle {
     cmd_tx: Sender<ClientCmd>,
-    /// Wakes the engine to reclaim abandoned calls by inspection, when the exact
-    /// [`ClientCmd::CancelCall`] never reaches it (see [`Self::enqueue`]).
+    /// Wake the engine for durable registration changes and lost call
+    /// cancellations (see [`Self::enqueue`]).
     ///
     /// A channel, not a flag: the caller learns of an eviction only from
     /// `force_send`'s return value, by which point the engine may already have
@@ -138,13 +139,10 @@ pub struct ClientHandle {
     /// one suffices — the sweep is idempotent, so one queued signal covers any
     /// number of lost cancellations.
     prune_tx: Sender<()>,
-    /// The engine's runtime and retry schedule, for an inbound mirror that
-    /// waits before subscribing again (see [`inbound_pump`]).
-    ctx: crate::RuntimeContext,
-    backoff: Backoff,
-    /// Correlation ids, allocated caller-side and shared by every clone.
+    registrations: Registrations,
+    /// One id space for caller commands and engine-issued durable subscriptions.
     ///
-    /// The *caller* numbers its requests so that abandoning one is race-free:
+    /// The *caller* numbers its calls so that abandoning one is race-free:
     /// the id is known before the command is queued, so the cancellation that
     /// follows on the same FIFO channel always names an entry the engine has
     /// already created (see [`CancelOnDrop`]). With engine-assigned ids there is
@@ -184,7 +182,6 @@ enum ClientCmd {
         id: u64,
         topic: String,
         events: Sender<Result<SubUpdate, RpcError>>,
-        report_eviction: bool,
     },
     Write {
         topic: String,
@@ -229,13 +226,18 @@ impl Drop for CancelOnDrop<'_> {
     }
 }
 
+fn allocate_id(ids: &AtomicUsize) -> Result<u64, RpcError> {
+    ids.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .map(|id| id as u64)
+        .map_err(|_| RpcError::Internal)
+}
+
 impl ClientHandle {
     /// Funnel a command to the engine, never blocking: a full channel evicts its
     /// oldest, so the bound is the channel's own and holds across cloned handles
     /// without an admission lock. Dropping the evictee drops its reply sender,
     /// which is how the displaced caller learns. Fails once the engine has stopped.
     ///
-    /// An evicted mirror subscribe reports a retryable error to its pump.
     /// An evicted [`ClientCmd::CancelCall`] needs a sweep: its entry is
     /// already in the engine's table, and nothing else
     /// frees it before the connection ends. Eviction is FIFO-oldest and a
@@ -249,22 +251,12 @@ impl ClientHandle {
                 self.request_prune();
                 Ok(())
             }
-            Ok(Some(ClientCmd::Subscribe {
-                events,
-                report_eviction: true,
-                ..
-            })) => {
-                // Still in the command queue, so this sink is empty. A plain EOF
-                // is reserved for a disconnect and should trigger an immediate retry.
-                let _ = events.try_send(Err(RpcError::Internal));
-                Ok(())
-            }
             Ok(_) => Ok(()),
             Err(_) => Err(RpcError::Internal),
         }
     }
 
-    /// Ask the engine to reclaim every abandoned pending call. The sweep is
+    /// Ask the engine to reconcile registrations and reclaim abandoned calls. The sweep is
     /// idempotent, so a full channel already carries the request.
     fn request_prune(&self) {
         let _ = self.prune_tx.try_send(());
@@ -285,10 +277,7 @@ impl ClientHandle {
     /// every variant to a protocol string) for a case that cannot be recovered
     /// from anyway.
     fn next_id(&self) -> Result<u64, RpcError> {
-        self.next_id
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .map(|id| id as u64)
-            .map_err(|_| RpcError::Internal)
+        allocate_id(&self.next_id)
     }
 
     /// One-shot RPC: send a request and await its single reply. Returns
@@ -348,21 +337,12 @@ impl ClientHandle {
         &self,
         topic: impl Into<String>,
     ) -> Result<BoxStream<'static, Result<SubUpdate, RpcError>>, RpcError> {
-        self.subscribe_inner(topic.into(), false)
-    }
-
-    fn subscribe_inner(
-        &self,
-        topic: String,
-        report_eviction: bool,
-    ) -> Result<BoxStream<'static, Result<SubUpdate, RpcError>>, RpcError> {
         let (events, rx) =
             async_channel::bounded::<Result<SubUpdate, RpcError>>(SUBSCRIBE_CHANNEL_CAP);
         self.enqueue(ClientCmd::Subscribe {
             id: self.next_id()?,
-            topic,
+            topic: topic.into(),
             events,
-            report_eviction,
         })?;
         // The receiver is itself a `Stream<Item = SubUpdate>`.
         Ok(Box::pin(rx))
@@ -379,7 +359,7 @@ impl ClientHandle {
 
 /// Build the client engine: returns a [`ClientHandle`] for issuing RPC and the
 /// engine future to drive on the runner (spawn-free). The future runs until all
-/// `ClientHandle` clones are dropped (graceful stop) — or, with
+/// handles and durable streams are dropped (graceful stop) — or, with
 /// [`ClientConfig::reconnect`] off, until the first disconnect.
 ///
 /// `ctx` is a [`RuntimeContext`](crate::RuntimeContext) (`db.runtime_ctx()`
@@ -400,17 +380,20 @@ where
         async_channel::bounded(config.max_offline_queue.clamp(1, MAX_COMMAND_QUEUE_CAP));
     // Capacity one: the signal is a request to sweep, not a queue of them.
     let (prune_tx, prune_rx) = async_channel::bounded(1);
+    let ids = Arc::new(AtomicUsize::new(1));
+    let durable = Durable::new(ids.clone());
     let handle = ClientHandle {
         cmd_tx,
         prune_tx,
-        ctx: ctx.clone(),
-        backoff: config.backoff(),
+        registrations: durable.registrations(),
         // Ids start at 1: `0` stays free as a "no correlation" sentinel for
         // protocols that want one.
-        next_id: Arc::new(AtomicUsize::new(1)),
+        next_id: ids,
         inline_envelopes: codec.carries_inline_envelopes(),
     };
-    let fut = Box::pin(client_loop(dialer, codec, config, cmd_rx, prune_rx, ctx));
+    let fut = Box::pin(client_loop(
+        dialer, codec, config, cmd_rx, prune_rx, ctx, durable,
+    ));
     (handle, fut)
 }
 
@@ -492,7 +475,7 @@ fn deliver(
     seq: u64,
     mut update: SubUpdate,
     mode: Delivery,
-) {
+) -> bool {
     let prev = last_seq.get(sub).copied().unwrap_or(0);
     let skipped = seq.saturating_sub(prev.saturating_add(1));
     // `None` here is a late update for a dropped sub — ignore.
@@ -506,7 +489,7 @@ fn deliver(
         if tx.capacity().is_some_and(|cap| tx.len() + reserved >= cap) {
             // Slow consumer: drop this update but leave `last_seq` so the
             // shortfall folds into the next delivered update's `skipped`.
-            return;
+            return false;
         }
         update.skipped = skipped;
         update.snapshot_end = mode == Delivery::BurstEnd;
@@ -514,6 +497,7 @@ fn deliver(
             // Delivered — advance the per-sub cursor, never rewind it.
             Ok(()) => {
                 last_seq.insert(sub.to_string(), seq.max(prev));
+                return true;
             }
             // Full despite the check above: only a channel without a capacity
             // gets here. Same as a slow consumer.
@@ -525,6 +509,7 @@ fn deliver(
             }
         }
     }
+    false
 }
 
 /// End a subscription with a terminal `err` and drop its sink.
@@ -550,11 +535,12 @@ enum ClientStep {
     Inbound(super::TransportResult<Option<Vec<u8>>>),
     /// The keepalive timer fired — send a `Ping`.
     Keepalive,
-    /// A cancellation was lost on the way here — reclaim abandoned calls by
-    /// inspecting the pending table instead of by id.
+    /// Reconcile durable streams and inspect the call table for lost cancellations.
     Prune,
     /// A caller command (or `None` = all handles dropped).
     Cmd(Option<ClientCmd>),
+    Durable,
+    Retry,
 }
 
 async fn client_loop<D, C>(
@@ -564,6 +550,7 @@ async fn client_loop<D, C>(
     cmd_rx: Receiver<ClientCmd>,
     prune_rx: Receiver<()>,
     ctx: crate::RuntimeContext,
+    mut durable: Durable,
 ) where
     D: Dialer,
     C: EnvelopeCodec,
@@ -573,34 +560,60 @@ async fn client_loop<D, C>(
     // Consecutive failed attempts; drives backoff and the attempt cap.
     let mut attempt: usize = 0;
     loop {
-        let conn = match dialer.connect().await {
-            Ok(conn) => {
+        if cmd_rx.is_closed() && cmd_rx.is_empty() {
+            return;
+        }
+        match offline(dialer.connect(), &prune_rx, &mut durable, &ctx).await {
+            None => return,
+            Some(Ok(conn)) => {
                 attempt = 0;
-                conn
+                match drive_connection(
+                    conn,
+                    &codec,
+                    &cmd_rx,
+                    &prune_rx,
+                    &config,
+                    &ctx,
+                    &mut durable,
+                )
+                .await
+                {
+                    Ended::HandlesDropped => return,
+                    Ended::Disconnected => durable.disconnected(),
+                }
             }
-            Err(e) => {
-                report(SessionEvent::DialFailed { error: &e });
-                // `Closed` is terminal — the dialer signals it will never succeed
-                // again (e.g. the caller stopped the bridge), so retrying would
-                // spin a permanently-failing redial forever. Only transient
-                // failures (`Io`, `Busy`) earn a backoff+retry. Other transports' dialers
-                // map connect failures to `Io`, never `Closed`, so this is safe.
-                if e == TransportError::Closed {
+            Some(Err(error)) => {
+                report(SessionEvent::DialFailed { error: &error });
+                // A stopped dialer will never reconnect.
+                if error == TransportError::Closed {
                     return;
                 }
-                match reconnect_after(&mut attempt, &config, &ctx).await {
-                    true => continue,
-                    false => return,
-                }
             }
-        };
+        }
+        let redial = reconnect_after(&mut attempt, &config, &ctx);
+        if offline(redial, &prune_rx, &mut durable, &ctx).await != Some(true) {
+            return;
+        }
+    }
+}
 
-        match drive_connection(conn, &codec, &cmd_rx, &prune_rx, &config, &ctx).await {
-            Ended::HandlesDropped => return,
-            Ended::Disconnected => match reconnect_after(&mut attempt, &config, &ctx).await {
-                true => continue,
-                false => return,
-            },
+/// A dial or sleep can stay pending indefinitely. Release dropped registrations
+/// and observe the last owner leaving without restarting the operation.
+async fn offline<F: core::future::Future>(
+    operation: F,
+    wake: &Receiver<()>,
+    durable: &mut Durable,
+    ctx: &crate::RuntimeContext,
+) -> Option<F::Output> {
+    let mut operation = core::pin::pin!(operation.fuse());
+    loop {
+        let mut changed = core::pin::pin!(wake.recv().fuse());
+        select_biased! {
+            result = operation => return Some(result),
+            signal = changed => {
+                signal.ok()?;
+                durable.collect(ctx);
+            }
         }
     }
 }
@@ -643,7 +656,7 @@ type PendingCalls = HashMap<u64, oneshot::Sender<CallReply>>;
 ///
 /// A dropped receiver is exactly what an abandoned [`ClientHandle::call`] leaves
 /// behind, so this needs no id and cannot miss an earlier loss. `O(N)`, but
-/// reached only from the eviction path; a surviving cancellation stays `O(1)`.
+/// shared with registration changes. A queued cancellation stays `O(1)`.
 fn sweep_abandoned(pending: &mut PendingCalls) {
     pending.retain(|_, reply| !reply.is_canceled());
 }
@@ -666,6 +679,7 @@ async fn drive_connection<C>(
     prune_rx: &Receiver<()>,
     config: &ClientConfig,
     ctx: &crate::RuntimeContext,
+    durable: &mut Durable,
 ) -> Ended
 where
     C: EnvelopeCodec + ?Sized,
@@ -724,8 +738,13 @@ where
         }
     }
 
+    // Bound the command prefix once. Interleave reads with queued writes and
+    // calls so replies cannot deadlock a full-duplex connection during replay.
+    let mut backlog = cmd_rx.len();
+    durable.collect(ctx);
+    let mut read_first = true;
     loop {
-        // Biased toward the server read. The select only decides the next step.
+        let can_replay = backlog == 0 && durable.has_work();
         let step = {
             let mut recv = conn.recv().fuse();
             // The armed idle timer (see above); with no interval it parks on
@@ -746,25 +765,43 @@ where
                 }
             }
             .fuse());
-            select_biased! {
-                // ---- inbound from server: Reply / Event / Snapshot / Pong --
-                r = recv => ClientStep::Inbound(r),
-                // ---- keepalive: the idle timer fired ------------------------
-                _ = keepalive => ClientStep::Keepalive,
-                // ---- a lost cancellation asked for a sweep ------------------
-                // Above `cmd`: a full command queue is what raises the signal,
-                // so a lower arm would be starved by its own trigger.
-                _ = prune => ClientStep::Prune,
-                // ---- caller commands from ClientHandle ---------------------
-                // `recv()` errors only when every `ClientHandle` is dropped → `None`.
-                c = cmd => ClientStep::Cmd(c.ok()),
+            let mut work = core::pin::pin!(async {
+                if !can_replay {
+                    core::future::pending::<()>().await;
+                }
+            }
+            .fuse());
+            // Alternate reads and control work under sustained inbound traffic.
+            let mut retry = &mut durable.timer;
+            if read_first {
+                select_biased! {
+                    r = recv => ClientStep::Inbound(r),
+                    _ = keepalive => ClientStep::Keepalive,
+                    _ = prune => ClientStep::Prune,
+                    _ = retry => ClientStep::Retry,
+                    _ = work => ClientStep::Durable,
+                    c = cmd => ClientStep::Cmd(c.ok()),
+                }
+            } else {
+                select_biased! {
+                    _ = keepalive => ClientStep::Keepalive,
+                    _ = prune => ClientStep::Prune,
+                    _ = retry => ClientStep::Retry,
+                    _ = work => ClientStep::Durable,
+                    c = cmd => ClientStep::Cmd(c.ok()),
+                    r = recv => ClientStep::Inbound(r),
+                }
             }
         };
 
+        read_first = !matches!(step, ClientStep::Inbound(_));
         // Frames and commands are link activity; only a genuinely idle link
         // needs a Ping. A sweep is local bookkeeping with no wire traffic, so a
         // busy-cancelling caller must not suppress the keepalive with it.
-        if !matches!(step, ClientStep::Keepalive | ClientStep::Prune) {
+        if !matches!(
+            step,
+            ClientStep::Keepalive | ClientStep::Prune | ClientStep::Retry
+        ) {
             last_activity = ctx.time().now().as_nanos();
         }
 
@@ -790,13 +827,15 @@ where
                         if let Some(tx) = pending.remove(&id) {
                             let _ = tx.send(result);
                         } else if let Err(err) = result {
-                            // A subscribe is acked implicitly by its events; the
-                            // server replies only on failure, carrying the subscribe
-                            // `id` (never a pending call). Surface the rejection as a
-                            // terminal error item before dropping the sink, so the
-                            // subscriber can tell "denied" from a disconnect-shaped
-                            // stream end instead of re-subscribing forever.
-                            end_sub(&mut subs, &mut last_seq, &id.to_string(), err);
+                            // Subscribe replies share the caller's id space. Only
+                            // durable subscriptions retry transient refusals.
+                            let sub = id.to_string();
+                            if let Some(err) = durable.failed(&sub, err, config, ctx) {
+                                end_sub(&mut subs, &mut last_seq, &sub, err);
+                            } else {
+                                subs.remove(&sub);
+                                last_seq.remove(&sub);
+                            }
                         }
                     }
                     Ok(Outbound::Event {
@@ -805,17 +844,21 @@ where
                         topic,
                         ts,
                         data,
-                    }) => deliver(
-                        &mut subs,
-                        &mut last_seq,
-                        sub,
-                        seq,
-                        match topic {
-                            Some(topic) => SubUpdate::tagged(Arc::from(topic), data, ts),
-                            None => SubUpdate::new(data, ts),
-                        },
-                        Delivery::Event,
-                    ),
+                    }) => {
+                        if deliver(
+                            &mut subs,
+                            &mut last_seq,
+                            sub,
+                            seq,
+                            match topic {
+                                Some(topic) => SubUpdate::tagged(Arc::from(topic), data, ts),
+                                None => SubUpdate::new(data, ts),
+                            },
+                            Delivery::Event,
+                        ) {
+                            durable.delivered(sub);
+                        }
+                    }
                     // Snapshots ride the same accounting as events (they share
                     // the subscription's `seq` space), so a late-join burst that
                     // overruns a slow consumer's sink is reported as `skipped`
@@ -830,18 +873,22 @@ where
                         topic,
                         ts,
                         data,
-                    }) => deliver(
-                        &mut subs,
-                        &mut last_seq,
-                        sub,
-                        seq,
-                        SubUpdate::tagged(Arc::from(topic), data, ts),
-                        if last {
-                            Delivery::BurstEnd
-                        } else {
-                            Delivery::BurstBody
-                        },
-                    ),
+                    }) => {
+                        if deliver(
+                            &mut subs,
+                            &mut last_seq,
+                            sub,
+                            seq,
+                            SubUpdate::tagged(Arc::from(topic), data, ts),
+                            if last {
+                                Delivery::BurstEnd
+                            } else {
+                                Delivery::BurstBody
+                            },
+                        ) {
+                            durable.delivered(sub);
+                        }
+                    }
                     Ok(Outbound::Pong) => {}
                     // Explicit subscribe ack — informational; the sink already exists.
                     Ok(Outbound::Subscribed { .. }) => {}
@@ -849,15 +896,33 @@ where
                     // subscription: end it with an error the subscriber sees,
                     // as a refusal does, instead of dropping the frame unseen.
                     Err(CodecError::MissingStamp { sub }) => {
-                        end_sub(&mut subs, &mut last_seq, &sub, RpcError::Protocol)
+                        if let Some(err) = durable.failed(&sub, RpcError::Protocol, config, ctx) {
+                            end_sub(&mut subs, &mut last_seq, &sub, err);
+                        } else {
+                            subs.remove(&sub);
+                            last_seq.remove(&sub);
+                        }
                     }
                     Err(_e) => continue, // skip a malformed frame, keep the connection
                 }
             }
 
-            // A cancellation was dropped by the bounded command queue, so the
-            // engine can't be told *which* entry died — but it can see it.
-            ClientStep::Prune => sweep_abandoned(&mut pending),
+            // One wake covers all registrations, drops and lost cancellations.
+            ClientStep::Prune => {
+                sweep_abandoned(&mut pending);
+                durable.collect(ctx);
+            }
+            ClientStep::Retry => durable.retry(ctx),
+            ClientStep::Durable => {
+                if let Some(message) = durable.next(&mut subs, &mut last_seq) {
+                    out.clear();
+                    if codec.encode_inbound(message, &mut out).is_err()
+                        || conn.send(&out).await.is_err()
+                    {
+                        return Ended::Disconnected;
+                    }
+                }
+            }
 
             ClientStep::Keepalive => {
                 // `keepalive_timer` is `Some` whenever this step fires.
@@ -889,6 +954,7 @@ where
             }
 
             ClientStep::Cmd(cmd) => {
+                backlog = backlog.saturating_sub(1);
                 let cmd = match cmd {
                     Some(cmd) => cmd,
                     None => return Ended::HandlesDropped, // all handles dropped
@@ -981,10 +1047,9 @@ where
 /// and displaces the oldest command when it is full, so during an outage that
 /// queue, not the record buffer, decides what survives.
 ///
-/// Across a reconnect, each inbound pump subscribes again and the server's
-/// late-join snapshot brings its record up to date. Each pump owns a handle
-/// clone until its future exits or is dropped. Drop the pump futures as well
-/// as external handles when shutting down via the last handle.
+/// The engine replays inbound subscriptions after queued outage commands.
+/// A peer with a current value can send a fresh snapshot. Each inbound
+/// stream and the outbound pump keep the engine alive until dropped.
 /// Outbound routes forward only new writes; a value written during the outage
 /// waits in the command queue.
 pub fn pump_client(
@@ -1024,7 +1089,13 @@ pub fn pump_client(
     // The dispatcher applies each route's deserializer and produces the
     // value; one subscription per unique remote topic feeds it.
     for id in inbound.subscriptions() {
-        pumps.push(Box::pin(inbound_pump(handle.clone(), inbound.clone(), id)));
+        let stream = handle.subscribe_durable(id.as_ref()).map_err(|_| {
+            crate::DbError::InvalidOperation {
+                operation: "pump_client".into(),
+                reason: "session engine stopped during subscription registration".into(),
+            }
+        })?;
+        pumps.push(Box::pin(inbound_pump(stream, inbound.clone(), id)));
     }
 
     Ok(pumps)
@@ -1079,82 +1150,27 @@ pub fn refuse_inline_envelopes(
 /// **Loss contract: a mirror is latest-state, best-effort.** A mirrored record
 /// answers "what is the current value", not "what was every value" — so a gap
 /// reported by the server ([`SubUpdate::skipped`], raised when a subscription's
-/// sink overran) is *logged and stepped over*, never backfilled. The mirror does
-/// not resync, and a consumer must not read a mirrored record as a complete
-/// history. Callers that need gap-aware delivery subscribe through
-/// `AimxConnection` (`aimdb-client`), which surfaces `skipped` per update;
-/// [`ClientHandle::subscribe`] carries the same metadata for anyone riding the
-/// handle directly.
-///
-/// **Reconnects.** The engine ends every subscription at a disconnect, so a
-/// stream that ends without an error is subscribed again. The new subscribe
-/// waits in the command queue while the engine redials and goes out on the
-/// next connection, where the server's late-join snapshot brings the record
-/// up to date. Queue eviction and retryable subscription errors use the
-/// client's reconnect backoff. A disconnect queues a new subscribe immediately,
-/// including for quiet topics. Permanent subscription errors stop the mirror.
-async fn inbound_pump(handle: ClientHandle, inbound: crate::InboundDispatch, id: Arc<str>) {
-    let topic = id.as_ref();
-    // Consecutive retryable failures since the last update or disconnect.
-    let mut failures: u32 = 0;
-    // Between an interruption and the first update after it.
-    let mut interrupted = false;
-    loop {
-        if failures > 0 {
-            let delay = delay_ms(failures, handle.ctx.ops().random_u32(), &handle.backoff);
-            handle
-                .ctx
-                .time()
-                .sleep(core::time::Duration::from_millis(delay))
-                .await;
+/// sink overran) is logged and stepped over. Reconnect snapshots refresh the
+/// current value where available. They cannot reconstruct missing history.
+async fn inbound_pump(
+    mut stream: BoxStream<'static, Result<SubUpdate, RpcError>>,
+    inbound: crate::InboundDispatch,
+    id: Arc<str>,
+) {
+    while let Some(item) = stream.next().await {
+        let Ok(update) = item else { return };
+        if update.skipped > 0 {
+            report(SessionEvent::MirrorGap {
+                topic: &id,
+                skipped: update.skipped,
+            });
         }
-        let mut stream = match handle.subscribe_inner(topic.into(), true) {
-            Ok(s) => s,
-            // The engine has closed its queue, or correlation IDs are exhausted.
-            Err(_) => {
-                report(SessionEvent::MirrorStopped { topic, error: None });
-                return;
-            }
-        };
-        loop {
-            match stream.next().await {
-                Some(Ok(update)) => {
-                    failures = 0;
-                    if interrupted {
-                        interrupted = false;
-                        report(SessionEvent::MirrorResumed { topic });
-                    }
-                    // Per the loss contract above: surface the hole, keep mirroring.
-                    if update.skipped > 0 {
-                        report(SessionEvent::MirrorGap {
-                            topic,
-                            skipped: update.skipped,
-                        });
-                    }
-                    inbound.dispatch(topic, &update.data);
-                }
-                Some(Err(RpcError::NotFound | RpcError::Internal | RpcError::Protocol)) => {
-                    failures = failures.saturating_add(1);
-                    break;
-                }
-                None => {
-                    failures = 0;
-                    break;
-                }
-                Some(Err(e)) => {
-                    report(SessionEvent::MirrorStopped {
-                        topic,
-                        error: Some(&e),
-                    });
-                    return;
-                }
-            }
-        }
-        if !interrupted {
-            interrupted = true;
-            report(SessionEvent::MirrorInterrupted { topic });
-        }
+        inbound.dispatch(&id, &update.data);
     }
+    report(SessionEvent::MirrorStopped {
+        topic: &id,
+        error: None,
+    });
 }
 
 #[cfg(test)]
