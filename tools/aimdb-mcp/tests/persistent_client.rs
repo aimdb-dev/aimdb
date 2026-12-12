@@ -122,3 +122,43 @@ async fn the_records_resource_uses_the_pool() {
         .expect("read the records resource");
     assert_eq!(pool.connection_count().await, 1, "the pool made the client");
 }
+
+#[tokio::test]
+async fn watch_instance_follows_a_restart_without_schema_metadata() {
+    use aimdb_mcp::tools::watch_instance::watch;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("aimdb.sock");
+    let server = Server::start(&sock);
+    let pool = ConnectionPool::new();
+    let state = tokio::sync::Mutex::new(None);
+    let poll = || {
+        watch(
+            &state,
+            &pool,
+            Some(json!({"endpoints":[sock],"timeout_seconds":2})),
+        )
+    };
+
+    let baseline = poll().await.unwrap();
+    assert_eq!(baseline["status"], "baseline");
+    assert_eq!(baseline["instances"][0]["status"], "reachable");
+    assert_eq!(baseline["instances"][0]["last_known_contracts"], json!({}));
+    let unchanged = poll().await.unwrap();
+    assert_eq!(unchanged["status"], "timeout");
+    assert_eq!(unchanged["events"], json!([]));
+
+    drop(server);
+    let outage = poll().await.unwrap();
+    assert_eq!(
+        outage["events"],
+        json!([{"endpoint":sock,"event":"unreachable"}])
+    );
+    let _restarted = Server::start(&sock);
+    let recovery = poll().await.unwrap();
+    assert_eq!(
+        recovery["events"],
+        json!([{"endpoint":sock,"event":"reachable"}])
+    );
+}

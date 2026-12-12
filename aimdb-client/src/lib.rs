@@ -53,6 +53,7 @@ pub mod serial;
 // Saved endpoints, dialed as `@name`.
 pub mod targets;
 pub mod watch;
+pub mod watch_instance;
 mod wire;
 
 // Re-export main types for convenience. `AimxConnection` is the engine-based
