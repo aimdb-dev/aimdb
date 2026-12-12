@@ -119,7 +119,7 @@ pub fn parse_time(arg: &str, now_ms: u64) -> Result<u64, String> {
 /// `<n><unit>` with unit `s`, `m`, `h` or `d`, in milliseconds.
 fn parse_duration_ms(arg: &str) -> Option<u64> {
     let unit_at = arg.len().checked_sub(1)?;
-    let (n, unit) = arg.split_at(unit_at);
+    let (n, unit) = arg.split_at_checked(unit_at)?;
     if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -215,6 +215,7 @@ mod tests {
             "1.5h",
             "24 h",
             "3w",
+            "1日",
             "yesterday",
             "2026-12-12",
         ] {
