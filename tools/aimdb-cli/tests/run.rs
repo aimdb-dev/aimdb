@@ -158,6 +158,42 @@ fn a_git_source_runs_the_chosen_revision_after_confirmation() {
 }
 
 #[test]
+fn git_checkout_ignores_inherited_work_tree() {
+    let root = tempfile::tempdir().unwrap();
+    let (repo, _) = git_repo(root.path());
+    let other = root.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    git(&other, &["init", "--quiet"]);
+    let untracked = other.join("keep");
+    std::fs::write(&untracked, "keep").unwrap();
+
+    let out = Command::new(AIMDB)
+        .args(["run", "--git", repo.to_str().unwrap()])
+        .env("AIMDB_CACHE_DIR", root.path().join("cache"))
+        .env("GIT_DIR", other.join(".git"))
+        .env("GIT_WORK_TREE", &other)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let err = stderr(&out);
+    assert!(err.contains("confirmation declined"), "{err}");
+    assert!(untracked.exists());
+    assert!(!other.join("Cargo.toml").exists());
+}
+
+#[test]
+fn a_tag_cannot_redirect_an_abbreviated_commit() {
+    let root = tempfile::tempdir().unwrap();
+    let (repo, v1) = git_repo(root.path());
+    let short = &v1[..10];
+    git(&repo, &["tag", short]);
+    let args = ["--git", repo.to_str().unwrap(), "--rev", short];
+    let out = aimdb_run(root.path(), &args, "");
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("Build and run it?"));
+}
+
+#[test]
 fn declining_builds_and_runs_nothing() {
     let root = tempfile::tempdir().unwrap();
     let (repo, _) = git_repo(root.path());
