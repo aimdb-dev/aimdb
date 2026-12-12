@@ -161,8 +161,21 @@ fn run_db_thread(conn: Connection, rx: std::sync::mpsc::Receiver<DbCommand>) {
                         continue;
                     }
                 };
+                // Keep each record's newest row, however old: a record that
+                // has not changed for longer than the retention still has a
+                // latest value. Ties on `stored_at` are broken by `id`, the
+                // same order `query` uses for "latest".
                 let result = conn
-                    .prepare_cached("DELETE FROM record_history WHERE stored_at < ?1")
+                    .prepare_cached(
+                        "DELETE FROM record_history AS h
+                         WHERE h.stored_at < ?1
+                           AND EXISTS (
+                               SELECT 1 FROM record_history AS n
+                               WHERE n.record_name = h.record_name
+                                 AND (n.stored_at > h.stored_at
+                                      OR (n.stored_at = h.stored_at AND n.id > h.id))
+                           )",
+                    )
                     .and_then(|mut stmt| stmt.execute(params![cutoff]))
                     .map(|n| n as u64)
                     .map_err(|e| PersistenceError::Backend(e.to_string()));
@@ -411,26 +424,76 @@ mod tests {
         let backend = SqliteBackend::new(&db_path).unwrap();
 
         let value = serde_json::json!({"celsius": 20.0});
-        backend.store("temp.a", &value, 1000).await.unwrap();
-        backend.store("temp.b", &value, 2000).await.unwrap();
-        backend.store("temp.c", &value, 3000).await.unwrap();
+        for ts in [1000u64, 2000, 3000] {
+            backend.store("temp.a", &value, ts).await.unwrap();
+        }
+        backend.store("temp.b", &value, 1500).await.unwrap();
+        backend.store("temp.b", &value, 4000).await.unwrap();
 
-        // Delete rows older than 2500
+        // Delete rows older than 2500: temp.a 1000/2000 and temp.b 1500.
         let deleted = backend.cleanup(2500).await.unwrap();
-        assert_eq!(deleted, 2); // 1000 and 2000
+        assert_eq!(deleted, 3);
 
-        // Only the 3000 row remains
-        let results = backend
-            .query(
-                "temp.*",
-                QueryParams {
-                    ..Default::default()
-                },
-            )
+        let mut stamps: Vec<(String, u64)> = backend
+            .query("temp.*", QueryParams::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.record_name, r.stored_at))
+            .collect();
+        stamps.sort();
+        assert_eq!(
+            stamps,
+            vec![("temp.a".into(), 3000), ("temp.b".into(), 4000)]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_cleanup_keeps_latest_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test_keep_latest.db");
+        let backend = SqliteBackend::new(&db_path).unwrap();
+
+        // temp.stale has not changed since 2000; every row is past the cutoff.
+        backend
+            .store("temp.stale", &serde_json::json!({"v": 1}), 1000)
             .await
             .unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].stored_at, 3000);
+        backend
+            .store("temp.stale", &serde_json::json!({"v": 2}), 2000)
+            .await
+            .unwrap();
+        // temp.single has only one row, also past the cutoff.
+        backend
+            .store("temp.single", &serde_json::json!({"v": 9}), 500)
+            .await
+            .unwrap();
+        // Two rows with the same timestamp: the later insert is the latest.
+        backend
+            .store("temp.tie", &serde_json::json!({"v": "first"}), 700)
+            .await
+            .unwrap();
+        backend
+            .store("temp.tie", &serde_json::json!({"v": "second"}), 700)
+            .await
+            .unwrap();
+
+        let deleted = backend.cleanup(10_000).await.unwrap();
+        assert_eq!(deleted, 2); // temp.stale@1000 and the first temp.tie row
+
+        let results = backend
+            .query("temp.*", QueryParams::default())
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 3);
+        let get = |name: &str| results.iter().find(|r| r.record_name == name).unwrap();
+        assert_eq!(get("temp.stale").stored_at, 2000);
+        assert_eq!(get("temp.stale").value, serde_json::json!({"v": 2}));
+        assert_eq!(get("temp.single").value, serde_json::json!({"v": 9}));
+        assert_eq!(get("temp.tie").value, serde_json::json!({"v": "second"}));
+
+        // A second pass deletes nothing: each record is down to one row.
+        assert_eq!(backend.cleanup(10_000).await.unwrap(), 0);
     }
 
     #[tokio::test]

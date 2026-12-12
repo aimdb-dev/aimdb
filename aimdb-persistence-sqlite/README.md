@@ -140,7 +140,7 @@ the schema cannot be applied.
 |---|---|
 | `store(name, value, timestamp)` | Insert one row |
 | `query(pattern, params)` | Window-function SELECT with optional `*` wildcard, time range, and per-record limit |
-| `cleanup(older_than)` | DELETE rows where `stored_at < older_than`; returns row count |
+| `cleanup(older_than)` | DELETE rows where `stored_at < older_than`, keeping each record's newest row; returns row count |
 
 ### `QueryParams`
 
@@ -187,7 +187,7 @@ cargo test -p aimdb-persistence-sqlite
 The test suite covers:
 - Store and wildcard query
 - Time-range query with boundary inclusion
-- Retention cleanup (row count verification)
+- Retention cleanup (row count verification, newest row per record kept)
 - SQL LIKE pattern escaping (`_` must not match arbitrary characters)
 
 ## Related Crates
