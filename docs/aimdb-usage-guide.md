@@ -551,6 +551,13 @@ to the registered link and survive dispatcher clones and reconnects. With
 `observability` enabled they also appear in each record's `inbound_routes`
 metrics in `record.list` and `record.get`.
 
+With `observability`, each route also reports a best-effort `last_admission`
+through AimX and MCP `list_records`. Its `source_version` is the incoming
+version when known, even after an upgrade. Its `outcome` is `accepted`,
+`upgraded` or `rejected`, with a `reason` for rejections. An advancing
+`at_ns` shows activity within one instance lifetime. Multiple decisions
+can share a timestamp. A later success leaves `last_rejection` intact.
+
 Record metadata includes `latest_write_ns` when the record holds state: the
 write stamp of its current value, in nanoseconds since instance start. A
 write through any link or producer updates it. Only state has a current

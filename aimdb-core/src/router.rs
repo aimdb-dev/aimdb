@@ -170,7 +170,11 @@ impl Router {
                 let m = TopicMatch::new(resource_id, &route.names, &spans, key);
                 match (route.ingest)(ctx, &m, payload) {
                     Ok(outcome) => {
-                        route.stats.accept(outcome);
+                        route.stats.accept(
+                            outcome,
+                            #[cfg(feature = "observability")]
+                            ctx.clock().now(),
+                        );
                         routed = true;
 
                         log_debug!("Routed message on '{}' to producer", resource_id);

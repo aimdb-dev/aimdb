@@ -151,17 +151,25 @@ async fn board_on(master: File, hellos: Arc<AtomicUsize>) -> Board {
             .with_remote_access();
     });
     builder.configure(key_state_2, |reg| {
-        reg.buffer(BufferCfg::SingleLatest).with_remote_access();
+        reg.buffer(BufferCfg::SingleLatest)
+            .with_remote_access()
+            .link_from("serial://reading")
+            .with_admitting_deserializer(&[1], |_, _, bytes| {
+                Ok(aimdb_core::IngestValue::upgraded(
+                    Reading { n: bytes[0] as u64 },
+                    1,
+                ))
+            })
+            .finish();
     });
     builder.configure(key_config_3, |reg| {
         reg.buffer(BufferCfg::SingleLatest).with_remote_access();
     });
     let (board, runner) = builder.build().await.expect("build board");
     tokio::spawn(runner.run());
-    board
-        .producer(key_state_2)
+    aimdb_core::InboundDispatch::new(&board, "serial", &aimdb_core::ExactGrammar)
         .unwrap()
-        .produce(Reading { n: 42 });
+        .dispatch("reading", &[42]);
 
     relay(master, line_end, hellos);
     board
@@ -277,7 +285,13 @@ async fn every_tool_shares_the_drain_session_over_serial() {
     let listed = tools::list_records(at(json!({})))
         .await
         .expect("list_records");
-    assert_eq!(listed.as_array().unwrap().len(), 3);
+    let records = listed.as_array().unwrap();
+    assert_eq!(records.len(), 3);
+    let state = records.iter().find(|r| r["record_key"] == "state").unwrap();
+    let last = &state["inbound_routes"][0]["stats"]["last_admission"];
+    assert_eq!(last["source_version"], 1);
+    assert_eq!(last["outcome"], "upgraded");
+    assert!(last["at_ns"].is_u64());
     tools::set_record(at(json!({ "record_name": "config", "value": { "n": 7 } })))
         .await
         .expect("set_record");

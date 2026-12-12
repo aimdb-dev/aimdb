@@ -199,21 +199,28 @@ impl core::error::Error for IngestError {}
 /// Successful fused ingest result. Reported only after the value was produced.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IngestOutcome {
-    upgraded_from: Option<u32>,
+    source_version: Option<u32>,
+    upgraded: bool,
 }
 impl IngestOutcome {
     pub const fn current() -> Self {
         Self {
-            upgraded_from: None,
+            source_version: None,
+            upgraded: false,
         }
     }
     pub const fn upgraded(from: u32) -> Self {
         Self {
-            upgraded_from: Some(from),
+            source_version: Some(from),
+            upgraded: true,
         }
     }
     pub const fn upgraded_from(self) -> Option<u32> {
-        self.upgraded_from
+        if self.upgraded {
+            self.source_version
+        } else {
+            None
+        }
     }
 }
 
@@ -239,6 +246,16 @@ impl<T> IngestValue<T> {
         Self {
             value,
             outcome: IngestOutcome::current(),
+        }
+    }
+    /// A directly accepted value with a known source version.
+    pub fn current_version(value: T, version: u32) -> Self {
+        Self {
+            value,
+            outcome: IngestOutcome {
+                source_version: Some(version),
+                upgraded: false,
+            },
         }
     }
     pub fn upgraded(value: T, from: u32) -> Self {
@@ -280,6 +297,33 @@ pub struct InboundRouteStats {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub last_rejection: Option<LastRejection>,
+    /// Best effort, like last_rejection. Populated by observable instances.
+    #[cfg_attr(
+        feature = "remote",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub last_admission: Option<LastAdmission>,
+}
+
+/// Latest decision on this link, independent of the current record value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "remote", derive(serde::Serialize, serde::Deserialize))]
+pub struct LastAdmission {
+    #[cfg_attr(
+        feature = "remote",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub source_version: Option<u32>,
+    /// accepted, upgraded or rejected.
+    pub outcome: String,
+    /// Rejection counter name, only for rejected values.
+    #[cfg_attr(
+        feature = "remote",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub reason: Option<String>,
+    /// Nanoseconds since instance start. Multiple decisions can share a stamp.
+    pub at_ns: u64,
 }
 
 /// The most recent rejection on one link: when, why, and what the value
@@ -557,10 +601,19 @@ pub(crate) struct InboundStats {
     untracked_upgrades: Counter,
     /// Sorted by source version, fixed at registration.
     upgraded: Box<[(u32, Counter)]>,
+    #[cfg(feature = "observability")]
+    last_admission: SeqSlot<4>,
     last_rejection: SeqSlot<REJECTION_WORDS>,
 }
 
 const REJECTIONS: usize = 8;
+// Rejection indices and two success codes share the low bits of the header.
+#[cfg(feature = "observability")]
+const ACCEPTED: u32 = REJECTIONS as u32;
+#[cfg(feature = "observability")]
+const UPGRADED: u32 = ACCEPTED + 1;
+#[cfg(feature = "observability")]
+const _: () = assert!(UPGRADED < HAS_RECEIVED);
 
 /// The inverse of [`rejection_index`].
 const REJECTIONS_BY_INDEX: [Rejection; REJECTIONS] = [
@@ -600,6 +653,8 @@ impl InboundStats {
                 .into_iter()
                 .map(|from| (from, Counter::default()))
                 .collect(),
+            #[cfg(feature = "observability")]
+            last_admission: SeqSlot::default(),
             last_rejection: SeqSlot::default(),
         }
     }
@@ -625,10 +680,55 @@ impl InboundStats {
                 })
                 .collect(),
             untracked_upgrades: self.untracked_upgrades.get(),
+            #[cfg(not(feature = "observability"))]
+            last_admission: None,
+            #[cfg(feature = "observability")]
+            last_admission: self.last_admission.read().map(|[header, version, lo, hi]| {
+                let code = header & !HAS_RECEIVED;
+                let (outcome, reason) = match code {
+                    ACCEPTED => ("accepted", None),
+                    UPGRADED => ("upgraded", None),
+                    i => (
+                        "rejected",
+                        Some(REJECTIONS_BY_INDEX[i as usize].as_str().into()),
+                    ),
+                };
+                LastAdmission {
+                    source_version: (header & HAS_RECEIVED != 0).then_some(version),
+                    outcome: outcome.into(),
+                    reason,
+                    at_ns: u64::from(hi) << 32 | u64::from(lo),
+                }
+            }),
             last_rejection: self.last_rejection.read().map(|w| decode_rejection(&w)),
         }
     }
-    pub(crate) fn accept(&self, outcome: IngestOutcome) {
+    #[cfg(feature = "observability")]
+    fn record_admission(&self, version: Option<u32>, code: u32, at: Stamp) {
+        let header = if version.is_some() {
+            code | HAS_RECEIVED
+        } else {
+            code
+        };
+        let ns = at.as_nanos();
+        self.last_admission.write(&[
+            header,
+            version.unwrap_or_default(),
+            ns as u32,
+            (ns >> 32) as u32,
+        ]);
+    }
+    pub(crate) fn accept(
+        &self,
+        outcome: IngestOutcome,
+        #[cfg(feature = "observability")] at: Stamp,
+    ) {
+        #[cfg(feature = "observability")]
+        self.record_admission(
+            outcome.source_version,
+            if outcome.upgraded { UPGRADED } else { ACCEPTED },
+            at,
+        );
         self.accepted.increment();
         if let Some(from) = outcome.upgraded_from() {
             match self.upgraded.binary_search_by_key(&from, |(v, _)| *v) {
@@ -641,6 +741,15 @@ impl InboundStats {
     /// Formats its diagnostic into fixed storage; never allocates.
     pub(crate) fn reject(&self, error: &IngestError, at: Stamp) {
         self.rejected[rejection_index(error.reason())].increment();
+        #[cfg(feature = "observability")]
+        self.record_admission(
+            error
+                .admission()
+                .and_then(|a| a.received)
+                .map(|r| r.version()),
+            rejection_index(error.reason()) as u32,
+            at,
+        );
         self.last_rejection.write(&encode_rejection(error, at));
     }
 }
@@ -708,9 +817,21 @@ mod tests {
     fn snapshot_copies_every_counter() {
         let stats = InboundStats::new(&[3, 1, 3]);
         let at = Stamp::from_nanos;
-        stats.accept(IngestOutcome::current());
-        stats.accept(IngestOutcome::upgraded(1));
-        stats.accept(IngestOutcome::upgraded(2)); // not declared
+        let accept = |outcome| {
+            stats.accept(
+                outcome,
+                #[cfg(feature = "observability")]
+                at(30),
+            )
+        };
+        accept(IngestOutcome::current());
+        #[cfg(feature = "observability")]
+        assert_eq!(
+            stats.snapshot().last_admission.unwrap().source_version,
+            None
+        );
+        accept(IngestOutcome::upgraded(1));
+        accept(IngestOutcome::upgraded(2)); // not declared
         stats.reject(&IngestError::new(Rejection::TooNew, "newer"), at(40));
         stats.reject(&IngestError::from("bad"), at(50));
         let snapshot = stats.snapshot();
@@ -725,6 +846,13 @@ mod tests {
                     UpgradeCount { from: 3, count: 0 },
                 ],
                 untracked_upgrades: 1,
+                #[cfg(feature = "observability")]
+                last_admission: Some(LastAdmission {
+                    source_version: None,
+                    outcome: "rejected".into(),
+                    reason: Some("decode_error".into()),
+                    at_ns: 50
+                }),
                 last_rejection: Some(LastRejection {
                     reason: "decode_error".into(),
                     at_ns: 50,

@@ -252,7 +252,7 @@ pub fn admit<T: MigrationChain, D: PayloadDecoder>(
         return Err(decode_error(link, env, detail));
     }
     if received.version() == T::VERSION {
-        Ok(IngestValue::current(value))
+        Ok(IngestValue::current_version(value, received.version()))
     } else {
         Ok(IngestValue::upgraded(value, received.version()))
     }

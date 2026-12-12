@@ -145,7 +145,18 @@ fn all_reasons_reach_route_metrics_and_later_values_are_locally_stamped() {
         old[1] |= 6;
         old.splice(15..15, [0xe7, 7, 4, 64, 2, 9, 9]);
         ops.clock.advance(core::time::Duration::from_nanos(4242));
+        let check = |version, outcome: &str, reason: Option<&str>, at_ns| {
+            let records = db.list_records();
+            assert_eq!(records[0].schema_version, Some(2));
+            let stats = &records[0].inbound_routes[0].stats;
+            let last = stats.last_admission.as_ref().unwrap();
+            assert_eq!(last.source_version, Some(version));
+            assert_eq!(last.outcome, outcome);
+            assert_eq!(last.reason.as_deref(), reason);
+            assert_eq!(last.at_ns, at_ns);
+        };
         inbound.dispatch("reading", &old);
+        check(1, "upgraded", None, 4242);
         let samples = captured.lock().unwrap();
         assert_eq!(
             samples[0].value,
@@ -171,6 +182,17 @@ fn all_reasons_reach_route_metrics_and_later_values_are_locally_stamped() {
         );
         assert_eq!(captured.lock().unwrap()[1].stamp(), Stamp::from_nanos(4243));
         let stats = inbound.stats(0).unwrap();
+        check(2, "accepted", None, 4243);
+        assert_eq!(stats.last_rejection.unwrap().reason, "decode_error");
+        // Another decision at the same tick still replaces the snapshot.
+        inbound.dispatch(
+            "reading",
+            &frame("temperature", 3, None, PayloadCodec::Postcard, &[]),
+        );
+        check(3, "rejected", Some("too_new"), 4243);
+        let stats = inbound.stats(0).unwrap();
+        assert_eq!(stats.too_new, 2);
+        assert_eq!(stats.last_rejection.unwrap().reason, "too_new");
         assert_eq!(stats.accepted, 2);
         assert_eq!(stats.upgraded[0].count, 1);
         assert_eq!(stats.untracked_upgrades, 0);
