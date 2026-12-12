@@ -56,6 +56,9 @@ futures = { version = "0.3", default-features = false, features = ["alloc"] }
 # (reconnect backoff / keepalive). This client always drives the engine on tokio.
 aimdb-tokio-adapter = { version = "0.8.0", path = "../aimdb-tokio-adapter" }
 
+# `record history --since 2026-12-12T08:00:00Z`: RFC 3339 parsing.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
 # Error handling
 anyhow = { workspace = true }
 thiserror = { workspace = true }

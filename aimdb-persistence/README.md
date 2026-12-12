@@ -189,6 +189,71 @@ let raw = db.query_raw("my_record.#", QueryParams {
 `query_range` accepts an optional `limit_per_record` — pass `None` for all
 matching rows, or `Some(n)` to cap results per record name.
 
+### From the CLI and MCP
+
+`with_persistence` also serves the AimX `record.query` method, so the history
+of every persisted record is one command away:
+
+```bash
+aimdb record history temp.vienna --since 24h      # newest 50 rows of the last day
+aimdb record history 'temp.*' --limit 10 -f json  # newest 10 per matching record
+```
+
+The MCP server offers the same as the `query_record` tool. Both send a limit
+of 50 rows unless told otherwise, and the limit keeps the **newest** rows of
+the range. Without `with_persistence` the instance answers `not_found`, which
+both report as "history is not enabled on this instance".
+
+### Downsampling
+
+Neither the backend nor `record.query` downsamples: which value represents an
+interval (the last one, the mean, min and max, ...) depends on the data. To
+keep a coarser history, write it into a second record and persist that one.
+After `build()`, a timer loop reads the raw record and writes its value into
+the downsampled record once per interval:
+
+```rust
+use aimdb_persistence::AimDbQueryExt;
+
+let raw = aimdb_core::Name::<Temperature>::new("temp.vienna");
+let per_minute = aimdb_core::Name::<Temperature>::new("temp.vienna.per_minute");
+builder.configure(per_minute, |reg| {
+    reg.buffer(BufferCfg::SingleLatest).persist();
+});
+
+let (db, runner) = builder.build().await?;
+let sampler = db.clone();
+tokio::spawn(async move {
+    let raw_reader = sampler.consumer(raw).expect("raw record");
+    loop {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        // A buffer with a latest value (`SingleLatest`, `Mailbox`).
+        if let Some(sample) = raw_reader.latest() {
+            let _ = sampler.produce(per_minute, sample.value);
+        }
+        // For an `SpmcRing`, where `latest()` is always `None`, read the
+        // newest stored row instead (the raw record must be persisted too):
+        // if let Ok(mut rows) = sampler.query_latest::<Temperature>("temp.vienna", 1).await {
+        //     if let Some(value) = rows.pop() { let _ = sampler.produce(per_minute, value); }
+        // }
+    }
+});
+runner.run().await;
+```
+
+`aimdb record history temp.vienna.per_minute` then queries it like any other
+record, other stages can read it, and it shows up in the graph. Two things to
+know:
+
+- The loop writes on every tick, even when the source has gone quiet: the
+  downsampled history then repeats the last value. Compare the raw record's
+  write stamp (`sample.stamp()`) between ticks to skip unchanged values.
+- The graph shows the downsampled record without an edge from the raw one:
+  the loop is application code, not a declared stage.
+
+On a runtime other than Tokio, sleep with `RuntimeContext::sleep()` instead of
+`tokio::time::sleep`.
+
 ## Error Handling
 
 ```rust

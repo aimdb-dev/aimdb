@@ -44,6 +44,8 @@ pub mod discovery;
 pub mod endpoint;
 pub mod engine;
 pub mod error;
+// History queries (`record.query`): default limit, time parsing, errors.
+pub mod history;
 pub mod protocol;
 // Serial ports on this host: list, probe, explain a failed open.
 #[cfg(feature = "transport-serial")]
@@ -62,6 +64,9 @@ pub use engine::{AimxConnection, DrainResponse, RecordUpdate};
 // Write timestamps (AimX 4.0): every value read carries its write stamp.
 pub use aimdb_core::{Stamp, Stamped, WriteMetadata};
 pub use error::{ClientError, ClientResult};
+pub use history::HistoryQuery;
+// The row type `AimxConnection::history` returns.
+pub use aimdb_core::remote::QueryRecord;
 pub use protocol::{RecordMetadata, WelcomeMessage, CLIENT_NAME, PROTOCOL_VERSION};
 // The type of `RecordMetadata::inbound_routes`.
 #[cfg(feature = "observability")]

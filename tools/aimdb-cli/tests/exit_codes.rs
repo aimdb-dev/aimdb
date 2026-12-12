@@ -33,3 +33,15 @@ fn invalid_json_value_exits_2() {
 fn clap_usage_error_exits_2() {
     assert_eq!(aimdb(&["no-such-command"]), 2);
 }
+
+#[test]
+fn unreadable_history_range_exits_2() {
+    // Refused before any connection is made.
+    for args in [
+        &["record", "history", "r", "--since", "yesterday"][..],
+        &["record", "history", "r", "--since", "1h", "--until", "2h"],
+        &["record", "history", "r", "--limit", "0"],
+    ] {
+        assert_eq!(aimdb(args), 2, "{args:?}");
+    }
+}
