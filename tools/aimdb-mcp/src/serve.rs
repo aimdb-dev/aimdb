@@ -11,6 +11,8 @@ use crate::protocol::{
 };
 use crate::{McpServer, StdioTransport};
 use serde_json::Value;
+use std::sync::Arc;
+use tokio::task::{AbortHandle, JoinSet};
 use tracing::{debug, info};
 
 /// The flags of `aimdb mcp` and `aimdb-mcp`.
@@ -70,7 +72,7 @@ pub async fn run(args: McpArgs) {
         .with_allow_writes(args.allow_writes);
     let mut transport = StdioTransport::new();
 
-    run_server(&server, &mut transport).await;
+    run_server(&Arc::new(server), &mut transport).await;
 }
 
 /// Private I/O seam for testing failures without redirecting process stdio.
@@ -86,30 +88,76 @@ impl RequestTransport for StdioTransport {
         StdioTransport::write_line(self, line).await
     }
 }
-async fn run_server(server: &McpServer, transport: &mut impl RequestTransport) {
-    report(McpEvent::Ready);
+const MAX_CALLS: usize = 16;
 
-    // Main event loop
+#[derive(Default)]
+struct Calls {
+    tasks: JoinSet<Result<Value, JsonRpcError>>,
+    // At most MAX_CALLS entries. Match completions by task ID so a cancelled
+    // task can never deliver a stale result, even if its request ID is reused.
+    active: Vec<(Value, AbortHandle)>,
+}
+
+async fn call_tool(server: Arc<McpServer>, params: Option<Value>) -> Result<Value, JsonRpcError> {
+    let params =
+        serde_json::from_value::<ToolCallParams>(params.unwrap_or_default()).map_err(|e| {
+            report(McpEvent::ToolCallParamsInvalid { error: &e });
+            JsonRpcError::new(-32602, format!("Invalid params: {e}"), None)
+        })?;
+    let result = server.handle_tools_call(params).await.map_err(|e| {
+        report(McpEvent::ToolCallFailed { error: &e });
+        JsonRpcError::new(e.error_code(), e.message(), None)
+    })?;
+    serde_json::to_value(result).map_err(|e| {
+        report(McpEvent::ToolCallEncodeFailed { error: &e });
+        JsonRpcError::new(-32603, format!("Failed to encode response: {e}"), None)
+    })
+}
+
+async fn run_server(server: &Arc<McpServer>, transport: &mut impl RequestTransport) {
+    report(McpEvent::Ready);
+    let mut calls = Calls::default();
     loop {
-        let line = match transport.read_line().await {
-            Ok(Some(line)) => line,
-            Ok(None) => {
-                report(McpEvent::EndOfInput);
-                break;
-            }
-            Err(e) => {
-                report(McpEvent::InputFailed { error: &e });
-                break;
+        let line = tokio::select! {
+            input = transport.read_line() => match input {
+                Ok(Some(line)) => line,
+                Ok(None) => {
+                    report(McpEvent::EndOfInput);
+                    break;
+                }
+                Err(e) => {
+                    report(McpEvent::InputFailed { error: &e });
+                    break;
+                }
+            },
+            Some(done) = calls.tasks.join_next_with_id(), if !calls.tasks.is_empty() => {
+                let (task, result) = match done {
+                    Ok(pair) => pair,
+                    Err(e) => (e.id(), Err(JsonRpcError::new(-32603, "Tool task failed".into(), None))),
+                };
+                let Some(index) = calls.active.iter().position(|(_, handle)| handle.id() == task) else {
+                    continue; // cancelled, including when completion raced with abort
+                };
+                let (id, _) = calls.active.swap_remove(index);
+                let response = match result {
+                    Ok(value) => serde_json::to_string(&JsonRpcResponse::new(id, value)),
+                    Err(error) => serde_json::to_string(&JsonRpcErrorResponse::new(id, error)),
+                };
+                match response {
+                    Ok(line) => if write_response_line(transport, &line).await.is_err() {
+                        break;
+                    },
+                    Err(e) => report(McpEvent::ResponseEncodeFailed { error: &e }),
+                }
+                continue;
             }
         };
-
-        // Process the request
-        if let Err(e) = process_request(server, transport, line).await {
+        if let Err(e) = process_request(server, transport, line, &mut calls).await {
             report(McpEvent::RequestProcessingFailed { error: e.as_ref() });
             break;
         }
     }
-
+    calls.tasks.shutdown().await;
     report(McpEvent::Stopped);
 }
 
@@ -139,9 +187,10 @@ async fn write_error_response(
 
 /// Process a single JSON-RPC request
 async fn process_request(
-    server: &McpServer,
+    server: &Arc<McpServer>,
     transport: &mut impl RequestTransport,
     line: String,
+    calls: &mut Calls,
 ) -> Result<(), Box<dyn std::error::Error>> {
     debug!("📨 Received: {}", line);
 
@@ -166,13 +215,15 @@ async fn process_request(
 
     debug!("🎯 Method: {}, ID: {:?}", method, request_id);
 
-    // A JSON-RPC notification has no `id` and MUST NOT receive a response — e.g.
-    // the client's `notifications/initialized` after the handshake. Acknowledge by
-    // ignoring it; replying (even with an error) violates the spec and trips strict
-    // clients. The server is already Ready post-`initialize`, so none of the
-    // notifications we currently receive need server-side handling.
+    // Notifications never receive replies, including unknown cancellation IDs.
     if request.id.is_none() {
-        debug!("Ignoring notification: {}", method);
+        if method == "notifications/cancelled" {
+            if let Some(id) = request.params.as_ref().and_then(|p| p.get("requestId")) {
+                if let Some(index) = calls.active.iter().position(|(active, _)| active == id) {
+                    calls.active.swap_remove(index).1.abort();
+                }
+            }
+        }
         return Ok(());
     }
 
@@ -253,47 +304,23 @@ async fn process_request(
             }
         }
         "tools/call" => {
-            debug!("🛠️  Handling tools/call request");
-            match serde_json::from_value::<ToolCallParams>(request.params.unwrap_or(Value::Null)) {
-                Ok(params) => match server.handle_tools_call(params).await {
-                    Ok(result) => match serde_json::to_value(result) {
-                        Ok(v) => Some(v),
-                        Err(e) => {
-                            report(McpEvent::ToolCallEncodeFailed { error: &e });
-                            write_error_response(
-                                transport,
-                                request_id.clone(),
-                                -32603,
-                                format!("Failed to encode response: {e}"),
-                            )
-                            .await?;
-                            return Ok(());
-                        }
-                    },
-                    Err(e) => {
-                        report(McpEvent::ToolCallFailed { error: &e });
-                        let error_response = JsonRpcErrorResponse::new(
-                            request_id.clone(),
-                            JsonRpcError::new(e.error_code(), e.message(), None),
-                        );
-                        if let Ok(response_line) = serde_json::to_string(&error_response) {
-                            write_response_line(transport, &response_line).await?;
-                        }
-                        return Ok(());
-                    }
-                },
-                Err(e) => {
-                    report(McpEvent::ToolCallParamsInvalid { error: &e });
-                    let error_response = JsonRpcErrorResponse::new(
-                        request_id.clone(),
-                        JsonRpcError::new(-32602, format!("Invalid params: {}", e), None),
-                    );
-                    if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        write_response_line(transport, &response_line).await?;
-                    }
-                    return Ok(());
-                }
+            // Never wait for capacity here: stdin must remain available for cancellation.
+            if calls.active.iter().any(|(id, _)| id == &request_id) {
+                write_error_response(transport, request_id, -32600, "Duplicate request ID".into())
+                    .await?;
+            } else if calls.tasks.len() >= MAX_CALLS {
+                write_error_response(
+                    transport,
+                    request_id,
+                    -32000,
+                    "Too many active tool calls".into(),
+                )
+                .await?;
+            } else {
+                let handle = calls.tasks.spawn(call_tool(server.clone(), request.params));
+                calls.active.push((request_id, handle));
             }
+            return Ok(());
         }
         "resources/list" => {
             debug!("📋 Handling resources/list request");
@@ -538,6 +565,130 @@ mod event_tests {
             Ok(())
         }
     }
+    #[tokio::test]
+    async fn capacity_does_not_block_cancellation() {
+        let server = Arc::new(McpServer::new());
+        let mut io = FakeTransport::default();
+        let mut calls = Calls::default();
+        for n in 0..MAX_CALLS {
+            let handle = calls.tasks.spawn(std::future::pending());
+            calls.active.push((Value::from(n), handle));
+        }
+
+        process_request(
+            &server,
+            &mut io,
+            r#"{"jsonrpc":"2.0","id":"extra","method":"tools/call"}"#.into(),
+            &mut calls,
+        )
+        .await
+        .unwrap();
+        assert_eq!(io.output[0]["error"]["code"], -32000);
+        process_request(
+            &server,
+            &mut io,
+            r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":0}}"#
+                .into(),
+            &mut calls,
+        )
+        .await
+        .unwrap();
+        assert!(calls
+            .tasks
+            .join_next()
+            .await
+            .unwrap()
+            .unwrap_err()
+            .is_cancelled());
+        assert_eq!(calls.active.len(), MAX_CALLS - 1);
+        assert_eq!(io.output.len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn quiet_watch_allows_reads_and_releases_subscription_on_cancel() {
+        use aimdb_core::{buffer::BufferCfg, remote::AimxConfig, AimDbBuilder, Name};
+        use aimdb_tokio_adapter::{TokioAdapter, TokioRecordRegistrarExt};
+        use aimdb_uds_connector::UdsServer;
+        use serde_json::json;
+        use tokio::{
+            sync::mpsc,
+            time::{timeout, Duration},
+        };
+
+        struct ChannelIo {
+            input: mpsc::UnboundedReceiver<Value>,
+            output: mpsc::UnboundedSender<Value>,
+        }
+        impl RequestTransport for ChannelIo {
+            async fn read_line(&mut self) -> crate::error::McpResult<Option<String>> {
+                Ok(self.input.recv().await.map(|v| v.to_string()))
+            }
+            async fn write_line(&mut self, line: &str) -> crate::error::McpResult<()> {
+                self.output.send(serde_json::from_str(line)?).unwrap();
+                Ok(())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("aimdb.sock");
+        let endpoint = socket.to_str().unwrap();
+        let config = AimxConfig::uds_default()
+            .socket_path(endpoint)
+            .max_subs_per_connection(1);
+        let mut builder = AimDbBuilder::new()
+            .runtime(Arc::new(TokioAdapter))
+            .with_connector(UdsServer::from_config(config));
+        let key = Name::<u64>::new("temperature");
+        builder.configure(key, |reg| {
+            reg.buffer(BufferCfg::SingleLatest).with_remote_access();
+        });
+        let (db, runner) = builder.build().await.unwrap();
+        tokio::spawn(runner.run());
+        db.producer(key).unwrap().produce(7);
+
+        let (send, input) = mpsc::unbounded_channel();
+        let (output, mut replies) = mpsc::unbounded_channel();
+        let mut io = ChannelIo { input, output };
+        let server = Arc::new(McpServer::new());
+        let client = async move {
+            send.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}})).unwrap();
+            assert!(replies.recv().await.unwrap()["result"].is_object());
+            let call = |id: &str, name: &str, args: Value| {
+                send.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}})).unwrap();
+            };
+            let args = json!({"endpoint":endpoint,"record_name":"temperature"});
+            let mut quiet = args.clone();
+            quiet["new_only"] = json!(true);
+            quiet["timeout_seconds"] = json!(30);
+            // The first refusal proves the other watch owns the only slot.
+            call("a", "watch_record", quiet.clone());
+            call("b", "watch_record", quiet);
+            let refused = replies.recv().await.unwrap();
+            assert!(refused["error"].is_object(), "{refused}");
+            let active = if refused["id"] == "a" { "b" } else { "a" };
+            call("read", "get_record", args.clone());
+            let read = replies.recv().await.unwrap();
+            assert_eq!(read["id"], "read");
+            assert_eq!(read["result"]["is_error"], false, "{read}");
+
+            send.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":active}})).unwrap();
+            loop {
+                call("next", "watch_record", args.clone());
+                let response = replies.recv().await.unwrap();
+                assert_eq!(response["id"], "next", "{response}");
+                if response["result"]["is_error"] == false {
+                    break;
+                }
+            }
+        };
+        timeout(Duration::from_secs(5), async {
+            tokio::join!(run_server(&server, &mut io), client);
+        })
+        .await
+        .unwrap();
+    }
+
     fn collector() -> (
         crate::events::capture::Observer,
         Arc<Mutex<Vec<&'static str>>>,
@@ -566,7 +717,7 @@ mod event_tests {
     }
     #[tokio::test]
     async fn malformed_and_unknown_requests_keep_their_json_rpc_responses() {
-        let server = McpServer::new();
+        let server = Arc::new(McpServer::new());
         let mut io = FakeTransport {
             input: VecDeque::from([
                 Ok(Some("invalid".into())),
@@ -610,7 +761,7 @@ mod event_tests {
             ..Default::default()
         };
 
-        run_server(&McpServer::new(), &mut io).await;
+        run_server(&Arc::new(McpServer::new()), &mut io).await;
 
         assert_eq!(io.output.len(), 1, "unexpected output: {:?}", io.output);
         assert_eq!(io.output[0]["id"], 1);
@@ -638,13 +789,13 @@ mod event_tests {
             (observer, seen)
         }
         let request = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#.to_string();
-        let server = McpServer::new();
+        let server = Arc::new(McpServer::new());
 
         let mut io = FakeTransport::default();
         let (observer, seen) = init_observer();
         crate::events::capture::future(
             observer,
-            process_request(&server, &mut io, request.clone()),
+            process_request(&server, &mut io, request.clone(), &mut Calls::default()),
         )
         .await
         .unwrap();
@@ -658,9 +809,11 @@ mod event_tests {
             ..Default::default()
         };
         let (observer, seen) = init_observer();
-        let _ =
-            crate::events::capture::future(observer, process_request(&server, &mut io, request))
-                .await;
+        let _ = crate::events::capture::future(
+            observer,
+            process_request(&server, &mut io, request, &mut Calls::default()),
+        )
+        .await;
         assert_eq!(*seen.lock().unwrap(), ["started", "write"]);
     }
 
@@ -691,7 +844,8 @@ mod event_tests {
             ..Default::default()
         };
         let (observer, seen) = collector();
-        crate::events::capture::future(observer, run_server(&McpServer::new(), &mut io)).await;
+        crate::events::capture::future(observer, run_server(&Arc::new(McpServer::new()), &mut io))
+            .await;
         assert_eq!(*seen.lock().unwrap(), ["ready", "input", "stopped"]);
         assert!(io.output.is_empty());
     }
@@ -727,11 +881,44 @@ mod event_tests {
         let request = r#"{"jsonrpc":"2.0","id":1,"method":"unknown"}"#;
         let result = crate::events::capture::future(
             observer,
-            process_request(&McpServer::new(), &mut io, request.into()),
+            process_request(
+                &Arc::new(McpServer::new()),
+                &mut io,
+                request.into(),
+                &mut Calls::default(),
+            ),
         )
         .await;
         assert!(result.is_err());
         assert_eq!(*seen.lock().unwrap(), ["method", "write"]);
+    }
+
+    #[tokio::test]
+    async fn refused_tool_call_write_failure_propagates() {
+        // The refusal for a full call table is an error reply like any other.
+        let mut io = FakeTransport {
+            fail_write: true,
+            ..Default::default()
+        };
+        let mut calls = Calls::default();
+        for n in 0..MAX_CALLS {
+            let handle = calls.tasks.spawn(std::future::pending());
+            calls.active.push((Value::from(n), handle));
+        }
+        let (observer, seen) = collector();
+        let request = r#"{"jsonrpc":"2.0","id":"extra","method":"tools/call"}"#;
+        let result = crate::events::capture::future(
+            observer,
+            process_request(
+                &Arc::new(McpServer::new()),
+                &mut io,
+                request.into(),
+                &mut calls,
+            ),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(*seen.lock().unwrap(), ["write"]);
     }
 
     #[tokio::test]
@@ -744,12 +931,12 @@ mod event_tests {
             fail_write: true,
             ..Default::default()
         };
-        let server = McpServer::new();
+        let server = Arc::new(McpServer::new());
         let (observer, seen) = collector();
         // tools/list before initialization uses its existing error-response path,
         // so initialize first without capturing its informational events.
         let mut init = FakeTransport::default();
-        process_request(&server, &mut init, r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#.into()).await.unwrap();
+        process_request(&server, &mut init, r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#.into(), &mut Calls::default()).await.unwrap();
         crate::events::capture::future(observer, run_server(&server, &mut io)).await;
         assert_eq!(
             *seen.lock().unwrap(),
