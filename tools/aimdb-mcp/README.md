@@ -12,7 +12,7 @@ Model Context Protocol (MCP) server for AimDB - enables LLM-powered introspectio
 - **LLM-Powered**: Natural language queries to AimDB instances
 - **Auto-Discovery**: Automatically finds running AimDB servers
 - **Record Contracts**: Reports each record's declared schema name and version
-- **Rich Toolset**: 14 tools covering introspection, record ops and history, the dependency graph, and metrics/profiling
+- **Rich Toolset**: 15 tools covering introspection, record ops and history, instance watches, the dependency graph, and metrics/profiling
 - **VS Code Integration**: Works seamlessly with GitHub Copilot
 
 ## Architecture
@@ -421,6 +421,37 @@ Query: "Reset the buffer metrics counters."
 
 Result: { "reset": true }
 ```
+
+### 15. watch_instance
+
+Watch 1–16 distinct explicit endpoints in a local, read-only MCP session.
+The tool is unavailable in `--public` mode.
+
+```json
+{"endpoints":["@alpha","@beta"],"timeout_seconds":10}
+```
+
+The first call returns `status: "baseline"`, an empty `events` array and
+`instances` with each resolved endpoint, reachability and last known contracts.
+Repeat in the same session for `changed` or `timeout` (2–30 seconds, default 10).
+Changing the resolved endpoint set or restarting the session resets the baseline.
+Reordering targets preserves it. Only one call can watch at a time. No polling
+runs between calls.
+
+Reads run concurrently with a 1.5 second deadline per endpoint and a one-second
+pause between unchanged rounds. One failed read leaves status unknown. Two
+consecutive failures emit `unreachable` once. The next success emits `reachable`.
+The last known contracts survive an outage. A changed declared type or version
+on the same key emits `schema_changed` with `endpoint`, `record_key`,
+`previous_type`, `schema_type`, `previous_version` and `current_version`.
+Missing metadata is unknown. Short outages may be missed. These events cannot
+establish whether firmware was installed.
+
+With the local AimDB MCP server configured in Codex and targets saved, try asking
+
+> Use watch_instance on @alpha and @beta to establish a baseline, then wait
+> up to 10 seconds for a change using the same endpoints. Report any schema
+> changes with the previous and current type and version.
 
 ## Record Contracts
 

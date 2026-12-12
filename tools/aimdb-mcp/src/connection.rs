@@ -34,6 +34,15 @@ impl std::fmt::Debug for ConnectionPool {
 }
 
 impl ConnectionPool {
+    /// Read the metadata used by both CLI and MCP instance watches.
+    pub async fn watch_records(
+        &self,
+        endpoint: String,
+    ) -> Option<Vec<aimdb_client::RecordMetadata>> {
+        let client = self.get_client(&endpoint).await.ok()?;
+        let connection = client.lock().await;
+        connection.list_records().await.ok()
+    }
     /// Create a new connection pool
     pub fn new() -> Self {
         Self {

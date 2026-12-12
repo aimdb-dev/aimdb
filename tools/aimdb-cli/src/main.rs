@@ -63,7 +63,7 @@ enum Command {
     #[command(name = "graph")]
     Graph(GraphCommand),
 
-    /// Watch a record in real-time
+    /// Watch a record or monitor instance reachability and schemas
     #[command(name = "watch")]
     Watch(WatchCommand),
 
@@ -93,6 +93,13 @@ async fn main() {
     // AIMDB_CONNECT themselves when they run, and `mcp install` must not write
     // the installing shell's AIMDB_CONNECT into a client config.
     let explicit_connect = cli.connect.clone().filter(|s| !s.is_empty());
+    if explicit_connect.is_some()
+        && matches!(&cli.command, Command::Watch(cmd) if cmd.is_instance())
+    {
+        fail(error::CliError::WatchUsage(
+            "Pass endpoints after watch instance without --connect",
+        ));
+    }
 
     // Endpoint precedence: --connect, then AIMDB_CONNECT, else auto-discovery (None).
     let endpoint = cli
@@ -103,8 +110,8 @@ async fn main() {
     // per call, and `target` must work with a stale AIMDB_CONNECT.
     let dials = matches!(
         cli.command,
-        Command::Instance(_) | Command::Record(_) | Command::Graph(_) | Command::Watch(_)
-    );
+        Command::Instance(_) | Command::Record(_) | Command::Graph(_)
+    ) || matches!(&cli.command, Command::Watch(cmd) if !cmd.is_instance());
     let endpoint = match endpoint {
         Some(ep) if dials => match aimdb_client::targets::resolve(&ep) {
             Ok(ep) => Some(ep),
