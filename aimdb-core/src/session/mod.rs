@@ -565,6 +565,12 @@ pub trait Session: Send {
 /// [`encode_inbound`](EnvelopeCodec::encode_inbound) /
 /// [`decode_outbound`](EnvelopeCodec::decode_outbound) the client direction.
 pub trait EnvelopeCodec: Send + Sync {
+    /// Whether a successful caller-issued RPC opens a session that a
+    /// subsequent keepalive can report lost. See [`Session::starts_session`].
+    fn starts_session(&self, _method: &str) -> bool {
+        false
+    }
+
     /// Decode one frame into a logical [`Inbound`] message (server reads a request).
     fn decode(&self, frame: &[u8]) -> Result<Inbound, CodecError>;
 

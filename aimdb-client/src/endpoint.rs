@@ -125,7 +125,10 @@ pub fn parse_endpoint(endpoint: &str) -> ClientResult<ParsedEndpoint> {
 /// names an unknown scheme, or names a scheme whose transport isn't compiled into
 /// this binary.
 pub fn dial(endpoint: &str) -> ClientResult<Box<dyn Dialer>> {
-    let parsed = parse_endpoint(endpoint)?;
+    dial_parsed(endpoint, parse_endpoint(endpoint)?)
+}
+
+pub(crate) fn dial_parsed(endpoint: &str, parsed: ParsedEndpoint) -> ClientResult<Box<dyn Dialer>> {
     match parsed.scheme {
         Scheme::Unix => {
             #[cfg(all(feature = "transport-uds", unix))]
