@@ -182,6 +182,8 @@ impl WatchCommand {
                     WatchFormat::Table => match event {
                         Event::Unreachable { endpoint } => writeln!(output, "{endpoint}  unreachable")?,
                         Event::Reachable { endpoint } => writeln!(output, "{endpoint}  reachable")?,
+                        Event::SourceVersionChanged {endpoint, record_key, link, previous_version, current_version, outcome, ..} =>
+                            writeln!(output, "{endpoint}  source_version_changed  {record_key}  {link}  v{previous_version} -> v{current_version}  {outcome}")?,
                         Event::SchemaChanged {
                             endpoint, record_key, previous_type, schema_type,
                             previous_version, current_version,

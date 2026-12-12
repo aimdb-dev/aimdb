@@ -151,7 +151,7 @@ path. Pass it as a flag:
 }
 ```
 
-In `--public` mode any client-supplied `endpoint` is stripped, so tools fall back
+In `--public` mode watches reject client targets and other reads strip `endpoint`. Tools fall back
 to the server-pinned `--connect` / `AIMDB_CONNECT` and clients cannot probe
 arbitrary paths on the host.
 
@@ -161,7 +161,7 @@ arbitrary paths on the host.
 |---|---|
 | default | All read-only tools; none that change a running instance |
 | `--allow-writes` | Also `set_record`, `reset_stage_profiling` and `reset_buffer_metrics` |
-| `--public` | Only `discover_instances`, `list_records` and `get_record` (for untrusted, internet-facing endpoints; wins over `--allow-writes`) |
+| `--public` | Only `discover_instances`, `list_records`, `get_record`, `watch_instance` and `watch_record` (for untrusted, internet-facing endpoints; wins over `--allow-writes`) |
 
 The tool list a client sees reflects the mode. Calling a write tool without
 `--allow-writes` is refused with a message naming the flag. Enable it only where
@@ -216,7 +216,7 @@ This creates an instance at `/tmp/aimdb-demo.sock` with sample records.
 15 tools in total. The three tools that change a running instance
 (`set_record`, `reset_stage_profiling`, `reset_buffer_metrics`) are offered only
 with `--allow-writes`, so 12 tools are advertised by default. In `--public` mode only
-`discover_instances`, `list_records`, and `get_record` are advertised (see
+`discover_instances`, `list_records`, `get_record`, `watch_instance` and `watch_record` are advertised (see
 [Tool Modes](#tool-modes)).
 
 ### 1. discover_instances
@@ -425,7 +425,14 @@ Result: { "reset": true }
 ### 15. watch_instance
 
 Watch 1–16 distinct explicit endpoints in a local, read-only MCP session.
-The tool is unavailable in `--public` mode.
+In `--public` mode omit endpoints. Both watch tools reject client targets and use the configured connection. Instance results label it `session`.
+
+Pass `{"source_versions":true}` on the baseline and subsequent calls to
+also detect a fresh change of source contract version per record and inbound
+link. A `source_version_changed` event carries the previous and current
+versions, outcome, optional rejection reason and admission stamp. A first
+reading establishes a baseline. This samples the latest decision, so changes
+between polls can be missed. Switching the option resets the baseline.
 
 ```json
 {"endpoints":["@alpha","@beta"],"timeout_seconds":10}
@@ -483,8 +490,7 @@ start, number of skipped updates and `snapshot_end`. A timeout preserves any
 updates already received.
 
 Each call opens a fresh subscription and releases it on return. Changes
-between calls can be missed. The tool is read-only and unavailable in
-`--public` mode.
+between calls can be missed. In `--public` mode omit `endpoint`.
 
 ## Record Contracts
 
@@ -535,7 +541,7 @@ The server provides one helper prompt (not available in `--public` mode):
 - **Format**: NDJSON (newline-delimited JSON)
 
 ### Capabilities
-- **Tools**: ✓ (15 tools; 12 advertised by default, all 15 with `--allow-writes`, 3 in `--public` mode)
+- **Tools**: ✓ (15 tools; 12 advertised by default, all 15 with `--allow-writes`, 5 in `--public` mode)
 - **Resources**: ✓ (instances and their records)
 - **Prompts**: ✓ (1 prompt)
 - **Sampling**: ✗ (not supported)

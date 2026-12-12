@@ -18,7 +18,13 @@ use tokio::sync::Mutex;
 use tracing::debug;
 
 /// Tools exposed in public mode (read-only, safe for untrusted clients).
-const PUBLIC_TOOLS: &[&str] = &["discover_instances", "list_records", "get_record"];
+const PUBLIC_TOOLS: &[&str] = &[
+    "watch_record",
+    "watch_instance",
+    "discover_instances",
+    "list_records",
+    "get_record",
+];
 
 /// Tools that change a running instance. Advertised and callable only with
 /// `--allow-writes`, so an agent connected for introspection cannot write to
@@ -202,6 +208,7 @@ impl McpServer {
                 input_schema: json!({
                     "type":"object","required":["endpoints"],"additionalProperties":false,
                     "properties":{
+                        "source_versions":{"type":"boolean","default":false,"description":"Also report fresh inbound source version changes per record and link, with admission outcome. Changing this flag resets the baseline."},
                         "endpoints":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":true,"items":{"type":"string","minLength":1}},
                         "timeout_seconds":{"type":"integer","minimum":2,"maximum":30,"default":10}
                     }
@@ -516,6 +523,16 @@ impl McpServer {
         // In public mode, only expose the allowlisted tools
         if self.public_mode {
             tools.retain(|t| PUBLIC_TOOLS.contains(&t.name.as_str()));
+            for tool in &mut tools {
+                if let Some(properties) = tool.input_schema["properties"].as_object_mut() {
+                    properties.remove("endpoint");
+                    properties.remove("endpoints");
+                }
+                if tool.name == "watch_instance" {
+                    tool.input_schema["required"] = json!([]);
+                    tool.description = "Watch this session’s hub. First call establishes a baseline. Repeat with the same options to wait for reachability, declared schema or optional inbound source version changes. No background notifications.".into();
+                }
+            }
         }
 
         // Tools that change a running instance are opt-in
@@ -558,7 +575,23 @@ impl McpServer {
         // resolve_endpoint falls back to the server-pinned --connect flag
         // or the AIMDB_CONNECT env var (never a client-chosen path).
         // This prevents clients from probing arbitrary Unix sockets on the host.
-        let arguments = if self.public_mode {
+        let arguments = if self.public_mode
+            && matches!(params.name.as_str(), "watch_instance" | "watch_record")
+        {
+            let mut args = params.arguments.unwrap_or_else(|| json!({}));
+            let obj = args
+                .as_object_mut()
+                .ok_or_else(|| McpError::InvalidParams("Expected watch options".into()))?;
+            if obj.contains_key("endpoint") || obj.contains_key("endpoints") {
+                return Err(McpError::InvalidParams(
+                    "Public watches use only the configured connection".into(),
+                ));
+            }
+            if params.name == "watch_instance" {
+                obj.insert("endpoints".into(), json!([tools::resolve_endpoint(None)?]));
+            }
+            Some(args)
+        } else if self.public_mode {
             params.arguments.map(|mut v| {
                 if let Some(obj) = v.as_object_mut() {
                     obj.remove("endpoint");
@@ -612,6 +645,9 @@ impl McpServer {
             }
         };
 
+        if self.public_mode && matches!(params.name.as_str(), "watch_instance" | "watch_record") {
+            return tool_call_result(result.map(public_watch_result));
+        }
         tool_call_result(result)
     }
 
@@ -732,9 +768,38 @@ fn tool_call_result(result: McpResult<serde_json::Value>) -> McpResult<ToolCallR
     })
 }
 
+// A relay socket path can contain the visitor's private session code.
+// Only replace transport metadata, never fields in a user record's value.
+fn public_watch_result(mut reply: serde_json::Value) -> serde_json::Value {
+    if reply.get("endpoint").is_some() {
+        reply["endpoint"] = json!("session");
+    }
+    for key in ["events", "instances"] {
+        if let Some(items) = reply.get_mut(key).and_then(|v| v.as_array_mut()) {
+            for item in items {
+                item["endpoint"] = json!("session");
+            }
+        }
+    }
+    reply
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_watch_masks_only_transport_metadata() {
+        let response = public_watch_result(
+            json!({"endpoint":"private","updates":[{"value":{"endpoint":"user data"}}]}),
+        );
+        assert_eq!(response["endpoint"], "session");
+        assert_eq!(response["updates"][0]["value"]["endpoint"], "user data");
+        let response = public_watch_result(
+            json!({"events":[{"endpoint":"private"}],"instances":[{"endpoint":"private"}]}),
+        );
+        assert!(!response.to_string().contains("private"));
+    }
 
     #[test]
     fn public_tools_allowlist_is_valid() {
@@ -742,6 +807,8 @@ mod tests {
         // dispatch table, catching typos when tools are renamed. This list is a
         // snapshot — keep it in sync with the match arms in handle_tools_call().
         let known_tools = [
+            "watch_record",
+            "watch_instance",
             "discover_instances",
             "list_records",
             "get_record",
@@ -968,6 +1035,10 @@ mod tests {
         let result = server.handle_tools_list().await.unwrap();
         let names: Vec<&str> = result.tools.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, PUBLIC_TOOLS);
+        for tool in server.handle_tools_list().await.unwrap().tools {
+            let props = &tool.input_schema["properties"];
+            assert!(props.get("endpoint").is_none() && props.get("endpoints").is_none());
+        }
     }
 
     #[tokio::test]
@@ -1002,7 +1073,7 @@ mod tests {
             };
             assert!(matches!(
                 server.handle_tools_call(params).await,
-                Err(McpError::MethodNotFound(_))
+                Err(McpError::InvalidParams(_))
             ));
         }
         assert_eq!(server.connection_pool.connection_count().await, 0);

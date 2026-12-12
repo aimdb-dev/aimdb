@@ -15,6 +15,8 @@ use tokio::{
 #[serde(deny_unknown_fields)]
 struct Request {
     endpoints: Vec<String>,
+    #[serde(default)]
+    source_versions: bool,
     timeout_seconds: Option<u64>,
 }
 
@@ -36,7 +38,8 @@ pub async fn watch(
         )));
     }
     let candidate = InstanceWatch::new(&request.endpoints)
-        .map_err(|e| McpError::InvalidParams(e.to_string()))?;
+        .map_err(|e| McpError::InvalidParams(e.to_string()))?
+        .with_source_versions(request.source_versions);
     let mut slot = state
         .try_lock()
         .map_err(|_| McpError::InvalidParams("Watch already active".into()))?;
