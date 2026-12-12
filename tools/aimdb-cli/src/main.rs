@@ -8,7 +8,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use commands::{
     graph::GraphCommand, instance::InstanceCommand, mcp::McpCommand, record::RecordCommand,
-    target::TargetCommand, watch::WatchCommand, Target,
+    run::RunCommand, target::TargetCommand, watch::WatchCommand, Target,
 };
 
 mod commands;
@@ -76,6 +76,10 @@ enum Command {
     #[command(name = "target")]
     Target(TargetCommand),
 
+    /// Build and run an AimDB application from Git or a local Cargo project
+    #[command(name = "run")]
+    Run(RunCommand),
+
     /// Serve MCP over stdio for an LLM client; `mcp install` registers it
     #[command(name = "mcp")]
     Mcp(McpCommand),
@@ -122,6 +126,7 @@ async fn main() {
         Command::Serial(cmd) => cmd.execute().await,
         Command::Target(cmd) => cmd.execute().await,
         Command::Mcp(cmd) => cmd.execute(explicit_connect).await,
+        Command::Run(cmd) => cmd.execute().await,
     };
 
     if let Err(e) = result {
