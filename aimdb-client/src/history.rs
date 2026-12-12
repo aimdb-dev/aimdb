@@ -23,6 +23,16 @@ pub const DEFAULT_LIMIT: usize = 50;
 /// What a history query reports when the server has no query handler.
 pub const NOT_ENABLED: &str = "history is not enabled on this instance (no `with_persistence`)";
 
+/// Why a history query may fail without a useful server message: a reply over
+/// the transport's frame limit is not delivered. TCP answers `internal`, serial
+/// sends nothing, so the request times out.
+pub const TOO_LARGE_HINT: &str = "the reply may be larger than the transport's frame limit \
+(serial 8 KiB, TCP 64 KiB); lower the limit or narrow the time range";
+
+/// The largest limit sent: backends store it as a signed 64-bit integer (the
+/// SQLite backend refuses more), and no store holds more rows than that.
+const MAX_SENT_LIMIT: usize = i64::MAX as usize;
+
 /// One history query: a record name or pattern, an optional time range, and
 /// the number of rows to keep per matching record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +89,8 @@ impl HistoryQuery {
 
     /// The `record.query` params: `{name, limit, start?, end?}`.
     pub fn params(&self) -> serde_json::Value {
-        let mut params = json!({ "name": self.pattern, "limit": self.limit });
+        let limit = self.limit.min(MAX_SENT_LIMIT);
+        let mut params = json!({ "name": self.pattern, "limit": limit });
         if let Some(start) = self.start {
             params["start"] = json!(start);
         }
@@ -130,11 +141,20 @@ pub fn now_ms() -> u64 {
         .unwrap_or_default()
 }
 
-/// A server without a query handler answers `not_found`: say so in words.
-fn explain_not_found(err: ClientError) -> ClientError {
+/// Say in words what a bare server error means for a history query: a server
+/// without a query handler answers `not_found`; one whose reply did not fit a
+/// frame answers `internal`.
+fn explain(err: ClientError) -> ClientError {
     match err {
         ClientError::ServerError { code, details, .. } if code == "not_found" => {
             ClientError::server_error(code, NOT_ENABLED, details)
+        }
+        ClientError::ServerError {
+            code,
+            message,
+            details,
+        } if code == "internal" => {
+            ClientError::server_error(code, format!("{message}; {TOO_LARGE_HINT}"), details)
         }
         e => e,
     }
@@ -145,12 +165,12 @@ impl AimxConnection {
     /// record matching `query.pattern` within the range, sorted by time.
     ///
     /// A server without `with_persistence()` gives a `not_found`
-    /// [`ClientError::ServerError`] whose message is [`NOT_ENABLED`].
+    /// [`ClientError::ServerError`] whose message is [`NOT_ENABLED`]. An
+    /// `internal` error carries [`TOO_LARGE_HINT`]. A reply too large for a
+    /// serial frame never arrives: the call fails with
+    /// [`ClientError::Timeout`], which front ends explain with the same hint.
     pub async fn history(&self, query: &HistoryQuery) -> ClientResult<Vec<QueryRecord>> {
-        let reply = self
-            .query(query.params())
-            .await
-            .map_err(explain_not_found)?;
+        let reply = self.query(query.params()).await.map_err(explain)?;
         let rows = reply
             .get("records")
             .cloned()
@@ -225,6 +245,14 @@ mod tests {
         );
     }
 
+    /// Backends store the limit as `i64`; a larger one means "all rows".
+    #[test]
+    fn the_sent_limit_fits_an_i64() {
+        let mut q = HistoryQuery::new("r");
+        q.limit = usize::MAX;
+        assert_eq!(q.params()["limit"], json!(i64::MAX));
+    }
+
     #[test]
     fn a_backwards_range_is_refused() {
         let err = HistoryQuery::from_args("r", Some("1h"), Some("2h"), None, NOW).unwrap_err();
@@ -233,16 +261,24 @@ mod tests {
     }
 
     #[test]
-    fn not_found_means_history_is_not_enabled() {
-        let err = explain_not_found(ClientError::server_error("not_found", "not found", None));
+    fn server_errors_are_explained() {
+        let err = explain(ClientError::server_error("not_found", "not found", None));
         let ClientError::ServerError { code, message, .. } = err else {
             panic!("expected a server error");
         };
         assert_eq!(code, "not_found");
         assert_eq!(message, NOT_ENABLED);
 
+        // `internal`: the reply may not have fit a frame.
+        let err = explain(ClientError::server_error("internal", "boom", None));
+        let ClientError::ServerError { code, message, .. } = err else {
+            panic!("expected a server error");
+        };
+        assert_eq!(code, "internal");
+        assert_eq!(message, format!("boom; {TOO_LARGE_HINT}"));
+
         // Every other error passes through.
-        let err = explain_not_found(ClientError::server_error("internal", "boom", None));
-        assert!(err.to_string().contains("boom"), "{err}");
+        let err = explain(ClientError::server_error("denied", "no", None));
+        assert_eq!(err.to_string(), "Server error (code denied): no");
     }
 }

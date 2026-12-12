@@ -85,7 +85,10 @@ pub enum CliError {
     },
 
     /// The instance did not answer a request in time
-    #[error("Request timed out: {method} got no reply within {after:?}\n  Hint: the instance may be hung or the link down; raise --request-timeout if it is just slow")]
+    #[error(
+        "Request timed out: {method} got no reply within {after:?}\n  Hint: {}",
+        timeout_hint(method)
+    )]
     RequestTimeout {
         method: String,
         after: std::time::Duration,
@@ -111,6 +114,21 @@ fn connection_hint(endpoint: &str) -> &'static str {
         ""
     } else {
         "\n  Hint: Check if AimDB instance is running"
+    }
+}
+
+/// What a timed-out request most likely means. A history reply too large for a
+/// serial frame is never sent, so it looks like a silent instance.
+fn timeout_hint(method: &str) -> String {
+    const SILENT: &str =
+        "the instance may be hung or the link down; raise --request-timeout if it is just slow";
+    if method == "record.query" {
+        format!(
+            "{}; otherwise {SILENT}",
+            aimdb_client::history::TOO_LARGE_HINT
+        )
+    } else {
+        SILENT.to_string()
     }
 }
 
@@ -235,6 +253,20 @@ impl CliError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `record history` timeout names the frame limit first (#580).
+    #[test]
+    fn history_timeout_hints_at_the_frame_limit() {
+        let after = std::time::Duration::from_secs(5);
+        let history: CliError = aimdb_client::ClientError::timeout("record.query", after).into();
+        let text = history.to_string();
+        assert!(text.contains("frame limit"), "{text}");
+        assert!(text.contains("--request-timeout"), "{text}");
+        assert_eq!(history.exit_code(), EXIT_ENVIRONMENT);
+
+        let get: CliError = aimdb_client::ClientError::timeout("record.get", after).into();
+        assert!(!get.to_string().contains("frame limit"), "{get}");
+    }
 
     #[test]
     fn exit_codes_follow_failure_classes() {

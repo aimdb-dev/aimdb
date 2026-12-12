@@ -362,7 +362,7 @@ impl McpServer {
                         "limit": {
                             "type": "integer",
                             "minimum": 1,
-                            "description": "Rows per matching record, the newest ones in the range (default 50). The default fits one record with small values in a serial frame (8 KiB). A larger limit, or a pattern matching several records, makes a larger reply: frame limits are UDS none, TCP 64 KiB, serial 8 KiB, and a reply over the limit fails."
+                            "description": "Rows per matching record, the newest ones in the range (default 50). The default fits one record with small values in a serial frame (8 KiB). A larger limit, or a pattern matching several records, makes a larger reply: frame limits are UDS none, TCP 64 KiB, serial 8 KiB. A reply over the limit is not delivered: internal over TCP, a timeout over serial."
                         }
                     },
                     "required": ["record_name"],
@@ -656,6 +656,20 @@ impl Default for McpServer {
     }
 }
 
+/// A timeout as the agent reads it. A `query_record` reply too large for a
+/// serial frame is never sent, so it times out too: say so (#580).
+fn timeout_text(e: &aimdb_client::ClientError) -> String {
+    match e {
+        aimdb_client::ClientError::Timeout { method, .. } if method == "record.query" => {
+            format!(
+                "{e}. Likely cause: {}",
+                aimdb_client::history::TOO_LARGE_HINT
+            )
+        }
+        e => e.to_string(),
+    }
+}
+
 /// Wrap a tool's outcome in a [`ToolCallResult`].
 ///
 /// A request the instance did not answer in time is a tool error
@@ -666,7 +680,7 @@ fn tool_call_result(result: McpResult<serde_json::Value>) -> McpResult<ToolCallR
     let (text, is_error) = match result {
         Ok(value) => (serde_json::to_string_pretty(&value)?, false),
         Err(McpError::Client(e @ aimdb_client::ClientError::Timeout { .. })) => {
-            (e.to_string(), true)
+            (timeout_text(&e), true)
         }
         Err(e) => return Err(e),
     };
@@ -762,6 +776,21 @@ mod tests {
             "query_record",
         ] {
             assert!(names.iter().any(|n| n == tool), "{tool} missing by default");
+        }
+    }
+
+    /// A timed-out `query_record` names the frame limit; other tools do not.
+    #[test]
+    fn query_record_timeout_names_the_frame_limit() {
+        let after = std::time::Duration::from_secs(5);
+        for (method, hinted) in [("record.query", true), ("record.get", false)] {
+            let err = McpError::Client(aimdb_client::ClientError::timeout(method, after));
+            let result = tool_call_result(Err(err)).unwrap();
+            assert_eq!(result.is_error, Some(true));
+            let ToolContent::Text { text } = &result.content[0] else {
+                panic!("text content expected");
+            };
+            assert_eq!(text.contains("frame limit"), hinted, "{text}");
         }
     }
 

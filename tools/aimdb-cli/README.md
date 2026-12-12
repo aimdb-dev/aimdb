@@ -237,7 +237,9 @@ values (about 150 bytes per row) fits in a serial frame, the smallest frame of
 any transport. A larger `--limit`, or a pattern that matches several records
 (the limit applies to each), makes a larger reply; whether it fits is up to
 you. Frame limits: UDS none, TCP 64 KiB, serial 8 KiB. A reply over the limit
-fails.
+is not delivered: over TCP the command fails with `internal`, over serial it
+times out after `--request-timeout`. Both errors name the frame limit as the
+likely cause.
 
 For a coarser history over a long range, persist a downsampled record; see
 [Downsampling](../../aimdb-persistence/README.md#downsampling).

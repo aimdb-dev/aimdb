@@ -332,7 +332,9 @@ spread across it; the default is 50. The default is sized so that one record
 with small values fits in a serial frame (8 KiB), the smallest of any
 transport. A larger limit, or a pattern that matches several records, makes a
 larger reply; whether it fits is up to the caller. Frame limits: UDS none, TCP
-64 KiB, serial 8 KiB. For a coarser history over a long range, persist a
+64 KiB, serial 8 KiB. A reply over the limit is not delivered: over TCP the
+tool fails with `internal`, over serial it times out; both errors name the frame
+limit as the likely cause. For a coarser history over a long range, persist a
 downsampled record; see
 [Downsampling](../../aimdb-persistence/README.md#downsampling).
 
