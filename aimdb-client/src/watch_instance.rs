@@ -22,6 +22,7 @@ pub enum Event {
     Reachable {
         endpoint: String,
     },
+    #[cfg(feature = "observability")]
     SourceVersionChanged {
         endpoint: String,
         record_key: String,
@@ -45,11 +46,13 @@ pub enum Event {
 #[derive(Default)]
 struct InstanceState {
     failures: u8,
+    #[cfg(feature = "observability")]
     sources: BTreeMap<(String, String), (u64, u32)>,
     last: Option<SchemaSnapshot>,
 }
 
 impl InstanceState {
+    #[cfg(feature = "observability")]
     fn observe_source(
         &mut self,
         endpoint: &str,
@@ -178,6 +181,7 @@ impl InstanceWatch {
     }
 
     /// Also watch fresh inbound decisions, independently of declared schemas.
+    #[cfg(feature = "observability")]
     pub fn with_source_versions(mut self, enabled: bool) -> Self {
         self.source_versions = enabled;
         self
@@ -226,6 +230,7 @@ impl InstanceWatch {
             let mut events = Vec::new();
             for ((endpoint, state), sample) in self.states.iter_mut().zip(round) {
                 let schemas = sample.map(|records| {
+                    #[cfg(feature = "observability")]
                     if self.source_versions {
                         for record in &records {
                             for route in &record.inbound_routes {
@@ -374,6 +379,7 @@ mod tests {
     }
 }
 
+#[cfg(feature = "observability")]
 #[test]
 fn fresh_versions_are_per_link_and_include_rejections() {
     let mut state = InstanceState::default();
