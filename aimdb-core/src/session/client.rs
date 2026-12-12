@@ -913,10 +913,24 @@ where
             ClientStep::Retry => durable.retry(ctx),
             ClientStep::Durable => {
                 if let Some(message) = durable.next(&mut subs, &mut last_seq) {
+                    let subscribe = match &message {
+                        Inbound::Subscribe { id, .. } => Some(id.to_string()),
+                        _ => None,
+                    };
                     out.clear();
-                    if codec.encode_inbound(message, &mut out).is_err()
-                        || conn.send(&out).await.is_err()
-                    {
+                    if codec.encode_inbound(message, &mut out).is_err() {
+                        // Nothing reached the wire, so the link is intact. A
+                        // durable entry is replayed on every connect: dropping
+                        // the link here would redial into the same failure
+                        // forever. End only the subscription that can't be
+                        // encoded. A lost Unsubscribe is dropped: the server
+                        // keeps a sub nobody reads until the link ends.
+                        if let Some(id) = subscribe {
+                            durable.unencodable(&id, &mut subs, &mut last_seq);
+                        }
+                        continue;
+                    }
+                    if conn.send(&out).await.is_err() {
                         return Ended::Disconnected;
                     }
                     last_activity = ctx.time().now().as_nanos();

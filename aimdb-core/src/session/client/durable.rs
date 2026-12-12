@@ -202,6 +202,21 @@ impl Durable {
         }
     }
 
+    /// The codec cannot encode this subscription's request, which nothing
+    /// will change, so end it for good instead of replaying it.
+    pub(super) fn unencodable(
+        &mut self,
+        id: &str,
+        sinks: &mut HashMap<String, Sender<Updates>>,
+        cursors: &mut HashMap<String, u64>,
+    ) {
+        sinks.remove(id);
+        cursors.remove(id);
+        if let Some(entry) = self.active.remove(id) {
+            entry.stop(RpcError::Protocol);
+        }
+    }
+
     /// Returns the error for one-shot subscriptions, which never retry.
     pub(super) fn failed(
         &mut self,

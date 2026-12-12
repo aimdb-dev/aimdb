@@ -720,6 +720,10 @@ impl EnvelopeCodec for WireCodec {
     }
     fn encode_inbound(&self, msg: Inbound, out: &mut Vec<u8>) -> Result<(), CodecError> {
         match msg {
+            // A topic the codec cannot express, for encode-failure tests.
+            Inbound::Subscribe { topic, .. } if topic == "unencodable" => {
+                Err(CodecError::Malformed)
+            }
             Inbound::Subscribe { id, topic } => {
                 out.extend_from_slice(alloc::format!("S {id} {topic}").as_bytes());
                 Ok(())
@@ -1021,6 +1025,25 @@ async fn permanent_errors_end_only_the_affected_subscription() {
     assert_eq!(server.frame(), alloc::format!("U {id}"));
     assert!(server.rx.try_recv().is_err());
     assert!(good.next().await.unwrap().is_ok());
+}
+
+#[tokio::test]
+async fn an_unencodable_durable_subscription_ends_alone_and_keeps_the_link() {
+    let (handle, mut engine, mut servers) = pipe_client(SleepLog::default());
+    let mut bad = handle.subscribe_durable("unencodable").unwrap();
+    let mut good = handle.subscribe_durable("good").unwrap();
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    let mut server = servers.try_recv().unwrap();
+    // Only the encodable subscription reaches the wire.
+    let live = server.subscribe_id("good");
+    assert!(server.rx.try_recv().is_err());
+    assert!(matches!(bad.next().await, Some(Err(RpcError::Protocol))));
+    assert!(bad.next().await.is_none());
+    // The link survives: no redial, and the other subscription keeps working.
+    server.reply(alloc::format!("E {live} 1 ok"));
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    assert!(good.next().await.unwrap().is_ok());
+    assert!(servers.try_recv().is_err());
 }
 
 #[cfg(feature = "std")]
