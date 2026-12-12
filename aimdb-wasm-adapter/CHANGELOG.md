@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bridge's error text covers `no_value`: `record.get` on a record with no current value (#596).
 - The `WsBridge` reconnect ladder (500 ms doubling to 8 s) is now full-jittered through the core engine's `reconnect_jitter` (#602). The WASM adapter keeps `RuntimeOps::random_u32`'s default, weak entropy.
 
 ### Changed (breaking, wire)

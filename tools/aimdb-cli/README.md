@@ -185,6 +185,11 @@ Options:
 Get the current value of a specific record. A `spmc_ring` record is a stream
 with no current value, so `record get` reports `unsupported` for it; use
 `watch` to follow its events.
+An empty `single_latest` or `mailbox` record reports `no_value`. A mailbox
+can be empty before its first write or after its consumer takes the value.
+If `record get` reports `not_found`, check the record name. If the name is
+correct, check that the application enabled remote access for that record
+with `.with_remote_access()`.
 
 ```bash
 aimdb record get <RECORD> [OPTIONS]

@@ -164,9 +164,9 @@ pub use typed_api::{
     OutboundConnectorBuilder, OutboundLink, OutboundLinkBuilder, Output, Producer, RecordRegistrar,
     StageKind,
 };
-#[cfg(feature = "remote")]
-pub use typed_record::JsonRecordAccess;
 pub use typed_record::{AnyRecord, AnyRecordExt, TypedRecord};
+#[cfg(feature = "remote")]
+pub use typed_record::{JsonRecordAccess, LatestJsonMiss};
 pub use wait::{Deadline, WaitSet, Waited};
 
 // JSON codec (feature `remote`, no_std + alloc compatible)

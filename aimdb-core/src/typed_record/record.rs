@@ -1330,16 +1330,27 @@ impl<T: Send + Sync + 'static + Debug + Clone> JsonRecordAccess for TypedRecord<
             core::any::type_name::<T>()
         );
 
-        let codec = self.remote_codec.as_ref()?;
-        let sample = self.buffer.as_ref()?.peek()?;
-        let result = sample
-            .as_ref()
-            .try_map(|v| codec.encode_to_vec(v).ok_or(()))
-            .ok();
+        let result = self.latest_json_bytes_checked().ok();
 
         log_debug!("Byte serialization result: {:?}", result.is_some());
 
         result
+    }
+
+    fn latest_json_bytes_checked(
+        &self,
+    ) -> Result<crate::Stamped<Vec<u8>>, crate::typed_record::LatestJsonMiss> {
+        use crate::typed_record::LatestJsonMiss;
+
+        let codec = self
+            .remote_codec
+            .as_ref()
+            .ok_or(LatestJsonMiss::NoRemoteAccess)?;
+        let buffer = self.buffer.as_ref().ok_or(LatestJsonMiss::NoBuffer)?;
+        let sample = buffer.peek().ok_or(LatestJsonMiss::Empty)?;
+        sample
+            .as_ref()
+            .try_map(|v| codec.encode_to_vec(v).ok_or(LatestJsonMiss::EncodeFailed))
     }
 
     fn subscribe_json(&self) -> crate::DbResult<Box<dyn crate::buffer::JsonBufferReader + Send>> {
