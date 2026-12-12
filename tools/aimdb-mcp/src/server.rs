@@ -42,6 +42,7 @@ pub enum ServerState {
 
 /// MCP server
 pub struct McpServer {
+    instance_watch: Mutex<Option<aimdb_client::watch_instance::InstanceWatch>>,
     state: Arc<Mutex<ServerState>>,
     connection_pool: ConnectionPool,
     /// When true, only PUBLIC_TOOLS are advertised and callable.
@@ -54,6 +55,7 @@ impl McpServer {
     /// Create a new MCP server
     pub fn new() -> Self {
         Self {
+            instance_watch: Mutex::default(),
             state: Arc::new(Mutex::new(ServerState::Uninitialized)),
             connection_pool: ConnectionPool::new(),
             public_mode: false,
@@ -178,6 +180,33 @@ impl McpServer {
         debug!("📋 Listing available tools");
 
         let mut tools = vec![
+            Tool {
+                name: "watch_record".into(),
+                description: "Watch one exact record for a bounded number of value updates. The current snapshot counts unless new_only is true. Each call opens a fresh subscription. Check outcome and skipped for timeout, disconnect or lost updates.".into(),
+                input_schema: json!({
+                    "type": "object",
+                    "required": ["record_name"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "endpoint": {"type": "string", "minLength": 1, "description": "AimX endpoint or @target. Defaults to --connect or AIMDB_CONNECT."},
+                        "record_name": {"type": "string", "minLength": 1, "description": "Exact record key without wildcards."},
+                        "count": {"type": "integer", "minimum": 1, "maximum": 100, "default": 1},
+                        "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 30, "default": 10},
+                        "new_only": {"type": "boolean", "default": false}
+                    }
+                }),
+            },
+            Tool {
+                name: "watch_instance".into(),
+                description: "Read-only. First call returns a baseline. Repeat with the same endpoints to wait for reachability or declared record schema changes. Changing the endpoint set resets the baseline. Two consecutive failed reads signal unreachable. A restart cannot be inferred. No background notifications.".into(),
+                input_schema: json!({
+                    "type":"object","required":["endpoints"],"additionalProperties":false,
+                    "properties":{
+                        "endpoints":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":true,"items":{"type":"string","minLength":1}},
+                        "timeout_seconds":{"type":"integer","minimum":2,"maximum":30,"default":10}
+                    }
+                }),
+            },
             Tool {
                 name: "discover_instances".to_string(),
                 description: "Discover AimDB instances on this host. Connects to each Unix socket in /tmp/*.sock and /var/run/aimdb/*.sock, \
@@ -549,6 +578,17 @@ impl McpServer {
                 tools::discover_instances(None, false).await
             }
             "discover_instances" => tools::discover_instances(params.arguments, true).await,
+            "watch_record" => {
+                tools::watch_record::watch(&self.connection_pool, params.arguments).await
+            }
+            "watch_instance" => {
+                tools::watch_instance::watch(
+                    &self.instance_watch,
+                    &self.connection_pool,
+                    params.arguments,
+                )
+                .await
+            }
             "list_records" => tools::list_records(params.arguments).await,
             "get_record" => tools::get_record(params.arguments).await,
             "set_record" => tools::set_record(params.arguments).await,
@@ -938,6 +978,33 @@ mod tests {
         };
         let err = server.handle_tools_call(params).await.unwrap_err();
         assert!(matches!(err, McpError::MethodNotFound(_)));
+    }
+
+    #[tokio::test]
+    async fn public_mode_blocks_watch_targets() {
+        let server = McpServer::new().with_public_mode(true);
+        server.set_state(ServerState::Ready).await;
+        for (name, args) in [
+            (
+                "watch_instance",
+                json!({"endpoints":["/tmp/arbitrary.sock"]}),
+            ),
+            (
+                "watch_record",
+                json!({"endpoint":"/tmp/arbitrary.sock","record_name":"temperature"}),
+            ),
+        ] {
+            let params = ToolCallParams {
+                name: name.into(),
+                arguments: Some(args),
+            };
+            assert!(matches!(
+                server.handle_tools_call(params).await,
+                Err(McpError::MethodNotFound(_))
+            ));
+        }
+        assert_eq!(server.connection_pool.connection_count().await, 0);
+        assert!(server.instance_watch.lock().await.is_none());
     }
 
     // Helper: assert that an explicit endpoint is stripped in public mode.

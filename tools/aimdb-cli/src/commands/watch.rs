@@ -22,15 +22,17 @@ pub enum WatchFormat {
     Json,
 }
 
-/// Watch a record for live updates
+/// Watch a record or monitor instance reachability and schemas
 #[derive(Debug, Args)]
 pub struct WatchCommand {
-    /// Record name to watch
-    pub record: String,
+    /// Record key, or "record KEY" or "instance ENDPOINT..."
+    pub resource: String,
+    /// Explicit record key or 1–16 instance endpoints
+    pub targets: Vec<String>,
 
     /// Queue size for subscription
-    #[arg(short, long, default_value = "100")]
-    pub queue_size: usize,
+    #[arg(short, long)]
+    pub queue_size: Option<usize>,
 
     /// Maximum number of events to receive (0 = unlimited)
     #[arg(short, long, default_value = "0")]
@@ -55,7 +57,40 @@ pub struct WatchCommand {
 }
 
 impl WatchCommand {
+    // `watch instance` or `watch record` alone is a usage error. A record
+    // named either is watched with `watch record instance` or `watch record record`.
+    pub fn is_instance(&self) -> bool {
+        self.resource == "instance" && !self.targets.is_empty()
+    }
+
     pub async fn execute(self, target: Target<'_>) -> CliResult<()> {
+        if self.is_instance() {
+            if self.new || self.full || self.queue_size.is_some() {
+                return Err(CliError::WatchUsage(
+                    "--new, --full and --queue-size apply only to records".into(),
+                ));
+            }
+            return self.watch_instances().await;
+        }
+        let record = match self.targets.as_slice() {
+            [] if self.resource == "instance" => {
+                return Err(CliError::WatchUsage(
+                    "watch instance needs 1–16 endpoints. To watch a record named `instance`, use: watch record instance".into(),
+                ))
+            }
+            [] if self.resource == "record" => {
+                return Err(CliError::WatchUsage(
+                    "watch record needs a record key. To watch a record named `record`, use: watch record record".into(),
+                ))
+            }
+            [] => &self.resource,
+            [key] if self.resource == "record" => key,
+            _ => {
+                return Err(CliError::WatchUsage(
+                    "Expected watch [record] KEY or watch instance ENDPOINT...".into(),
+                ))
+            }
+        };
         let mut watcher =
             Watcher::new(self.format, self.full, std::io::stdout(), std::io::stderr());
         let options = WatchOptions {
@@ -63,11 +98,105 @@ impl WatchCommand {
             new: self.new,
             timeout: self.timeout.map(Duration::from_secs),
         };
-        let result = watch_record(&self.record, target, options, &mut watcher).await;
+        let result = watch_record(record, target, options, &mut watcher).await;
         if let Err(e) = &result {
             watcher.failed(e)?;
         }
         result
+    }
+}
+
+impl WatchCommand {
+    async fn watch_instances(&self) -> CliResult<()> {
+        use aimdb_client::watch_instance::{
+            Event, InstanceWatch, DUPLICATE_ENDPOINT, MAX_ENDPOINTS,
+        };
+        if self.targets.len() > MAX_ENDPOINTS {
+            return Err(CliError::WatchUsage(format!(
+                "watch instance takes at most {MAX_ENDPOINTS} endpoints, got {}",
+                self.targets.len()
+            )));
+        }
+        let mut watch = InstanceWatch::new(&self.targets).map_err(|e| match e {
+            aimdb_client::ClientError::UnsupportedEndpoint { endpoint, reason }
+                if reason == DUPLICATE_ENDPOINT =>
+            {
+                CliError::WatchUsage(format!(
+                    "{endpoint} names an endpoint already listed (spellings of one endpoint count as the same)"
+                ))
+            }
+            e => e.into(),
+        })?;
+        let pool = aimdb_mcp::connection::ConnectionPool::new();
+        let mut received = 0;
+        let mut output = std::io::stdout();
+        let deadline = async {
+            match self.timeout {
+                Some(seconds) => tokio::time::sleep(Duration::from_secs(seconds)).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::pin!(deadline);
+        let cancel = signal::ctrl_c();
+        tokio::pin!(cancel);
+        loop {
+            let baseline = !watch.initialized();
+            let events = tokio::select! {
+                result = &mut cancel => return Ok(result?),
+                _ = &mut deadline => {
+                    if self.count == 0 {
+                        return Ok(());
+                    }
+                    return Err(CliError::Timeout {
+                        record: "instance".into(),
+                        received,
+                        wanted: self.count,
+                    });
+                }
+                events = async {
+                    // Resume at the same cadence after printing a baseline or change.
+                    if !baseline {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    watch.wait(|ep| pool.watch_records(ep)).await
+                } => events,
+            };
+            if baseline {
+                let instances = watch.instances();
+                match self.format {
+                    WatchFormat::Json => writeln!(
+                        output,
+                        "{}",
+                        serde_json::json!({"status":"baseline","instances":instances})
+                    )?,
+                    WatchFormat::Table => {
+                        for i in instances {
+                            writeln!(output, "{}  baseline  {}", i.endpoint, i.status)?;
+                        }
+                    }
+                }
+            }
+            for event in events {
+                match self.format {
+                    WatchFormat::Json => writeln!(output, "{}", serde_json::to_string(&event)?)?,
+                    WatchFormat::Table => match event {
+                        Event::Unreachable { endpoint } => writeln!(output, "{endpoint}  unreachable")?,
+                        Event::Reachable { endpoint } => writeln!(output, "{endpoint}  reachable")?,
+                        Event::SchemaChanged {
+                            endpoint, record_key, previous_type, schema_type,
+                            previous_version, current_version,
+                        } => writeln!(
+                            output,
+                            "{endpoint}  schema_changed  {record_key}  {previous_type} v{previous_version} -> {schema_type} v{current_version}"
+                        )?,
+                    },
+                }
+                received += 1;
+                if received == self.count as u64 {
+                    return Ok(());
+                }
+            }
+        }
     }
 }
 

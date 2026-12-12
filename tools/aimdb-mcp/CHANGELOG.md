@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`query_record` tool (#580):** a record's or pattern's stored history (`record.query`), with `since` / `until` (`24h` or RFC 3339) and `limit` (the newest rows per record, default 50). Rows carry `topic`, `time` (RFC 3339 UTC), `ts_ms` and `value`. Offered by default, not in `--public` mode. An instance without `with_persistence` is reported as such; a TCP `internal` error or a timeout names the transport's frame limit as the likely cause.
+- `watch_record` collects a bounded number of updates for one record, with optional snapshot filtering and partial results on timeout. An unknown key fails at once with `not_found`.
+- `watch_instance` waits for reachability and declared schema changes in a local MCP session (#623).
 - `list_records` exposes the current value’s write stamp as `latest_write_ns` and the most recent rejection in each inbound link’s stats (#584).
 
 ### Changed

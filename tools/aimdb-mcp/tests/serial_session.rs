@@ -134,8 +134,8 @@ fn relay(master: File, board_line: tokio::io::DuplexStream, hellos: Arc<AtomicUs
 type Board = aimdb_core::AimDb;
 
 /// A board behind a pty: a ring of events, a state record and a writable
-/// record. Returns the board, its `serial://` endpoint and the `hello` count.
-async fn start_board() -> (Board, String, Arc<AtomicUsize>) {
+/// record.
+async fn board_on(master: File, hellos: Arc<AtomicUsize>) -> Board {
     let key_events_1 = aimdb_core::Name::<Reading>::new("events");
     let key_state_2 = aimdb_core::Name::<Reading>::new("state");
     let key_config_3 = aimdb_core::Name::<Reading>::new("config");
@@ -163,9 +163,14 @@ async fn start_board() -> (Board, String, Arc<AtomicUsize>) {
         .unwrap()
         .produce(Reading { n: 42 });
 
+    relay(master, line_end, hellos);
+    board
+}
+
+async fn start_board() -> (Board, String, Arc<AtomicUsize>) {
     let pty = openpty();
     let hellos = Arc::new(AtomicUsize::new(0));
-    relay(pty.master, line_end, hellos.clone());
+    let board = board_on(pty.master, hellos.clone()).await;
     // The relay threads keep their ends; the slave must outlive the test.
     std::mem::forget(pty._slave);
 
@@ -391,4 +396,83 @@ async fn a_held_port_is_reported_and_not_reopened() {
         .to_string();
     assert!(err.contains("in use"), "{err}");
     assert_eq!(hellos.load(SeqCst), 1, "the failed open sent nothing");
+}
+
+/// Keep the master open in the parent across both board processes so the
+/// client cannot detect a hangup. Only the new board knows it lost the session.
+#[tokio::test]
+async fn serial_watch_detects_board_restart() {
+    use aimdb_client::{await_updates, WatchStatus};
+    use aimdb_mcp::{connection::ConnectionPool, tools::watch_record::watch};
+    use std::os::fd::AsFd;
+    use std::process::{Child, Command};
+    use tokio::time::Instant;
+
+    const CHILD: &str = "AIMDB_TEST_BOARD";
+    if std::env::var_os(CHILD).is_some() {
+        let master = std::io::stdin().as_fd().try_clone_to_owned().unwrap();
+        let _board = board_on(master.into(), Arc::default()).await;
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        return;
+    }
+
+    struct Server(Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let pty = openpty();
+    let boot = || {
+        Server(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "serial_watch_detects_board_restart"])
+                .env(CHILD, "1")
+                .stdin(pty.master.try_clone().unwrap())
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let server = boot();
+    let endpoint = format!("serial://{}", pty.path);
+    let pool = ConnectionPool::new();
+    let client = pool.get_client(&endpoint).await.unwrap();
+    // Exercise the CLI's one-shot subscription alongside MCP's durable watch.
+    let mut stream = client.lock().await.subscribe("state").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let first = await_updates(&mut stream, None, 1, Some(deadline), |_| Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(first.outcome, WatchStatus::Ok);
+
+    let args = json!({"endpoint": endpoint, "record_name": "state", "count": 12});
+    let mcp = watch(&pool, Some(args));
+    tokio::pin!(mcp);
+
+    // Silence alone must not end a watch. Let a healthy board answer a ping.
+    let interval = aimdb_serial_connector::connector::SERIAL_KEEPALIVE_MS;
+    tokio::select! {
+        result = &mut mcp => panic!("watch ended before reset: {result:?}"),
+        _ = tokio::time::sleep(Duration::from_millis(interval + 250)) => {}
+    }
+    client.lock().await.get_record("state").await.unwrap();
+    drop(client);
+
+    drop(server);
+    let _restarted = boot();
+    let result = await_updates(stream, None, 11, Some(deadline), |_| Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(result.received, 0);
+    assert_eq!(result.outcome, WatchStatus::Disconnected);
+    let result = mcp.await.unwrap();
+    assert_eq!(result["received"], 1);
+    assert_eq!(result["outcome"], "disconnected");
+
+    // The pool must replace the stale connection on the next call.
+    let args = json!({"endpoint": endpoint, "record_name": "state"});
+    let fresh = watch(&pool, Some(args)).await.unwrap();
+    assert_eq!(fresh["outcome"], "ok");
 }

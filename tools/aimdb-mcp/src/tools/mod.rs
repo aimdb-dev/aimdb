@@ -10,6 +10,8 @@ pub mod graph;
 pub mod instance;
 pub mod profiling;
 pub mod record;
+pub mod watch_instance;
+pub mod watch_record;
 
 // Global connection pool (initialized once)
 static CONNECTION_POOL: OnceCell<ConnectionPool> = OnceCell::new();

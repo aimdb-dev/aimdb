@@ -21,6 +21,8 @@ pub const EXIT_TIMEOUT: i32 = 4;
 /// CLI-specific errors with helpful messages and hints
 #[derive(Debug, Error)]
 pub enum CliError {
+    #[error("{0}")]
+    WatchUsage(String),
     /// Failed to connect to AimDB instance
     #[error(
         "Connection failed: {endpoint}\n  Reason: {reason}{}",
@@ -199,7 +201,8 @@ impl CliError {
             // A reply or file that does not parse.
             | Self::Json(_) => EXIT_ENVIRONMENT,
             // `InvalidJson` is JSON given on the command line.
-            Self::UnsupportedEndpoint { .. }
+            Self::WatchUsage(_)
+            | Self::UnsupportedEndpoint { .. }
             | Self::InvalidJson { .. }
             | Self::InvalidArgument(_)
             | Self::RunTarget(_)

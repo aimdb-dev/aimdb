@@ -8,7 +8,7 @@ The AimDB CLI is a thin client over the AimX remote access protocol, providing i
 - Discovering running AimDB instances
 - Listing and inspecting records
 - Getting current record values
-- Watching records for live updates
+- Watching record values, instance reachability and declared schema changes
 - Setting writable record values
 
 ## Installation
@@ -316,10 +316,39 @@ Options:
 
 ### Watch Command
 
-#### `watch`
+#### `watch instance`
+
+```bash
+aimdb watch instance @alpha
+aimdb watch instance @alpha @beta --format json --count 2 --timeout 60
+```
+
+Pass 1–16 distinct endpoints or saved targets directly. Two spellings of one
+endpoint (`/tmp/a.sock` and `unix:///tmp/a.sock`) count as the same. This
+command ignores `AIMDB_CONNECT` and rejects `--connect`. `watch instance` or
+`watch record` with nothing after it is a usage error; watch a record named
+`instance` with `watch record instance`.
+
+The initial baseline shows each resolved endpoint as reachable or unknown.
+Two consecutive failed metadata reads produce `unreachable`. Recovery produces
+`reachable`, as does the first successful read of an endpoint that was unknown
+at the baseline. A changed declared type or version for the same key produces
+`schema_changed`, including on recovery. A record read without its schema, or
+missing for a while, keeps its last known contract, so a later version is still
+compared against it. Short outages between polls can go unseen.
+Each round reads endpoints concurrently with a 1.5 s deadline per endpoint
+and a one-second pause between rounds.
+
+With `--format json`, stdout carries a baseline object followed by one JSON
+object per change. Only changes count toward `--count`. Press Ctrl+C to stop.
+`--timeout` limits the whole watch and exits 4 if a requested count is unmet.
+`--new`, `--queue-size` and `--full` apply only to record watches.
+
+#### `watch record` and `watch`
 Watch a record for live updates, displaying updates as they arrive.
 
 ```bash
+aimdb watch record <RECORD> [OPTIONS]
 aimdb watch <RECORD> [OPTIONS]
 ```
 
