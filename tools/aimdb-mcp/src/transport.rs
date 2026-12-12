@@ -7,7 +7,7 @@ use tokio::io::{self, AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 /// Stdio transport for MCP protocol
 pub struct StdioTransport {
-    reader: BufReader<io::Stdin>,
+    reader: io::Lines<BufReader<io::Stdin>>,
     writer: io::Stdout,
 }
 
@@ -15,26 +15,20 @@ impl StdioTransport {
     /// Create a new stdio transport
     pub fn new() -> Self {
         Self {
-            reader: BufReader::new(io::stdin()),
+            reader: BufReader::new(io::stdin()).lines(),
             writer: io::stdout(),
         }
     }
 
-    /// Read a line from stdin (blocking)
+    /// Keep partial input across select! iterations when a tool finishes first.
     pub async fn read_line(&mut self) -> McpResult<Option<String>> {
-        loop {
-            let mut line = String::new();
-            match self.reader.read_line(&mut line).await? {
-                0 => return Ok(None), // EOF
-                _ => {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() {
-                        return Ok(Some(trimmed.to_string()));
-                    }
-                    // Empty line, loop continues to read next line
-                }
+        while let Some(line) = self.reader.next_line().await? {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                return Ok(Some(trimmed.to_owned()));
             }
         }
+        Ok(None)
     }
 
     /// Write a line to stdout

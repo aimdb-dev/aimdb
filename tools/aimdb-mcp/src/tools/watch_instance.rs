@@ -63,6 +63,17 @@ pub async fn watch(
 mod tests {
     use super::*;
     #[tokio::test]
+    async fn overlapping_watch_is_refused() {
+        let state = Mutex::new(None);
+        let _active = state.lock().await;
+        let args = json!({"endpoints":["/tmp/a"]});
+        let error = watch(&state, &ConnectionPool::new(), Some(args))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("Watch already active"));
+    }
+
+    #[tokio::test]
     async fn rejects_invalid_requests_before_connecting() {
         for args in [
             json!({"endpoints":[]}),
