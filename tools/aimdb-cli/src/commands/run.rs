@@ -208,7 +208,9 @@ fn fetch_ref(src: &Path, url: &str, refname: &str) -> CliResult<String> {
 /// else the whole repository, where an abbreviated hash also resolves.
 fn fetch_commit(src: &Path, url: &str, rev: &str) -> CliResult<String> {
     if !(4..=40).contains(&rev.len()) || !rev.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(CliError::RunRevision(format!("invalid commit hash `{rev}`")));
+        return Err(CliError::RunRevision(format!(
+            "invalid commit hash `{rev}`"
+        )));
     }
     let commit = resolve_commit(src, url, rev)?;
     // Git can prefer a tag named like an abbreviated hash over the object ID.
