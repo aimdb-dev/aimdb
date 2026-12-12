@@ -274,6 +274,10 @@ pub enum RpcError {
     /// The method exists but the target cannot serve it, e.g. `record.get` on
     /// a ring buffer, which has no current value to read.
     Unsupported,
+    /// The target currently has no value, e.g. `record.get` on an empty
+    /// `SingleLatest` or `Mailbox` record. Unlike
+    /// [`NotFound`](Self::NotFound), the name is right.
+    NoValue,
     /// The caller lacks permission for this operation.
     Denied,
     /// The caller's value was refused: it does not decode into the record's

@@ -36,7 +36,7 @@ pub use crate::typed_record::{
 };
 
 #[cfg(feature = "remote")]
-pub use crate::typed_record::json_adapters::JsonRecordAccess;
+pub use crate::typed_record::json_adapters::{JsonRecordAccess, LatestJsonMiss};
 
 #[cfg(feature = "std")]
 type Mutex<T> = std::sync::Mutex<T>;

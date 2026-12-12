@@ -83,11 +83,12 @@ pub async fn arm(conn: &AimxConnection, record: &str) -> Result<Armed, ClientErr
     let mut stream = conn.subscribe(record)?;
     let baseline = match conn.get_record(record).await {
         Ok(current) => Some(current.stamp()),
-        // No value yet (or an unknown record, whose subscribe refusal is
-        // picked up below), or a ring: it has no current value, and its
-        // subscription starts after the last write, so nothing old can count.
+        // No current value (`no_value`, or `not_found` from an older server), an
+        // unknown record (whose subscribe refusal is picked up below), or a
+        // ring: it has no current value, and its subscription starts after the
+        // last write, so nothing old can count.
         Err(ClientError::ServerError { code, .. })
-            if code == "not_found" || code == "unsupported" =>
+            if matches!(code.as_str(), "not_found" | "no_value" | "unsupported") =>
         {
             None
         }

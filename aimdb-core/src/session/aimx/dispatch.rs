@@ -326,8 +326,10 @@ impl AimxSession {
     /// ([`try_latest_as_json_bytes`](crate::AimDb::try_latest_as_json_bytes)):
     /// it returns at once and never touches this connection's drain cursor.
     ///
-    /// - `NotFound`: no such record, or a record with a snapshot (`SingleLatest`,
-    ///   `Mailbox`) that holds no value yet.
+    /// - `NotFound`: no such record, or one without remote access.
+    /// - `NoValue`: the record exists, but its snapshot (`SingleLatest`,
+    ///   `Mailbox`) is currently empty.
+    /// - `Internal`: the record holds a value its codec failed to encode.
     /// - `Unsupported`: an [`SpmcRing`](crate::buffer::BufferCfg::SpmcRing). A
     ///   ring is a stream with no snapshot; read it with `record.drain`
     ///   (unread events) or `record.subscribe` (future events). An application
@@ -336,22 +338,31 @@ impl AimxSession {
     ///
     /// The ring check reads the declared [`BufferCfg`](crate::buffer::BufferCfg):
     /// a ring registered with `buffer_raw()` and no `buffer_cfg()` reports
-    /// `NotFound`, because core cannot tell it is a ring.
+    /// `NoValue`, because core cannot tell it is a ring.
     fn record_get(&self, name: &str) -> Result<Payload, RpcError> {
-        if let Some(sample) = self.db.try_latest_as_json_bytes(name) {
-            return Ok(super::value_reply(&sample.value, sample.stamp()));
-        }
+        use crate::typed_record::LatestJsonMiss;
+
         let inner = self.db.inner();
         let record = inner
             .resolve_str(name)
             .and_then(|id| inner.storage(id))
             .ok_or(RpcError::NotFound)?;
-        // Only the miss path pays for this lookup.
-        let ring = crate::buffer::BufferCfg::SpmcRing { capacity: 0 }.name();
-        if record.buffer_info().0 == ring {
-            Err(RpcError::Unsupported)
-        } else {
-            Err(RpcError::NotFound)
+        let access = record.json_access().ok_or(RpcError::NotFound)?;
+        match access.latest_json_bytes_checked() {
+            Ok(sample) => Ok(super::value_reply(&sample.value, sample.stamp())),
+            Err(LatestJsonMiss::Empty) => {
+                // Only the miss path pays for this lookup.
+                let ring = crate::buffer::BufferCfg::SpmcRing { capacity: 0 }.name();
+                if record.buffer_info().0 == ring {
+                    Err(RpcError::Unsupported)
+                } else {
+                    Err(RpcError::NoValue)
+                }
+            }
+            Err(LatestJsonMiss::EncodeFailed) => Err(RpcError::Internal),
+            // No remote access, no buffer, or an implementation that does not
+            // say why: the answer before `no_value` existed.
+            Err(_) => Err(RpcError::NotFound),
         }
     }
 
@@ -682,6 +693,124 @@ mod tests {
         })
         .await;
         assert_eq!(*seen.lock().unwrap(), ["version", "wildcard"]);
+    }
+
+    // ── record.get misses (#596) ─────────────────────────────────────────
+
+    /// A value whose `Serialize` always fails.
+    #[derive(Debug, Clone)]
+    struct Unencodable;
+
+    impl serde::Serialize for Unencodable {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("not encodable"))
+        }
+    }
+
+    impl<'de> serde::Deserialize<'de> for Unencodable {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            serde::de::IgnoredAny::deserialize(d).map(|_| Unencodable)
+        }
+    }
+
+    /// An in-memory buffer that keeps the last write. Core has no runtime
+    /// buffer of its own.
+    struct Slot<T>(Mutex<Option<crate::Stamped<T>>>);
+
+    impl<T> Slot<T> {
+        fn boxed() -> Box<Self> {
+            Box::new(Self(Mutex::new(None)))
+        }
+    }
+
+    struct NoReader;
+
+    impl<T: Clone + Send> crate::buffer::BufferReader<T> for NoReader {
+        fn poll_recv(
+            &mut self,
+            _cx: &mut core::task::Context<'_>,
+        ) -> core::task::Poll<Result<T, DbError>> {
+            core::task::Poll::Pending
+        }
+
+        fn try_recv(&mut self) -> Result<T, DbError> {
+            Err(DbError::BufferEmpty)
+        }
+    }
+
+    impl<T: Clone + Send + 'static> crate::buffer::DynBuffer<crate::Stamped<T>> for Slot<T> {
+        fn push(&self, value: crate::Stamped<T>) {
+            *self.0.lock().unwrap() = Some(value);
+        }
+
+        fn subscribe_boxed(
+            &self,
+        ) -> Box<dyn crate::buffer::BufferReader<crate::Stamped<T>> + Send> {
+            Box::new(NoReader)
+        }
+
+        fn as_any(&self) -> &dyn core::any::Any {
+            self
+        }
+
+        fn peek(&self) -> Option<crate::Stamped<T>> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    async fn get(session: &mut Box<dyn Session>, name: &str) -> Result<(), RpcError> {
+        call(session, "record.get", json!({ "name": name }))
+            .await
+            .map(|_| ())
+    }
+
+    /// `record.get` tells its misses apart: an unknown name, a record without
+    /// remote access, an empty record, a ring, and a written value that fails
+    /// to encode.
+    #[tokio::test]
+    async fn record_get_misses_say_why() {
+        use crate::buffer::BufferCfg;
+
+        let key_empty = crate::Name::<u32>::new("empty");
+        let key_plain = crate::Name::<u32>::new("plain");
+        let key_ring = crate::Name::<u32>::new("ring");
+        let key_bad = crate::Name::<Unencodable>::new("bad");
+        let mut builder = crate::AimDbBuilder::new()
+            .runtime(Arc::new(crate::executor::test_support::NoopRuntimeOps));
+        builder.configure(key_empty, |reg| {
+            reg.buffer_with_cfg(Slot::boxed(), BufferCfg::SingleLatest)
+                .with_remote_access();
+        });
+        builder.configure(key_plain, |reg| {
+            reg.buffer_with_cfg(Slot::boxed(), BufferCfg::SingleLatest);
+        });
+        builder.configure(key_ring, |reg| {
+            reg.buffer_with_cfg(Slot::boxed(), BufferCfg::SpmcRing { capacity: 4 })
+                .with_remote_access();
+        });
+        builder.configure(key_bad, |reg| {
+            reg.buffer_with_cfg(Slot::boxed(), BufferCfg::SingleLatest)
+                .with_remote_access();
+        });
+        let (db, _runner) = builder.build().await.expect("build db");
+        db.produce(key_plain, 1).expect("write plain");
+        db.produce(key_bad, Unencodable).expect("write bad");
+        let dispatch = AimxDispatch::new(Arc::new(db), AimxConfig::uds_default());
+
+        let mut session = dispatch.open(&SessionCtx::default());
+        call(
+            &mut session,
+            "hello",
+            json!({ "version": PROTOCOL_VERSION }),
+        )
+        .await
+        .expect("hello");
+        assert_eq!(get(&mut session, "empty").await, Err(RpcError::NoValue));
+        assert_eq!(get(&mut session, "missing").await, Err(RpcError::NotFound));
+        assert_eq!(get(&mut session, "plain").await, Err(RpcError::NotFound));
+        assert_eq!(get(&mut session, "ring").await, Err(RpcError::Unsupported));
+        // Written, so not `no_value`: the codec failed.
+        assert_eq!(get(&mut session, "bad").await, Err(RpcError::Internal));
     }
 
     // ── instance.info / instance.post_link (3.1) ─────────────────────────

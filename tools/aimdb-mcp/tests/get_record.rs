@@ -50,7 +50,7 @@ async fn get_record_answers_at_once_and_leaves_drain_intact() {
     // Each miss used to take ~3 s. Allow 1 s for all three together.
     let started = Instant::now();
     for (record, code) in [
-        ("state", "not_found"),    // single_latest, no value yet (the issue)
+        ("state", "no_value"),     // single_latest, no value yet (#444, #596)
         ("missing", "not_found"),  // unknown name
         ("stream", "unsupported"), // a ring has no current value
     ] {

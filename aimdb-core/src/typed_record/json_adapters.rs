@@ -3,6 +3,23 @@ use core::task::{Context, Poll};
 
 use super::record::RecordCodec;
 
+/// Why [`JsonRecordAccess::latest_json_bytes_checked`] has no value to return.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LatestJsonMiss {
+    /// The record was not configured with `.with_remote_access()`.
+    NoRemoteAccess,
+    /// The record has no buffer.
+    NoBuffer,
+    /// The buffer has no current value. It may be empty (including after a
+    /// mailbox receive) or an `SpmcRing`, which has no current value.
+    Empty,
+    /// The buffer holds a value, but the record's codec failed to encode it.
+    EncodeFailed,
+    /// The implementation does not say why.
+    Unknown,
+}
+
 /// Type-erased JSON read/subscribe/write for remote access.
 ///
 /// Internal to the remote-access protocol — application code reads values
@@ -27,6 +44,17 @@ pub trait JsonRecordAccess {
     /// directly.
     fn latest_json_bytes(&self) -> Option<crate::Stamped<Vec<u8>>> {
         crate::buffer::json_tree_to_bytes(self.latest_json()?).ok()
+    }
+
+    /// [`latest_json_bytes`](Self::latest_json_bytes), saying why there is no
+    /// value when there is none.
+    ///
+    /// AimX `record.get` uses it to answer `no_value` only for an empty
+    /// buffer, not for a value that failed to encode. The default cannot tell
+    /// the cases apart and reports [`LatestJsonMiss::Unknown`];
+    /// `TypedRecord<T>` overrides it.
+    fn latest_json_bytes_checked(&self) -> Result<crate::Stamped<Vec<u8>>, LatestJsonMiss> {
+        self.latest_json_bytes().ok_or(LatestJsonMiss::Unknown)
     }
 
     /// Subscribe to record updates as JSON stream
