@@ -323,15 +323,19 @@ aimdb watch instance @alpha
 aimdb watch instance @alpha @beta --format json --count 2 --timeout 60
 ```
 
-Pass 1–16 distinct endpoints or saved targets directly. This command ignores
-`AIMDB_CONNECT` and rejects `--connect`. A single argument, even `instance`
-or `record`, still names a record.
+Pass 1–16 distinct endpoints or saved targets directly. Two spellings of one
+endpoint (`/tmp/a.sock` and `unix:///tmp/a.sock`) count as the same. This
+command ignores `AIMDB_CONNECT` and rejects `--connect`. `watch instance` or
+`watch record` with nothing after it is a usage error; watch a record named
+`instance` with `watch record instance`.
 
 The initial baseline shows each resolved endpoint as reachable or unknown.
 Two consecutive failed metadata reads produce `unreachable`. Recovery produces
-`reachable`. A changed declared type or version for the same key produces
-`schema_changed`, including on recovery. A successful read with missing schema
-metadata leaves that record unknown. Short outages between polls can go unseen.
+`reachable`, as does the first successful read of an endpoint that was unknown
+at the baseline. A changed declared type or version for the same key produces
+`schema_changed`, including on recovery. A record read without its schema, or
+missing for a while, keeps its last known contract, so a later version is still
+compared against it. Short outages between polls can go unseen.
 Each round reads endpoints concurrently with a 1.5 s deadline per endpoint
 and a one-second pause between rounds.
 

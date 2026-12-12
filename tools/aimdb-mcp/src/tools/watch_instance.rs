@@ -29,6 +29,12 @@ pub async fn watch(
     if !(2..=30).contains(&seconds) {
         return Err(McpError::InvalidParams("Expected 2–30 seconds".into()));
     }
+    if !(1..=aimdb_client::watch_instance::MAX_ENDPOINTS).contains(&request.endpoints.len()) {
+        return Err(McpError::InvalidParams(format!(
+            "Expected 1–{} endpoints",
+            aimdb_client::watch_instance::MAX_ENDPOINTS
+        )));
+    }
     let candidate = InstanceWatch::new(&request.endpoints)
         .map_err(|e| McpError::InvalidParams(e.to_string()))?;
     let mut slot = state

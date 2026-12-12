@@ -42,6 +42,21 @@ pub async fn watch(pool: &ConnectionPool, args: Option<Value>) -> McpResult<Valu
     let subscribe = async {
         let client = pool.get_client(&endpoint).await?;
         let conn = client.lock().await;
+        // The subscription retries a missing record until the deadline, which
+        // turns a mistyped key into a silent timeout. A record that exists now
+        // and vanishes later is still retried.
+        if !conn
+            .list_records()
+            .await?
+            .iter()
+            .any(|r| r.record_key == key)
+        {
+            return Err(aimdb_client::ClientError::ServerError {
+                code: "not_found".into(),
+                message: format!("record `{key}` not found; list_records shows the keys"),
+                details: None,
+            });
+        }
         conn.watch_record(&key, request.new_only)
     };
     let mut updates = Vec::new();
