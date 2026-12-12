@@ -103,6 +103,60 @@ aimdb record set server::Config '{"log_level":"debug","max_connections":100}'
 
 ## Command Reference
 
+### Run
+
+`aimdb run` fetches, builds and runs an AimDB application in the
+foreground, from a Git repository or a local Cargo project:
+
+```text
+aimdb run --git <URL> [--tag <TAG> | --rev <COMMIT>] [--bin <NAME>] [--release] [--yes] [-- <APP_ARGS>...]
+aimdb run --path <DIRECTORY> [--bin <NAME>] [--release] [-- <APP_ARGS>...]
+```
+
+```bash
+# Launch the application
+aimdb run --git https://github.com/aimdb-dev/aimdb-demo
+
+# In another terminal, see its instances
+aimdb instance list
+
+# Or let an agent see them, through the read-only MCP server
+codex mcp add aimdb -- aimdb mcp
+```
+
+Prerequisites: `git` and `cargo` on `PATH`. The project's own
+`rust-toolchain.toml` and `.cargo/config.toml` apply, as they do for
+`cargo build` in that directory.
+
+- **Source.** Give exactly one of `--git` or `--path`. Without `--tag` or
+  `--rev`, `--git` takes the repository's default branch. `--rev` takes a
+  full or abbreviated commit hash. The checkout and its build live under
+  `$AIMDB_CACHE_DIR/run` (default `$XDG_CACHE_HOME/aimdb` or
+  `~/.cache/aimdb`, `%LOCALAPPDATA%\aimdb` on Windows), one per repository
+  URL, so later runs rebuild only what changed. Avoid running the same
+  repository twice at once; the two runs share a checkout.
+- **Binary.** The binary is chosen as `cargo run` chooses: `--bin`, else the
+  package's `default-run`, else the only binary. In a workspace root, the
+  default members' binaries count. Anything else is an error that lists the
+  binaries.
+- **The application.** Everything after `--` reaches the application
+  unchanged. It runs in the current directory with this terminal's stdin,
+  stdout and stderr. On Unix it replaces the `aimdb` process, so Ctrl+C and
+  other signals go straight to it, and its exit status is the command's.
+  Before that, `aimdb run` writes its own messages to stderr and fails with
+  the [exit codes](#exit-codes) below: 1 for a declined prompt or a failed
+  build, 2 for a missing project, an unclear binary or an unknown revision,
+  and 3 for a failed fetch or a missing `git` or `cargo`.
+
+**Trust.** Building a project runs its build scripts and procedural macros
+with your permissions, and then runs the program: trust code from `--git` as
+you would any program you download and execute. Before building,
+`aimdb run --git` prints the repository and the exact commit and asks
+`Build and run it? [y/N]`. Anything but `y`/`yes`, including end of input, stops it with
+nothing built. `--yes` skips the question; use it only for repositories you
+trust, ideally pinned with `--rev`. `--path` does not ask: it builds the
+directory you name.
+
 ### MCP
 
 `aimdb mcp` serves the MCP server over stdio, the same server as `aimdb-mcp`:
@@ -552,9 +606,9 @@ unreachable instance without retrying a rejected request:
 | Code | Class | Examples |
 |---|---|---|
 | 0 | Success | |
-| 1 | Rejected: the instance or a remote service refused the request | record not found, record not writable, server error |
-| 2 | Usage: bad arguments or malformed input | unknown subcommand or flag, unsupported `--connect` endpoint, invalid JSON for `record set` |
-| 3 | Environment: worth retrying | connection failed, no instance found, protocol mismatch, I/O error, a reply that does not parse, no reply within `--request-timeout` |
+| 1 | Rejected: the instance or a remote service refused the request | record not found, record not writable, server error, `run` declined or its build failed |
+| 2 | Usage: bad arguments or malformed input | unknown subcommand or flag, unsupported `--connect` endpoint, invalid JSON for `record set`, `run` with no single binary or an unknown revision |
+| 3 | Environment: worth retrying | connection failed, no instance found, protocol mismatch, I/O error, a reply that does not parse, no reply within `--request-timeout`, `run` could not fetch |
 | 4 | Timeout | `watch --timeout` passed before `--count` updates arrived |
 
 ```bash

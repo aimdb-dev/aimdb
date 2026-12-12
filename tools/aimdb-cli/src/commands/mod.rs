@@ -6,6 +6,7 @@ pub mod graph;
 pub mod instance;
 pub mod mcp;
 pub mod record;
+pub mod run;
 #[cfg(feature = "transport-serial")]
 pub mod serial;
 pub mod target;

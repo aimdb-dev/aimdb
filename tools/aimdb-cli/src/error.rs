@@ -94,6 +94,26 @@ pub enum CliError {
         after: std::time::Duration,
     },
 
+    /// `aimdb run`: the user declined to build and run fetched code
+    #[error("Not run: confirmation declined\n  Hint: pass --yes to build and run without asking")]
+    RunDeclined,
+
+    /// `aimdb run`: no project, or no single binary to run in it
+    #[error("{0}")]
+    RunTarget(String),
+
+    /// `aimdb run`: the requested tag or commit does not exist
+    #[error("{0}")]
+    RunRevision(String),
+
+    /// `aimdb run`: fetching or starting failed (Git, Cargo, the network)
+    #[error("{0}")]
+    RunSource(String),
+
+    /// `aimdb run`: `cargo build` failed; Cargo has printed why
+    #[error("Build of `{0}` failed")]
+    BuildFailed(String),
+
     /// I/O error occurred
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
@@ -175,15 +195,20 @@ impl CliError {
             // A silent instance: worth retrying, unlike `watch --timeout`.
             | Self::RequestTimeout { .. }
             | Self::Io(_)
+            | Self::RunSource(_)
             // A reply or file that does not parse.
             | Self::Json(_) => EXIT_ENVIRONMENT,
             // `InvalidJson` is JSON given on the command line.
             Self::UnsupportedEndpoint { .. }
             | Self::InvalidJson { .. }
-            | Self::InvalidArgument(_) => EXIT_USAGE,
+            | Self::InvalidArgument(_)
+            | Self::RunTarget(_)
+            | Self::RunRevision(_) => EXIT_USAGE,
             Self::RecordNotFound { .. }
             | Self::WriteProtected { .. }
             | Self::ServerError { .. }
+            | Self::RunDeclined
+            | Self::BuildFailed(_)
             | Self::Other(_) => EXIT_REJECTED,
             Self::Timeout { .. } => EXIT_TIMEOUT,
         }
@@ -279,6 +304,7 @@ mod tests {
             aimdb_client::ClientError::timeout("record.get", std::time::Duration::from_secs(5))
                 .into(),
             CliError::Json(serde_json::from_str::<serde_json::Value>("{").unwrap_err()),
+            CliError::RunSource("git: not found".into()),
         ];
         let usage = [
             CliError::UnsupportedEndpoint {
@@ -287,12 +313,16 @@ mod tests {
             },
             CliError::invalid_json("{", "eof"),
             CliError::InvalidArgument("invalid time `x`".into()),
+            CliError::RunTarget("two binaries".into()),
+            CliError::RunRevision("no tag".into()),
         ];
         let rejected = [
             CliError::record_not_found("r"),
             CliError::write_protected("set", "r"),
             CliError::server_error("denied", "no", None),
             CliError::Other(anyhow::anyhow!("other")),
+            CliError::RunDeclined,
+            CliError::BuildFailed("app".into()),
         ];
 
         for e in &environment {
