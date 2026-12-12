@@ -475,7 +475,7 @@ fn deliver(
     seq: u64,
     mut update: SubUpdate,
     mode: Delivery,
-) -> bool {
+) {
     let prev = last_seq.get(sub).copied().unwrap_or(0);
     let skipped = seq.saturating_sub(prev.saturating_add(1));
     // `None` here is a late update for a dropped sub — ignore.
@@ -489,7 +489,7 @@ fn deliver(
         if tx.capacity().is_some_and(|cap| tx.len() + reserved >= cap) {
             // Slow consumer: drop this update but leave `last_seq` so the
             // shortfall folds into the next delivered update's `skipped`.
-            return false;
+            return;
         }
         update.skipped = skipped;
         update.snapshot_end = mode == Delivery::BurstEnd;
@@ -497,7 +497,6 @@ fn deliver(
             // Delivered — advance the per-sub cursor, never rewind it.
             Ok(()) => {
                 last_seq.insert(sub.to_string(), seq.max(prev));
-                return true;
             }
             // Full despite the check above: only a channel without a capacity
             // gets here. Same as a slow consumer.
@@ -509,7 +508,6 @@ fn deliver(
             }
         }
     }
-    false
 }
 
 /// End a subscription with a terminal `err` and drop its sink.
@@ -563,7 +561,7 @@ async fn client_loop<D, C>(
         if cmd_rx.is_closed() && cmd_rx.is_empty() {
             return;
         }
-        match offline(dialer.connect(), &prune_rx, &mut durable, &ctx).await {
+        match offline(dialer.connect(), &cmd_rx, &prune_rx, &mut durable, &ctx).await {
             None => return,
             Some(Ok(conn)) => {
                 attempt = 0;
@@ -591,7 +589,7 @@ async fn client_loop<D, C>(
             }
         }
         let redial = reconnect_after(&mut attempt, &config, &ctx);
-        if offline(redial, &prune_rx, &mut durable, &ctx).await != Some(true) {
+        if offline(redial, &cmd_rx, &prune_rx, &mut durable, &ctx).await != Some(true) {
             return;
         }
     }
@@ -601,6 +599,7 @@ async fn client_loop<D, C>(
 /// and observe the last owner leaving without restarting the operation.
 async fn offline<F: core::future::Future>(
     operation: F,
+    cmd_rx: &Receiver<ClientCmd>,
     wake: &Receiver<()>,
     durable: &mut Durable,
     ctx: &crate::RuntimeContext,
@@ -611,7 +610,14 @@ async fn offline<F: core::future::Future>(
         select_biased! {
             result = operation => return Some(result),
             signal = changed => {
-                signal.ok()?;
+                if signal.is_err() {
+                    // The last owner left. Finish this dial or backoff if there
+                    // are queued commands, without polling a closed wake channel.
+                    if cmd_rx.is_empty() {
+                        return None;
+                    }
+                    return Some(operation.await);
+                }
                 durable.collect(ctx);
             }
         }
@@ -845,7 +851,8 @@ where
                         ts,
                         data,
                     }) => {
-                        if deliver(
+                        durable.received(sub);
+                        deliver(
                             &mut subs,
                             &mut last_seq,
                             sub,
@@ -855,9 +862,7 @@ where
                                 None => SubUpdate::new(data, ts),
                             },
                             Delivery::Event,
-                        ) {
-                            durable.delivered(sub);
-                        }
+                        );
                     }
                     // Snapshots ride the same accounting as events (they share
                     // the subscription's `seq` space), so a late-join burst that
@@ -874,7 +879,8 @@ where
                         ts,
                         data,
                     }) => {
-                        if deliver(
+                        durable.received(sub);
+                        deliver(
                             &mut subs,
                             &mut last_seq,
                             sub,
@@ -885,9 +891,7 @@ where
                             } else {
                                 Delivery::BurstBody
                             },
-                        ) {
-                            durable.delivered(sub);
-                        }
+                        );
                     }
                     Ok(Outbound::Pong) => {}
                     // Explicit subscribe ack — informational; the sink already exists.
@@ -896,12 +900,8 @@ where
                     // subscription: end it with an error the subscriber sees,
                     // as a refusal does, instead of dropping the frame unseen.
                     Err(CodecError::MissingStamp { sub }) => {
-                        if let Some(err) = durable.failed(&sub, RpcError::Protocol, config, ctx) {
-                            end_sub(&mut subs, &mut last_seq, &sub, err);
-                        } else {
-                            subs.remove(&sub);
-                            last_seq.remove(&sub);
-                        }
+                        durable.missing_stamp(&sub);
+                        end_sub(&mut subs, &mut last_seq, &sub, RpcError::Protocol);
                     }
                     Err(_e) => continue, // skip a malformed frame, keep the connection
                 }

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `ClientHandle::subscribe_durable` keeps a subscription alive across reconnects (#548). The engine retries `NotFound` and `Internal` with the configured backoff. Other errors terminate the stream. Dropping the stream cancels the subscription.
+- `ClientHandle::subscribe_durable` keeps a subscription alive across reconnects (#548). The engine retries `NotFound` and `Internal` with the configured backoff and a 100 ms minimum retry delay. Other errors terminate the stream. Dropping the stream cancels the subscription.
 - Record metadata gains optional `latest_write_ns`, read from the current buffered value on demand. `InboundRouteStats` gains `last_rejection`, including the reason, instance time, claimed contract, accepted range and diagnostic (up to 96 bytes plus a truncation marker). Recording a rejection uses fixed storage. External `InboundRouteStats` literals must include the new field (#584).
 - `backoff` module (#602): `Backoff` and `delay_ms(attempt, random, &backoff)`, one sans-IO reconnect policy for every connector. Exponential from a base delay, capped, with full jitter that config can turn off. The helper is pure: the caller supplies the random value. Overflow-safe for any attempt and delay, and maps the random value onto `[0, d)` without modulo bias.
 - `RuntimeOps::random_u32()` (#602), a default method, so existing adapters keep compiling. The default is weak entropy: every device running the same firmware draws the same sequence. Adapters override it with real entropy.

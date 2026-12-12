@@ -746,6 +746,7 @@ impl EnvelopeCodec for WireCodec {
                     "absent" => RpcError::NotFound,
                     "internal" => RpcError::Internal,
                     "denied" => RpcError::Denied,
+                    "protocol" => RpcError::Protocol,
                     _ => return Err(CodecError::Malformed),
                 }),
             }),
@@ -988,17 +989,24 @@ async fn permanent_errors_end_only_the_affected_subscription() {
     let (handle, mut engine, mut servers) = pipe_client(SleepLog::default());
     let mut bad = handle.subscribe_durable("bad").unwrap();
     let mut denied = handle.subscribe_durable("denied").unwrap();
+    let mut protocol = handle.subscribe_durable("protocol").unwrap();
     let mut good = handle.subscribe_durable("good").unwrap();
     assert!(futures_util::poll!(&mut engine).is_pending());
     let mut server = servers.try_recv().unwrap();
     let id = server.subscribe_id("bad");
     let refused = server.subscribe_id("denied");
+    let remote = server.subscribe_id("protocol");
     let live = server.subscribe_id("good");
     server.reply(alloc::format!("missing {id}"));
     server.reply(alloc::format!("error {refused} denied"));
+    server.reply(alloc::format!("error {remote} protocol"));
     server.reply(alloc::format!("E {live} 1 ok"));
     assert!(futures_util::poll!(&mut engine).is_pending());
     assert!(matches!(bad.next().await, Some(Err(RpcError::Protocol))));
+    assert!(matches!(
+        protocol.next().await,
+        Some(Err(RpcError::Protocol))
+    ));
     assert!(matches!(denied.next().await, Some(Err(RpcError::Denied))));
     assert!(bad.next().await.is_none() && denied.next().await.is_none());
     assert_eq!(server.frame(), alloc::format!("U {id}"));
@@ -1080,4 +1088,92 @@ async fn engine_drop_ends_unprocessed_registrations() {
         handle.subscribe_durable("late"),
         Err(RpcError::Internal)
     ));
+}
+
+#[tokio::test]
+async fn shutdown_drains_a_write_queued_during_redial() {
+    let (handle, mut engine, mut servers) = pipe_client(SleepLog {
+        pause_redial: true,
+        ..Default::default()
+    });
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    drop(servers.try_recv().unwrap());
+    // The engine sees EOF and enters the redial delay with a queued write
+    // and both sender channels closed.
+    handle.write("last", Payload::from(&b"value"[..])).unwrap();
+    drop(handle);
+    tokio::time::timeout(core::time::Duration::from_secs(2), &mut engine)
+        .await
+        .unwrap();
+    let mut server = servers.try_recv().expect("redial to drain the queue");
+    assert_eq!(server.frame(), "W last");
+    assert!(server.rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn zero_redial_delay_still_paces_transient_refusals() {
+    let (tx, mut servers) = unbounded_channel();
+    let clock = SleepLog::default();
+    let config = ClientConfig {
+        reconnect_delay: 0,
+        max_reconnect_delay: 0,
+        ..ClientConfig::default()
+    };
+    let (handle, mut engine) = run_client(
+        PipeDialer(tx),
+        WireCodec,
+        config,
+        crate::RuntimeContext::new(Arc::new(clock.clone())),
+    );
+    let _stream = handle.subscribe_durable("missing").unwrap();
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    let mut server = servers.try_recv().unwrap();
+    for reason in ["absent", "internal"] {
+        let id = server.subscribe_id("missing");
+        server.reply(alloc::format!("error {id} {reason}"));
+        assert!(futures_util::poll!(&mut engine).is_pending());
+    }
+    drop(server);
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    assert_eq!(*clock.waits.lock(), [100, 100, 0]);
+}
+
+#[cfg(feature = "std")]
+#[tokio::test]
+async fn full_sink_reports_wire_recovery_and_preserves_the_local_gap() {
+    let (handle, engine, mut servers) = pipe_client(SleepLog::default());
+    let mut stream = handle.subscribe_durable("tele").unwrap();
+    let resumed = Arc::new(AtomicUsize::new(0));
+    let count = resumed.clone();
+    let mut engine = Box::pin(tokio::task::unconstrained(
+        crate::session::events::capture::future(
+            Arc::new(move |event| {
+                if matches!(event, SessionEvent::MirrorResumed { .. }) {
+                    count.fetch_add(1, Ordering::Relaxed);
+                }
+            }),
+            engine,
+        ),
+    ));
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    let mut server = servers.try_recv().unwrap();
+    let id = server.subscribe_id("tele");
+    for seq in 1..SUBSCRIBE_CHANNEL_CAP {
+        server.reply(alloc::format!("E {id} {seq} old"));
+    }
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    drop(server);
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    let mut server = servers.try_recv().unwrap();
+    let id = server.subscribe_id("tele");
+    server.reply(alloc::format!("E {id} 1 dropped"));
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    assert_eq!(resumed.load(Ordering::Relaxed), 1);
+    for _ in 1..SUBSCRIBE_CHANNEL_CAP {
+        assert!(stream.next().await.unwrap().is_ok());
+    }
+    server.reply(alloc::format!("E {id} 2 fresh"));
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    assert_eq!(stream.next().await.unwrap().unwrap().skipped, 1);
+    assert_eq!(resumed.load(Ordering::Relaxed), 1);
 }

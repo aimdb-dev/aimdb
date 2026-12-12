@@ -193,7 +193,7 @@ pub(crate) fn report(event: SessionEvent<'_>) {
             topic,
             error
         ),
-        SessionEvent::MirrorStopped { topic, error: None } => log_warn!(
+        SessionEvent::MirrorStopped { topic, error: None } => log_info!(
             target: target::CLIENT,
             "inbound mirror '{}' stopped: client engine stopped",
             topic

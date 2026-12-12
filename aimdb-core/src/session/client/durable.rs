@@ -7,6 +7,9 @@ use core::time::Duration;
 use futures_core::Stream;
 use futures_util::future::Fuse;
 
+// Even an immediate redial policy must pace repeated refusals on a live link.
+const MIN_SUBSCRIBE_RETRY_MS: u64 = 100;
+
 type Updates = Result<SubUpdate, RpcError>;
 type Inbox = spin::Mutex<Vec<Entry>>;
 
@@ -14,7 +17,7 @@ struct Entry {
     topic: String,
     sink: Sender<Updates>,
     failures: u32,
-    delivered: bool,
+    received: bool,
     interrupted: bool,
     waiting: Option<RpcError>,
 }
@@ -63,7 +66,8 @@ pub(super) struct Registrations(Weak<Inbox>);
 
 impl ClientHandle {
     /// Subscribe once and keep receiving through reconnects. The engine
-    /// retries missing topics and internal failures with the reconnect policy.
+    /// retries missing topics and internal failures with the reconnect policy,
+    /// with a minimum wait of 100 ms after jitter, even for zero-delay redials.
     /// Other errors end the stream with an error item. Engine shutdown ends
     /// the stream. Dropping it cancels registration even on a quiet topic.
     ///
@@ -79,7 +83,7 @@ impl ClientHandle {
             topic: topic.into(),
             sink,
             failures: 0,
-            delivered: false,
+            received: false,
             interrupted: false,
             waiting: None,
         };
@@ -161,7 +165,7 @@ impl Durable {
         self.ready.retain(|entry| !entry.sink.is_closed());
         for entry in &mut self.ready {
             entry.failures = 0;
-            if entry.delivered && !entry.interrupted {
+            if entry.received && !entry.interrupted {
                 entry.interrupted = true;
                 report(SessionEvent::MirrorInterrupted {
                     topic: &entry.topic,
@@ -170,7 +174,9 @@ impl Durable {
         }
     }
 
-    pub(super) fn delivered(&mut self, id: &str) {
+    /// Wire recovery is independent of buffer space. Only locally accepted
+    /// updates advance the sequence cursor in `deliver`.
+    pub(super) fn received(&mut self, id: &str) {
         if let Some(entry) = self.active.get_mut(id) {
             if entry.interrupted || entry.waiting.is_some() {
                 report(SessionEvent::MirrorResumed {
@@ -178,9 +184,21 @@ impl Durable {
                 });
             }
             entry.interrupted = false;
-            entry.delivered = true;
+            entry.received = true;
             entry.failures = 0;
             entry.waiting = None;
+        }
+    }
+
+    /// A locally rejected frame leaves the subscription live on the peer.
+    /// The caller forwards the terminal error through the normal sink.
+    pub(super) fn missing_stamp(&mut self, id: &str) {
+        if let Some(entry) = self.active.remove(id) {
+            self.cancel.push(id.to_string());
+            report(SessionEvent::MirrorStopped {
+                topic: &entry.topic,
+                error: Some(&RpcError::Protocol),
+            });
         }
     }
 
@@ -195,10 +213,6 @@ impl Durable {
         let Some(mut entry) = self.active.remove(id) else {
             return Some(error);
         };
-        if error == RpcError::Protocol {
-            // MissingStamp is local. The peer still has a live subscription.
-            self.cancel.push(id.to_string());
-        }
         if matches!(error, RpcError::NotFound | RpcError::Internal) {
             if entry.waiting.as_ref() != Some(&error) {
                 report(SessionEvent::MirrorWaiting {
@@ -208,7 +222,8 @@ impl Durable {
                 entry.waiting = Some(error);
             }
             entry.failures = entry.failures.saturating_add(1);
-            let delay = delay_ms(entry.failures, ctx.ops().random_u32(), &config.backoff());
+            let delay = delay_ms(entry.failures, ctx.ops().random_u32(), &config.backoff())
+                .max(MIN_SUBSCRIBE_RETRY_MS);
             let due = ctx
                 .time()
                 .now()
