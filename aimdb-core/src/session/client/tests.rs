@@ -740,8 +740,14 @@ impl EnvelopeCodec for WireCodec {
                 out.extend_from_slice(alloc::format!("W {topic}").as_bytes());
                 Ok(())
             }
-            _ => Err(CodecError::Malformed),
+            Inbound::Request { id, method, .. } => {
+                out.extend_from_slice(alloc::format!("R {id} {method}").as_bytes());
+                Ok(())
+            }
         }
+    }
+    fn hello(&self) -> Option<(&'static str, Payload)> {
+        Some(("hello", Payload::from(&b"{}"[..])))
     }
     fn decode_outbound<'a>(&self, frame: &'a [u8]) -> Result<Outbound<'a>, CodecError> {
         let text = core::str::from_utf8(frame).map_err(|_| CodecError::Malformed)?;
@@ -757,6 +763,14 @@ impl EnvelopeCodec for WireCodec {
                     "protocol" => RpcError::Protocol,
                     _ => return Err(CodecError::Malformed),
                 }),
+            }),
+            (Some("pong"), session, None, None) => Ok(Outbound::Pong {
+                session: match session {
+                    None => None,
+                    Some("yes") => Some(true),
+                    Some("no") => Some(false),
+                    _ => return Err(CodecError::Malformed),
+                },
             }),
             (Some("E"), Some(sub), Some(seq), Some(data)) => Ok(Outbound::Event {
                 sub,
@@ -1273,4 +1287,182 @@ async fn unsent_durable_work_does_not_postpone_keepalive() {
     clock.advance(core::time::Duration::from_millis(50));
     assert!(futures_util::poll!(&mut engine).is_pending());
     assert_eq!(server.frame(), "P");
+}
+
+// ---------------------------------------------------------------------------
+// #612: a server that restarted behind a connection that stayed open.
+// ---------------------------------------------------------------------------
+
+/// A client that greets, pings after 100 ms of silence, and never redials
+/// (a serial line's `OneShotDialer` cannot).
+#[cfg(target_has_atomic = "64")]
+fn greeting_client(
+    sends_hello: bool,
+) -> (
+    ClientHandle,
+    BoxFut<'static, ()>,
+    UnboundedReceiver<Pipe>,
+    Arc<crate::executor::test_support::ManualClock>,
+) {
+    let runtime = SleepLog {
+        yield_on_sleep: true,
+        ..Default::default()
+    };
+    let clock = runtime.clock.clone();
+    let (tx, rx) = unbounded_channel();
+    let config = ClientConfig {
+        reconnect: false,
+        sends_hello,
+        keepalive_interval: Some(100),
+        ..ClientConfig::default()
+    };
+    let (handle, engine) = run_client(
+        PipeDialer(tx),
+        WireCodec,
+        config,
+        crate::RuntimeContext::new(Arc::new(runtime)),
+    );
+    (handle, engine, rx, clock)
+}
+
+/// Poll the engine until it parks: the sleeps in these tests only yield.
+#[cfg(target_has_atomic = "64")]
+async fn settle(engine: &mut BoxFut<'static, ()>) {
+    for _ in 0..16 {
+        assert!(
+            futures_util::poll!(&mut *engine).is_pending(),
+            "the engine stopped"
+        );
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Every frame the client sent since the last call.
+#[cfg(target_has_atomic = "64")]
+fn drain(server: &mut Pipe) -> Vec<String> {
+    let mut frames = Vec::new();
+    while let Ok(f) = server.rx.try_recv() {
+        frames.push(String::from_utf8(f).unwrap());
+    }
+    frames
+}
+
+/// Go silent past the keepalive window and return the client's frames,
+/// which must include a ping.
+#[cfg(target_has_atomic = "64")]
+async fn ping_window(
+    engine: &mut BoxFut<'static, ()>,
+    clock: &crate::executor::test_support::ManualClock,
+    server: &mut Pipe,
+) -> Vec<String> {
+    clock.advance(core::time::Duration::from_millis(100));
+    settle(engine).await;
+    let frames = drain(server);
+    assert!(frames.iter().any(|f| f == "P"), "no ping in {frames:?}");
+    frames
+}
+
+/// The server answers a ping with "no session": the client greets again and
+/// replays its durable subscriptions on the same connection, without a redial,
+/// and the mirror carries on.
+#[cfg(target_has_atomic = "64")]
+#[tokio::test]
+async fn a_lost_session_is_restarted_on_the_same_connection() {
+    let (handle, mut engine, mut servers, clock) = greeting_client(true);
+    let mut stream = handle.subscribe_durable("tele").unwrap();
+    settle(&mut engine).await;
+    let mut server = servers.try_recv().unwrap();
+    assert_eq!(server.frame(), "R 0 hello");
+    let first = server.subscribe_id("tele");
+    server.reply(alloc::format!("E {first} 1 before"));
+    settle(&mut engine).await;
+    assert_eq!(&*stream.next().await.unwrap().unwrap().data, b"before");
+
+    // The server restarted: the line is up, its session is gone.
+    ping_window(&mut engine, &clock, &mut server).await;
+    server.reply("pong no".into());
+    settle(&mut engine).await;
+    let frames = drain(&mut server);
+    assert_eq!(
+        frames[0], "R 0 hello",
+        "greets the new server first: {frames:?}"
+    );
+    let second = frames
+        .iter()
+        .find_map(|f| f.strip_prefix("S ").and_then(|r| r.strip_suffix(" tele")))
+        .expect("the durable subscription is replayed")
+        .to_string();
+    assert_ne!(second, first, "a fresh subscription id");
+    assert!(servers.try_recv().is_err(), "no redial");
+
+    server.reply(alloc::format!("E {second} 1 after"));
+    settle(&mut engine).await;
+    assert_eq!(&*stream.next().await.unwrap().unwrap().data, b"after");
+}
+
+/// A server that still holds the session, or does not report it, changes
+/// nothing.
+#[cfg(target_has_atomic = "64")]
+#[tokio::test]
+async fn a_kept_or_unreported_session_is_left_alone() {
+    let (handle, mut engine, mut servers, clock) = greeting_client(true);
+    let _stream = handle.subscribe_durable("tele").unwrap();
+    settle(&mut engine).await;
+    let mut server = servers.try_recv().unwrap();
+    drain(&mut server);
+    for pong in ["pong yes", "pong"] {
+        ping_window(&mut engine, &clock, &mut server).await;
+        server.reply(pong.into());
+        settle(&mut engine).await;
+        assert_eq!(drain(&mut server), Vec::<String>::new(), "after {pong:?}");
+    }
+}
+
+/// A pong the client did not ask for answers a ping from before a session
+/// restart, so it says nothing about the session now.
+#[cfg(target_has_atomic = "64")]
+#[tokio::test]
+async fn an_unrequested_pong_is_ignored() {
+    let (handle, mut engine, mut servers, _clock) = greeting_client(true);
+    let _stream = handle.subscribe_durable("tele").unwrap();
+    settle(&mut engine).await;
+    let mut server = servers.try_recv().unwrap();
+    drain(&mut server);
+    server.reply("pong no".into());
+    settle(&mut engine).await;
+    assert_eq!(drain(&mut server), Vec::<String>::new());
+}
+
+/// A client that never greeted has no session for the server to lose.
+#[cfg(target_has_atomic = "64")]
+#[tokio::test]
+async fn a_client_without_hello_ignores_session_reports() {
+    let (handle, mut engine, mut servers, clock) = greeting_client(false);
+    let _stream = handle.subscribe_durable("tele").unwrap();
+    settle(&mut engine).await;
+    let mut server = servers.try_recv().unwrap();
+    assert_eq!(server.subscribe_id("tele"), "1");
+    ping_window(&mut engine, &clock, &mut server).await;
+    server.reply("pong no".into());
+    settle(&mut engine).await;
+    assert_eq!(drain(&mut server), Vec::<String>::new());
+}
+
+/// Writes do not count as hearing from the server: a client that writes
+/// steadily still pings a server that went quiet, or it could never notice
+/// the server restarting.
+#[cfg(target_has_atomic = "64")]
+#[tokio::test]
+async fn steady_writes_do_not_suppress_the_keepalive() {
+    let (handle, mut engine, mut servers, clock) = greeting_client(true);
+    settle(&mut engine).await;
+    let mut server = servers.try_recv().unwrap();
+    drain(&mut server);
+    for _ in 0..5 {
+        clock.advance(core::time::Duration::from_millis(30));
+        handle.write("cfg", Payload::from(&b"1"[..])).unwrap();
+        settle(&mut engine).await;
+    }
+    let frames = drain(&mut server);
+    assert!(frames.iter().any(|f| f == "P"), "no ping among {frames:?}");
 }

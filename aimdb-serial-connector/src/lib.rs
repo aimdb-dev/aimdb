@@ -34,9 +34,17 @@
 //! Every client sends one: `SerialClient` opens each connection with a
 //! `hello`, ahead of its subscriptions and writes, and `aimdb-client` sends
 //! one when it connects. `SerialClient` does not wait for the reply — the
-//! line keeps byte order, so the server reads the `hello` first — and does
-//! not resend a `hello` lost on the line: the client then stays in the old
-//! session until it reconnects.
+//! line keeps byte order, so the server reads the `hello` first.
+//!
+//! The server can restart too (a board reset, a host process started again)
+//! while the line stays open, and come back with no session at all. A
+//! `SerialClient` finds out from its keepalive: when it has heard nothing for
+//! `SERIAL_KEEPALIVE_MS` it pings, and a
+//! `SerialServer` answers whether it holds a session opened by a `hello` on
+//! the line. If it does not, the client starts a new session on the same
+//! line: it sends `hello` again, fails calls still in flight and subscribes
+//! its inbound links again, so their records catch up from the server's
+//! current values. This also covers a `hello` lost on the line.
 //!
 //! Until the next `hello`, a client that left keeps its subscriptions: they
 //! go on streaming into the UART and hold their buffer slots. Size the

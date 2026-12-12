@@ -225,7 +225,7 @@ impl EnvelopeCodec for LineCodec {
                     utf8(&data)?
                 )
             }
-            Outbound::Pong => "PONG".to_string(),
+            Outbound::Pong { .. } => "PONG".to_string(),
             Outbound::Subscribed { sub } => format!("SUBSCRIBED\n{}", sub),
         };
         out.extend_from_slice(s.as_bytes());
@@ -292,7 +292,7 @@ impl EnvelopeCodec for LineCodec {
                     data: payload_from(data),
                 })
             }
-            "PONG" => Ok(Outbound::Pong),
+            "PONG" => Ok(Outbound::Pong { session: None }),
             _ => Err(CodecError::Malformed),
         }
     }
@@ -778,6 +778,7 @@ async fn ended_subscription_frees_its_cap_slot() {
             },
             reads_hello: false,
             acks_subscribe: false,
+            reports_session: false,
         },
     ));
     let ctx = aimdb_core::RuntimeContext::new(Arc::new(TestClock));
@@ -1219,6 +1220,7 @@ async fn feed_session() -> (
             },
             reads_hello: false,
             acks_subscribe: false,
+            reports_session: false,
         },
     ));
     let conn = dialer.connect().await.expect("connect");

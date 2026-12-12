@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Mirrors resume after the peer restarts (#612).** A UART never closes, so
+  when the board reset (or the host server restarted) a `SerialClient` saw no
+  disconnect, kept subscriptions the new boot never had, and its mirrored
+  records went silent for good. `SerialServer` now says in each `pong` whether
+  it holds a session opened by a `hello`, and `SerialClient` pings after
+  `SERIAL_KEEPALIVE_MS` (2 s) without hearing from the server. When the
+  answer is "no session", the client starts a new one on the same line: it
+  sends `hello` again, fails calls in flight and subscribes its inbound links
+  again, which also resends a `hello` lost on the line.
+
 - **A restarted `SerialClient` keeps mirroring (#443).** `SerialClient` sent
   no `hello`, so a host process restarted while the board kept running stayed
   in the old session: its subscriptions reused ids the old session still

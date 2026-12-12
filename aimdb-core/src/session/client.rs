@@ -69,8 +69,17 @@ pub struct ClientConfig {
     pub reconnect_jitter: bool,
     /// Maximum redial attempts before giving up. `0` = unlimited (default).
     pub max_reconnect_attempts: usize,
-    /// Send a keepalive `Ping` after this many ms of an idle connection; any
-    /// traffic resets the idle window. `None` (default) disables it.
+    /// Send a keepalive `Ping` when nothing has arrived from the server for
+    /// this many ms. Only received frames reset the window, so a client that
+    /// writes steadily still pings a silent server. `None` (default) disables it.
+    ///
+    /// The keepalive is also how a client with
+    /// [`sends_hello`](Self::sends_hello) notices that a server restarted on a
+    /// connection that stayed open (a serial line): a server that reports its
+    /// session state in the `Pong` (see
+    /// [`SessionConfig::reports_session`](super::SessionConfig::reports_session))
+    /// says it holds none, and the client starts a new session on the same
+    /// connection, as if it had reconnected.
     pub keepalive_interval: Option<u64>,
     /// Capacity of the command channel, which buffers callers while the engine
     /// isn't draining it (a pending dial, the backoff between redials). A full
@@ -403,6 +412,10 @@ enum Ended {
     Disconnected,
     /// Every [`ClientHandle`] was dropped — stop the engine.
     HandlesDropped,
+    /// The server no longer holds the session this client opened, though the
+    /// connection is still up: it restarted behind a line that never closes.
+    /// Start a new session on the same connection, without a redial.
+    SessionLost(Box<dyn Connection>),
 }
 
 /// On engine exit, close and drain the command channel so buffered/in-flight
@@ -568,21 +581,33 @@ async fn client_loop<D, C>(
         }
         match offline(dialer.connect(), &cmd_rx, &prune_rx, &mut durable, &ctx).await {
             None => return,
-            Some(Ok(conn)) => {
+            Some(Ok(mut conn)) => {
                 attempt = 0;
-                match drive_connection(
-                    conn,
-                    &codec,
-                    &cmd_rx,
-                    &prune_rx,
-                    &config,
-                    &ctx,
-                    &mut durable,
-                )
-                .await
-                {
-                    Ended::HandlesDropped => return,
-                    Ended::Disconnected => durable.disconnected(),
+                loop {
+                    match drive_connection(
+                        conn,
+                        &codec,
+                        &cmd_rx,
+                        &prune_rx,
+                        &config,
+                        &ctx,
+                        &mut durable,
+                    )
+                    .await
+                    {
+                        Ended::HandlesDropped => return,
+                        Ended::Disconnected => {
+                            durable.disconnected();
+                            break;
+                        }
+                        // Like a reconnect, minus the dial: calls and one-shot
+                        // subscriptions of the lost session have ended, and
+                        // the durable ones replay after the new `hello`.
+                        Ended::SessionLost(same) => {
+                            durable.disconnected();
+                            conn = same;
+                        }
+                    }
                 }
             }
             Some(Err(error)) => {
@@ -706,16 +731,24 @@ where
     let mut last_seq: HashMap<String, u64> = HashMap::new();
     let mut out = Vec::new();
     let keepalive_ms = config.keepalive_interval;
-    // Keepalive is deadline-based: activity only records a timestamp (one dyn
+    // Keepalive is deadline-based: a received frame only records a timestamp (one dyn
     // clock read, no allocation) and the boxed `ctx.time().sleep` stays armed for a
     // full idle window — re-created roughly once per interval, not on every
     // processed frame (`dyn RuntimeOps::sleep` heap-allocates its future).
-    let mut last_activity = ctx.time().now().as_nanos();
+    let mut last_received = ctx.time().now().as_nanos();
     let mut keepalive_timer = keepalive_ms.map(|ms| {
         ctx.time()
             .sleep(core::time::Duration::from_millis(ms))
             .fuse()
     });
+
+    // Whether this connection opened a session with the codec's `hello`. Only
+    // then does a server's "no session" in a `Pong` mean it lost ours.
+    let mut greeted = false;
+    // Keepalive pings sent on this connection and not yet answered. A `Pong`
+    // answering a ping from before a session restart would describe the old
+    // session, so only pongs this connection asked for count.
+    let mut pings_out: u32 = 0;
 
     // Handshake-as-caller, before serving commands: the codec's hello, which
     // also starts a fresh session on the server, or else a Ping/Pong.
@@ -732,6 +765,7 @@ where
             if codec.encode_inbound(hello, &mut out).is_err() || conn.send(&out).await.is_err() {
                 return Ended::Disconnected;
             }
+            greeted = true;
         } else {
             out.clear();
             if codec.encode_inbound(Inbound::Ping, &mut out).is_err()
@@ -741,7 +775,7 @@ where
             }
             match conn.recv().await {
                 Ok(Some(frame)) => match codec.decode_outbound(&frame) {
-                    Ok(Outbound::Pong) => {}
+                    Ok(Outbound::Pong { .. }) => {}
                     _ => return Ended::Disconnected,
                 },
                 _ => return Ended::Disconnected,
@@ -806,15 +840,15 @@ where
         };
 
         read_first = !matches!(step, ClientStep::Inbound(_));
-        // Only received frames and successful sends reset the idle clock.
-        // Local cancellations and durable bookkeeping may produce no traffic.
+        // Only received frames reset the idle clock: a steady writer must
+        // still ping a server that went quiet (see `keepalive_interval`).
         match step {
             ClientStep::Inbound(recv) => {
                 let frame = match recv {
                     Ok(Some(frame)) => frame,
                     Ok(None) | Err(_) => return Ended::Disconnected,
                 };
-                last_activity = ctx.time().now().as_nanos();
+                last_received = ctx.time().now().as_nanos();
                 match codec.decode_outbound(&frame) {
                     // The reply to the handshake hello, which nobody awaits.
                     // Only a refusal is worth a word: the server keeps
@@ -891,7 +925,18 @@ where
                             },
                         );
                     }
-                    Ok(Outbound::Pong) => {}
+                    Ok(Outbound::Pong { session }) => {
+                        // A pong nobody on this connection asked for answers
+                        // a ping from before a session restart: ignore it.
+                        if pings_out == 0 {
+                            continue;
+                        }
+                        pings_out -= 1;
+                        if greeted && session == Some(false) {
+                            report(SessionEvent::PeerSessionLost);
+                            return Ended::SessionLost(conn);
+                        }
+                    }
                     // Explicit subscribe ack — informational; the sink already exists.
                     Ok(Outbound::Subscribed { .. }) => {}
                     // A value without its stamp breaks the protocol for that
@@ -933,22 +978,23 @@ where
                     if conn.send(&out).await.is_err() {
                         return Ended::Disconnected;
                     }
-                    last_activity = ctx.time().now().as_nanos();
                 }
             }
 
             ClientStep::Keepalive => {
                 // `keepalive_timer` is `Some` whenever this step fires.
                 let interval_ms = keepalive_ms.unwrap_or(0);
-                let idle_ms = ctx.time().now().as_nanos().saturating_sub(last_activity) / 1_000_000;
+                let idle_ms = ctx.time().now().as_nanos().saturating_sub(last_received) / 1_000_000;
                 if idle_ms >= interval_ms {
-                    // Genuinely idle for a full window: ping and re-arm.
+                    // Nothing received for a full window: ping and re-arm.
+                    // The idle clock stays put, so a server that never
+                    // answers is pinged once per window.
                     out.clear();
                     if codec.encode_inbound(Inbound::Ping, &mut out).is_ok() {
                         if conn.send(&out).await.is_err() {
                             return Ended::Disconnected;
                         }
-                        last_activity = ctx.time().now().as_nanos();
+                        pings_out = pings_out.saturating_add(1);
                     }
                     keepalive_timer = Some(
                         ctx.time()
@@ -956,7 +1002,7 @@ where
                             .fuse(),
                     );
                 } else {
-                    // Activity happened while the timer was armed: no ping,
+                    // A frame arrived while the timer was armed: no ping,
                     // re-arm for the remainder of the idle window.
                     keepalive_timer = Some(
                         ctx.time()
@@ -1031,7 +1077,6 @@ where
                         }
                     }
                 }
-                last_activity = ctx.time().now().as_nanos();
             }
         }
     }
