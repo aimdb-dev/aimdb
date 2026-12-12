@@ -416,6 +416,10 @@ impl EnvelopeCodec for AimxCodec {
 
     /// `hello` opens every AimX session, and a second one on a connection
     /// tells the server the client changed (see `AimxSession::starts_session`).
+    fn starts_session(&self, method: &str) -> bool {
+        method == "hello"
+    }
+
     fn hello(&self) -> Option<(&'static str, Payload)> {
         let params = alloc::format!(
             r#"{{"client":"aimdb-session-client","version":"{}"}}"#,
