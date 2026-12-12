@@ -754,6 +754,7 @@ impl WsBridge {
             reconnect: config.auto_reconnect,
             reconnect_delay: 500,
             max_reconnect_delay: 8_000,
+            reconnect_jitter: true,
             max_reconnect_attempts: 0,
             keepalive_interval: (config.keepalive_ms > 0).then_some(config.keepalive_ms as u64),
             max_offline_queue: config.max_offline_queue,

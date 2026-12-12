@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The WebSocket client's reconnects (200 ms doubling to 30 s) are now full-jittered through the core engine's `reconnect_jitter` (#602), so clients that lost the same server spread their redials.
+
 ### Fixed
 
 - **Builds with neither `server` nor `client`.** The `QueryRecord` re-export

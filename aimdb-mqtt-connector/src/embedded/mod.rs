@@ -16,6 +16,9 @@ pub(crate) mod packet_reader;
 pub(crate) mod session_loop;
 pub(crate) mod write_ring;
 
+#[cfg(test)]
+mod reconnect_tests;
+
 // TLS transport + SNTP time source.
 #[cfg(feature = "embassy-tls")]
 pub mod sntp;
@@ -126,6 +129,7 @@ where
                 opts,
                 write_buffer,
                 clock: db.runtime_ctx().clock().clone(),
+                runtime: db.runtime_ops(),
             },
         ))
     })
@@ -187,6 +191,7 @@ where
                 opts,
                 write_buffer: backend.write_buffer,
                 clock: db.runtime_ctx().clock().clone(),
+                runtime: db.runtime_ops(),
             },
         )
     })

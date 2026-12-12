@@ -48,6 +48,31 @@ impl EmbassyAdapter {
         let boot = now_unix_secs.saturating_sub(uptime_secs) as u32;
         BOOT_UNIX_SECS.store(boot, Ordering::Relaxed);
     }
+
+    /// Creates the adapter with a seed for
+    /// [`random_u32`](aimdb_core::RuntimeOps::random_u32), the randomness
+    /// behind reconnect jitter.
+    ///
+    /// Pass a value that differs per device: a TRNG reading, or a hash of the
+    /// chip's unique ID. A seed derived from the clock alone is not enough,
+    /// because devices that boot together read the same uptime and would
+    /// redial in lockstep. Without a seed ([`new`](Self::new)) every device
+    /// draws the same sequence.
+    ///
+    /// The seed is process-global, like [`set_unix_time`](Self::set_unix_time)'s
+    /// anchor: every adapter value shares it, and the last call wins.
+    ///
+    /// ```rust,no_run
+    /// use aimdb_embassy_adapter::EmbassyAdapter;
+    ///
+    /// # let chip_uid_hash: u32 = 0;
+    /// let adapter = EmbassyAdapter::with_random_seed(chip_uid_hash);
+    /// ```
+    #[cfg(feature = "embassy-time")]
+    pub fn with_random_seed(seed: u32) -> Self {
+        RANDOM_SEED.store(seed, core::sync::atomic::Ordering::Relaxed);
+        Self::new()
+    }
 }
 
 /// Wall-clock anchor for [`InstanceClock::unix_time`](aimdb_core::InstanceClock::unix_time):
@@ -58,6 +83,36 @@ impl EmbassyAdapter {
 /// uptime.
 #[cfg(feature = "embassy-time")]
 static BOOT_UNIX_SECS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Seed for [`random_u32`](aimdb_core::RuntimeOps::random_u32), set by
+/// [`EmbassyAdapter::with_random_seed`]. `u32` keeps it natively atomic on
+/// Cortex-M.
+#[cfg(feature = "embassy-time")]
+static RANDOM_SEED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Draw counter for [`random_u32`](aimdb_core::RuntimeOps::random_u32).
+#[cfg(feature = "embassy-time")]
+static RANDOM_COUNTER: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// The `n`-th draw for `seed`: a Weyl sequence offset by the mixed seed,
+/// through the `murmur3` 32-bit finalizer. Different seeds give unrelated
+/// sequences.
+#[cfg(feature = "embassy-time")]
+const fn seeded_draw(seed: u32, n: u32) -> u32 {
+    mix32(mix32(seed) ^ n.wrapping_add(1).wrapping_mul(0x9E37_79B9))
+}
+
+/// The `murmur3` 32-bit finalizer: a bijection that spreads every input bit
+/// over the whole output.
+#[cfg(feature = "embassy-time")]
+const fn mix32(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x85EB_CA6B);
+    x ^= x >> 13;
+    x = x.wrapping_mul(0xC2B2_AE35);
+    x ^= x >> 16;
+    x
+}
 
 /// The instance clock (design 058 §3.2): `embassy_time::Instant` is already
 /// one global clock, so this only moves the origin from boot to `build()`.
@@ -120,6 +175,14 @@ impl aimdb_core::RuntimeOps for EmbassyAdapter {
             origin: embassy_time::Instant::now(),
         })
     }
+
+    /// Draws from the seed given to [`EmbassyAdapter::with_random_seed`].
+    /// Without one, every device draws the same sequence.
+    fn random_u32(&self) -> u32 {
+        use core::sync::atomic::Ordering;
+        let n = RANDOM_COUNTER.fetch_add(1, Ordering::Relaxed);
+        seeded_draw(RANDOM_SEED.load(Ordering::Relaxed), n)
+    }
 }
 
 // Host-run contract test for the dyn-safe RuntimeOps surface. Gated on
@@ -140,5 +203,27 @@ mod runtime_ops_tests {
         // `Arc<dyn RuntimeOps>` must be constructible from the adapter.
         let ops: Arc<dyn RuntimeOps> = Arc::new(EmbassyAdapter::new());
         block_on(aimdb_core::executor::test_support::assert_runtime_ops_contract(ops.as_ref()));
+    }
+
+    /// Two devices with different seeds draw unrelated sequences; the same
+    /// seed replays the same one.
+    #[test]
+    fn seeds_separate_devices() {
+        let seq = |seed| {
+            (0..32)
+                .map(|n| seeded_draw(seed, n))
+                .collect::<alloc::vec::Vec<_>>()
+        };
+        assert_eq!(seq(0xC0FF_EE00), seq(0xC0FF_EE00));
+        let (a, b) = (seq(1), seq(2));
+        let equal = a.iter().zip(&b).filter(|(x, y)| x == y).count();
+        assert_eq!(equal, 0, "seeds 1 and 2 collide at {equal} draws");
+    }
+
+    #[test]
+    fn with_random_seed_draws_vary() {
+        let ops = EmbassyAdapter::with_random_seed(0x5EED);
+        let draws: alloc::collections::BTreeSet<u32> = (0..64).map(|_| ops.random_u32()).collect();
+        assert_eq!(draws.len(), 64);
     }
 }

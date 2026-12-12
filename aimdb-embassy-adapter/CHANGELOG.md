@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`EmbassyAdapter::with_random_seed(seed)` (#602).** Seeds `RuntimeOps::random_u32`, the randomness behind reconnect jitter. Pass a per-device value (TRNG reading or a hash of the chip's unique ID); a clock-derived seed is not enough, since devices that boot together read the same uptime. The seed is process-global, like `set_unix_time`. Without a seed every device draws the same sequence.
+
 ### Changed
 
 - Taps, transforms and join inputs take their ring (`SUBS`) or SingleLatest
