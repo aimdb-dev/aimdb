@@ -248,7 +248,7 @@ fn query_sync(
             )
             SELECT record_name, value_json, stored_at
             FROM ranked WHERE (?4 IS NULL OR rn <= ?4)
-            ORDER BY record_name, stored_at DESC",
+            ORDER BY record_name, stored_at DESC, rn DESC",
         )
         .map_err(|e| PersistenceError::Backend(e.to_string()))?;
 
@@ -389,6 +389,30 @@ mod tests {
             .find(|r| r.record_name == "temp.vienna")
             .unwrap();
         assert_eq!(vienna.stored_at, 2000);
+    }
+
+    #[tokio::test]
+    async fn timestamp_ties_keep_insertion_order_after_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = SqliteBackend::new(dir.path().join("test.db")).unwrap();
+        for n in 1..=3 {
+            let value = Value::from(n);
+            backend.store("dup.ts", &value, 1000).await.unwrap();
+        }
+
+        let rows = backend
+            .query(
+                "dup.ts",
+                QueryParams {
+                    limit_per_record: Some(2),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].value, 2);
+        assert_eq!(rows[1].value, 3);
     }
 
     #[tokio::test]
@@ -572,6 +596,29 @@ mod tests {
         let mut names: Vec<&str> = results.iter().map(|r| r.record_name.as_str()).collect();
         names.sort_unstable();
         assert_eq!(names, ["sensors.public", "sensors.secret.deep"]);
+    }
+
+    /// `#` also matches zero segments, so `sensors.#` includes the record
+    /// `sensors` itself, but still not `sensors_extra.a` (#617).
+    #[tokio::test]
+    async fn a_trailing_multi_level_wildcard_includes_the_bare_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("bare.db");
+        let backend = SqliteBackend::new(&db_path).unwrap();
+
+        let value = serde_json::json!({"v": 1});
+        for name in ["sensors", "sensors.a", "sensors_extra.a"] {
+            backend.store(name, &value, 1000).await.unwrap();
+        }
+
+        let results = backend
+            .query("sensors.#", QueryParams::default())
+            .await
+            .unwrap();
+
+        let mut names: Vec<&str> = results.iter().map(|r| r.record_name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["sensors", "sensors.a"]);
     }
 
     /// The matcher is case-sensitive; `LIKE` was not.

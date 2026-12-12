@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Argument errors from the record and graph tools name their prefix once: `Invalid parameters: missing field ...` instead of `Invalid parameters: Invalid parameters: ...` (#619).
 - The MCP server sends only the response to an `initialize` request. The client sends `notifications/initialized` after receiving that response (#586).
 
 - **A silent instance no longer hangs a tool (#474).** Each request on the
