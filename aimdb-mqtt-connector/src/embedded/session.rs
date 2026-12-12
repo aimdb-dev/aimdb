@@ -100,7 +100,8 @@ where
         runtime,
     } = session;
 
-    // Consecutive failures since the last successful dial; drives the backoff.
+    // Consecutive failed attempts; drives the backoff. The session resets it
+    // when the broker accepts `CONNECT`, not when TCP connects.
     let mut failures: u32 = 0;
     let backoff = |failures: &mut u32| {
         *failures = failures.saturating_add(1);
@@ -115,10 +116,7 @@ where
 
     loop {
         let mut stream = match dialer.connect(&host, port).await {
-            Ok(stream) => {
-                failures = 0;
-                stream
-            }
+            Ok(stream) => stream,
             Err(_e) => {
                 report(MqttEvent::ConnectFailed);
                 Delay::sleep(&dialer, backoff(&mut failures)).await;
@@ -142,6 +140,7 @@ where
                 settings: &settings,
                 delay: &dialer,
                 clock: clock.as_ref(),
+                failures: &mut failures,
             },
         )
         .await;

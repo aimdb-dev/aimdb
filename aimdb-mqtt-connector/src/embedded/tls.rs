@@ -341,7 +341,8 @@ where
         runtime,
     } = session;
 
-    // Consecutive failures since the last TLS handshake; drives the backoff.
+    // Consecutive failed attempts; drives the backoff. The session resets it
+    // when the broker accepts `CONNECT`, not when TLS is established.
     let mut failures: u32 = 0;
     let backoff = |failures: &mut u32| {
         *failures = failures.saturating_add(1);
@@ -402,7 +403,6 @@ where
             continue;
         }
         report(MqttEvent::TlsEstablished);
-        failures = 0;
 
         // From here the session is the plain path's, byte for byte: the record
         // layer is just another pair of halves.
@@ -420,6 +420,7 @@ where
                 settings: &settings,
                 delay: &delay,
                 clock: clock.as_ref(),
+                failures: &mut failures,
             },
         )
         .await;

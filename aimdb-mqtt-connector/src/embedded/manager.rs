@@ -52,8 +52,10 @@ pub struct Settings {
     pub connection_event_max_interval: Duration,
     /// Wait before the first redial after a failed dial or session.
     /// Consecutive failures double it, up to
-    /// [`reconnection_delay_max`](Self::reconnection_delay_max); a successful
-    /// dial starts over. See [`aimdb_core::backoff`].
+    /// [`reconnection_delay_max`](Self::reconnection_delay_max). The count
+    /// starts over when the broker accepts `CONNECT`, not when the transport
+    /// connects, so a refused login keeps backing off. See
+    /// [`aimdb_core::backoff`].
     pub reconnection_delay: Duration,
     /// Upper bound for the reconnect backoff. A value at or below
     /// [`reconnection_delay`](Self::reconnection_delay) keeps the delay fixed.

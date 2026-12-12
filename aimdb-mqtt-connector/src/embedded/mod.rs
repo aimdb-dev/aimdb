@@ -16,6 +16,9 @@ pub(crate) mod packet_reader;
 pub(crate) mod session_loop;
 pub(crate) mod write_ring;
 
+#[cfg(test)]
+mod reconnect_tests;
+
 // TLS transport + SNTP time source.
 #[cfg(feature = "embassy-tls")]
 pub mod sntp;

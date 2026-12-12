@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Visible behavior:** the embedded client's default reconnect backoff caps at 30 s instead of a flat 2 s (#602). The base stays 2 s, and every delay is full-jittered over `[0, d)`: 2 s, 4 s, 8 s, 16 s, then 30 s. With jitter alone and the cap at the base, the mean delay would have halved to 1 s, redialing a broker that is down twice as often.
-- The embedded client's reconnect backoff goes through `aimdb_core::backoff` and is full-jittered (#602). The crate-internal session settings gain `reconnection_delay_max` (default 30 s) and `reconnection_jitter` (default `true`): consecutive failures double the delay up to the cap, a successful dial (plain) or TLS handshake starts over, and each delay is drawn from `[0, d)` with the runtime's `random_u32()`. The native (`rumqttc`) backend is unchanged.
+- The embedded client's reconnect backoff goes through `aimdb_core::backoff` and is full-jittered (#602). The crate-internal session settings gain `reconnection_delay_max` (default 30 s) and `reconnection_jitter` (default `true`): consecutive failures double the delay up to the cap, the broker accepting `CONNECT` starts over (a refused login keeps backing off, over plain TCP and TLS alike), and each delay is drawn from `[0, d)` with the runtime's `random_u32()`. The native (`rumqttc`) backend is unchanged.
 
 ### Removed (breaking)
 
