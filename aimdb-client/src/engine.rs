@@ -143,8 +143,20 @@ impl AimxConnection {
         endpoint: &str,
         connect_timeout: Duration,
     ) -> ClientResult<Self> {
-        let dialer = crate::endpoint::dial(endpoint)?;
-        let result = Self::spin_up(dialer, endpoint, connect_timeout).await;
+        let parsed = crate::endpoint::parse_endpoint(endpoint)?;
+        #[cfg(feature = "transport-serial")]
+        let keepalive = match parsed.scheme {
+            // A UART stays open through a reboot. A sessionless Pong from
+            // the restarted board invalidates our Welcome and ends watches.
+            crate::endpoint::Scheme::Serial => {
+                Some(aimdb_serial_connector::connector::SERIAL_KEEPALIVE_MS)
+            }
+            _ => None,
+        };
+        #[cfg(not(feature = "transport-serial"))]
+        let keepalive = None;
+        let dialer = crate::endpoint::dial_parsed(endpoint, parsed)?;
+        let result = Self::spin_up(dialer, endpoint, connect_timeout, keepalive).await;
         #[cfg(feature = "transport-serial")]
         let result = Self::explain_serial_failure(endpoint, result).await;
         result
@@ -195,7 +207,7 @@ impl AimxConnection {
         dialer: impl Dialer + 'static,
         connect_timeout: Duration,
     ) -> ClientResult<Self> {
-        Self::spin_up(dialer, "remote peer", connect_timeout).await
+        Self::spin_up(dialer, "remote peer", connect_timeout, None).await
     }
 
     /// Spin up the engine over `dialer` and complete the `hello` handshake.
@@ -210,8 +222,10 @@ impl AimxConnection {
         dialer: impl Dialer + 'static,
         label: &str,
         connect_timeout: Duration,
+        keepalive_interval: Option<u64>,
     ) -> ClientResult<Self> {
         let config = ClientConfig {
+            keepalive_interval,
             reconnect: false,
             sends_hello: false,
             ..ClientConfig::default()
@@ -396,6 +410,8 @@ impl AimxConnection {
     /// A refused subscription — denied, or past the server's per-connection
     /// limit — yields one `Err` item and then ends, so it stays distinguishable
     /// from a clean end (disconnect, closed record), which is simply `None`.
+    /// A serial server that reports losing its session after a reboot also
+    /// ends the stream. Connect again to subscribe with a fresh Welcome.
     /// Dropping the stream stops local delivery.
     pub fn subscribe(
         &self,
@@ -406,8 +422,10 @@ impl AimxConnection {
     }
 
     /// Watch one exact record on a shared connection. Dropping the stream
-    /// requests an unsubscribe even when the record is quiet. Missing topics
-    /// and temporary server failures are retried while the stream is alive.
+    /// requests an unsubscribe even when the record is quiet. The client
+    /// retries missing topics and internal subscription errors while connected.
+    /// A disconnect ends the stream, including when a serial board reports
+    /// losing its session after a reboot. Reconnect to start a new watch.
     /// Use a deadline when waiting for a bounded number of updates.
     ///
     /// With `new_only`, skip the single snapshot that may precede live updates.

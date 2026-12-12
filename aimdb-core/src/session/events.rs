@@ -201,7 +201,7 @@ pub(crate) fn report(event: SessionEvent<'_>) {
         ),
         SessionEvent::PeerSessionLost => log_warn!(
             target: target::CLIENT,
-            "server holds no session for this client (it restarted?); starting a new one on the same connection"
+            "server holds no session for this client (it restarted?)"
         ),
         SessionEvent::HelloRefused => log_error!(
             target: target::CLIENT,

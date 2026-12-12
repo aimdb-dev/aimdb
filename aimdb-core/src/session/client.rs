@@ -80,6 +80,8 @@ pub struct ClientConfig {
     /// [`SessionConfig::reports_session`](super::SessionConfig::reports_session))
     /// says it holds none, and the client starts a new session on the same
     /// connection, as if it had reconnected.
+    /// If the caller performs its own successful `hello` RPC instead, loss
+    /// ends the connection so the caller can renegotiate its Welcome.
     pub keepalive_interval: Option<u64>,
     /// Capacity of the command channel, which buffers callers while the engine
     /// isn't draining it (a pending dial, the backoff between redials). A full
@@ -745,6 +747,9 @@ where
     // Whether this connection opened a session with the codec's `hello`. Only
     // then does a server's "no session" in a `Pong` mean it lost ours.
     let mut greeted = false;
+    // A caller that needs the Welcome performs the handshake as an RPC.
+    // Wait for success before interpreting a sessionless Pong as a reset.
+    let mut caller_hello = None;
     // Keepalive pings sent on this connection and not yet answered. A `Pong`
     // answering a ping from before a session restart would describe the old
     // session, so only pongs this connection asked for count.
@@ -862,6 +867,10 @@ where
                         }
                     }
                     Ok(Outbound::Reply { id, result }) => {
+                        if caller_hello == Some(id) {
+                            caller_hello = None;
+                            greeted = result.is_ok();
+                        }
                         if let Some(tx) = pending.remove(&id) {
                             let _ = tx.send(result);
                         } else if let Err(err) = result {
@@ -934,6 +943,11 @@ where
                         pings_out -= 1;
                         if greeted && session == Some(false) {
                             report(SessionEvent::PeerSessionLost);
+                            // Only the engine-owned handshake can be replayed
+                            // here. A caller-owned Welcome is now stale.
+                            if !config.sends_hello {
+                                return Ended::Disconnected;
+                            }
                             return Ended::SessionLost(conn);
                         }
                     }
@@ -1031,6 +1045,9 @@ where
                         // queued behind this one and will find nothing to free.
                         if reply.is_canceled() {
                             continue;
+                        }
+                        if !config.sends_hello && codec.starts_session(&method) {
+                            caller_hello = Some(id);
                         }
                         pending.insert(id, reply);
                         out.clear();
