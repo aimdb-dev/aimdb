@@ -519,6 +519,12 @@ mod tests {
             stats: aimdb_client::InboundRouteStats {
                 accepted: 3,
                 too_new: 1,
+                last_admission: Some(aimdb_client::LastAdmission {
+                    source_version: Some(1),
+                    outcome: "upgraded".into(),
+                    reason: None,
+                    at_ns: 2_000,
+                }),
                 last_rejection: Some(aimdb_client::LastRejection {
                     reason: "too_new".into(),
                     at_ns: 1_500,
@@ -537,6 +543,20 @@ mod tests {
         assert_eq!(route["link"], json!("mqtt://sensors/temp"));
         assert_eq!(route["stats"]["accepted"], json!(3));
         assert_eq!(route["stats"]["too_new"], json!(1));
+        assert_eq!(
+            route["stats"]["last_admission"],
+            json!({
+                "source_version": 1, "outcome": "upgraded", "at_ns": 2000
+            })
+        );
+        let mut legacy = route.clone();
+        legacy["stats"]
+            .as_object_mut()
+            .unwrap()
+            .remove("last_admission");
+        let decoded: aimdb_client::InboundRouteMetrics = serde_json::from_value(legacy).unwrap();
+        assert!(decoded.stats.last_admission.is_none());
+        assert_eq!(decoded.stats.accepted, 3);
         let last = &route["stats"]["last_rejection"];
         assert_eq!(last["reason"], json!("too_new"));
         assert_eq!(last["received_version"], json!(3));

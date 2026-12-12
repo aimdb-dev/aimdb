@@ -70,6 +70,6 @@ pub use aimdb_core::remote::QueryRecord;
 pub use protocol::{RecordMetadata, WelcomeMessage, CLIENT_NAME, PROTOCOL_VERSION};
 // The type of `RecordMetadata::inbound_routes`.
 #[cfg(feature = "observability")]
-pub use aimdb_core::{InboundRouteMetrics, InboundRouteStats, LastRejection};
+pub use aimdb_core::{InboundRouteMetrics, InboundRouteStats, LastAdmission, LastRejection};
 // Arm a watch, then wait for updates written after it.
 pub use watch::{arm, await_updates, Armed, WatchOutcome, WatchStatus};

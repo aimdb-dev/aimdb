@@ -215,6 +215,8 @@ impl McpServer {
                     are absent when the record was configured without a schema. Records with inbound \
                     links also carry inbound_routes: per-link counters of accepted, upgraded and \
                     rejected values (too_new, shape_mismatch, malformed, decode_error, ...), \
+                    optional last_admission with source_version when known, outcome (accepted, upgraded or rejected), \
+                    reason for rejections and at_ns since instance start (multiple decisions may share a timestamp), \
                     and last_rejection: the most recent rejection's reason, \
                     at_ns, the contract the value claimed (received_name_id, received_version), \
                     the accepted range and a detail text. latest_write_ns is the write stamp of \
