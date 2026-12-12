@@ -113,17 +113,28 @@ async fn run_server(server: &McpServer, transport: &mut impl RequestTransport) {
     report(McpEvent::Stopped);
 }
 
-/// Best-effort JSON-RPC error reply for `id`; serialization and write failures are ignored.
+async fn write_response_line(
+    transport: &mut impl RequestTransport,
+    line: &str,
+) -> crate::error::McpResult<()> {
+    transport
+        .write_line(line)
+        .await
+        .inspect_err(|error| report(McpEvent::ResponseWriteFailed { error }))
+}
+
+/// Ignore serialization failures for error replies, but propagate transport errors.
 async fn write_error_response(
     transport: &mut impl RequestTransport,
     id: Value,
     code: i32,
     message: String,
-) {
+) -> crate::error::McpResult<()> {
     let error_response = JsonRpcErrorResponse::new(id, JsonRpcError::new(code, message, None));
     if let Ok(response_line) = serde_json::to_string(&error_response) {
-        let _ = transport.write_line(&response_line).await;
+        return write_response_line(transport, &response_line).await;
     }
+    Ok(())
 }
 
 /// Process a single JSON-RPC request
@@ -144,7 +155,7 @@ async fn process_request(
                 JsonRpcError::new(-32700, "Parse error".to_string(), None),
             );
             if let Ok(response_line) = serde_json::to_string(&error_response) {
-                let _ = transport.write_line(&response_line).await;
+                write_response_line(transport, &response_line).await?;
             }
             return Ok(());
         }
@@ -182,7 +193,7 @@ async fn process_request(
                                 -32603,
                                 format!("Failed to encode response: {e}"),
                             )
-                            .await;
+                            .await?;
                             return Ok(());
                         }
                     },
@@ -193,7 +204,7 @@ async fn process_request(
                             JsonRpcError::new(e.error_code(), e.message(), None),
                         );
                         if let Ok(response_line) = serde_json::to_string(&error_response) {
-                            let _ = transport.write_line(&response_line).await;
+                            write_response_line(transport, &response_line).await?;
                         }
                         return Ok(());
                     }
@@ -205,7 +216,7 @@ async fn process_request(
                         JsonRpcError::new(-32602, format!("Invalid params: {}", e), None),
                     );
                     if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        let _ = transport.write_line(&response_line).await;
+                        write_response_line(transport, &response_line).await?;
                     }
                     return Ok(());
                 }
@@ -224,7 +235,7 @@ async fn process_request(
                             -32603,
                             format!("Failed to encode response: {e}"),
                         )
-                        .await;
+                        .await?;
                         return Ok(());
                     }
                 },
@@ -235,7 +246,7 @@ async fn process_request(
                         JsonRpcError::new(e.error_code(), e.message(), None),
                     );
                     if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        let _ = transport.write_line(&response_line).await;
+                        write_response_line(transport, &response_line).await?;
                     }
                     return Ok(());
                 }
@@ -255,7 +266,7 @@ async fn process_request(
                                 -32603,
                                 format!("Failed to encode response: {e}"),
                             )
-                            .await;
+                            .await?;
                             return Ok(());
                         }
                     },
@@ -266,7 +277,7 @@ async fn process_request(
                             JsonRpcError::new(e.error_code(), e.message(), None),
                         );
                         if let Ok(response_line) = serde_json::to_string(&error_response) {
-                            let _ = transport.write_line(&response_line).await;
+                            write_response_line(transport, &response_line).await?;
                         }
                         return Ok(());
                     }
@@ -278,7 +289,7 @@ async fn process_request(
                         JsonRpcError::new(-32602, format!("Invalid params: {}", e), None),
                     );
                     if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        let _ = transport.write_line(&response_line).await;
+                        write_response_line(transport, &response_line).await?;
                     }
                     return Ok(());
                 }
@@ -297,7 +308,7 @@ async fn process_request(
                             -32603,
                             format!("Failed to encode response: {e}"),
                         )
-                        .await;
+                        .await?;
                         return Ok(());
                     }
                 },
@@ -308,7 +319,7 @@ async fn process_request(
                         JsonRpcError::new(e.error_code(), e.message(), None),
                     );
                     if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        let _ = transport.write_line(&response_line).await;
+                        write_response_line(transport, &response_line).await?;
                     }
                     return Ok(());
                 }
@@ -330,7 +341,7 @@ async fn process_request(
                                 -32603,
                                 format!("Failed to encode response: {e}"),
                             )
-                            .await;
+                            .await?;
                             return Ok(());
                         }
                     },
@@ -341,7 +352,7 @@ async fn process_request(
                             JsonRpcError::new(e.error_code(), e.message(), None),
                         );
                         if let Ok(response_line) = serde_json::to_string(&error_response) {
-                            let _ = transport.write_line(&response_line).await;
+                            write_response_line(transport, &response_line).await?;
                         }
                         return Ok(());
                     }
@@ -353,7 +364,7 @@ async fn process_request(
                         JsonRpcError::new(-32602, format!("Invalid params: {}", e), None),
                     );
                     if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        let _ = transport.write_line(&response_line).await;
+                        write_response_line(transport, &response_line).await?;
                     }
                     return Ok(());
                 }
@@ -370,7 +381,7 @@ async fn process_request(
                 ),
             );
             if let Ok(response_line) = serde_json::to_string(&error_response) {
-                let _ = transport.write_line(&response_line).await;
+                write_response_line(transport, &response_line).await?;
             }
             return Ok(());
         }
@@ -385,7 +396,7 @@ async fn process_request(
                 ),
             );
             if let Ok(response_line) = serde_json::to_string(&error_response) {
-                let _ = transport.write_line(&response_line).await;
+                write_response_line(transport, &response_line).await?;
             }
             return Ok(());
         }
@@ -402,7 +413,7 @@ async fn process_request(
                             -32603,
                             format!("Failed to encode response: {e}"),
                         )
-                        .await;
+                        .await?;
                         return Ok(());
                     }
                 },
@@ -413,7 +424,7 @@ async fn process_request(
                         JsonRpcError::new(e.error_code(), e.message(), None),
                     );
                     if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        let _ = transport.write_line(&response_line).await;
+                        write_response_line(transport, &response_line).await?;
                     }
                     return Ok(());
                 }
@@ -434,7 +445,7 @@ async fn process_request(
                                 -32603,
                                 format!("Failed to encode response: {e}"),
                             )
-                            .await;
+                            .await?;
                             return Ok(());
                         }
                     },
@@ -445,7 +456,7 @@ async fn process_request(
                             JsonRpcError::new(e.error_code(), e.message(), None),
                         );
                         if let Ok(response_line) = serde_json::to_string(&error_response) {
-                            let _ = transport.write_line(&response_line).await;
+                            write_response_line(transport, &response_line).await?;
                         }
                         return Ok(());
                     }
@@ -457,7 +468,7 @@ async fn process_request(
                         JsonRpcError::new(-32602, format!("Invalid params: {}", e), None),
                     );
                     if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        let _ = transport.write_line(&response_line).await;
+                        write_response_line(transport, &response_line).await?;
                     }
                     return Ok(());
                 }
@@ -470,7 +481,7 @@ async fn process_request(
                 JsonRpcError::new(-32601, format!("Method not found: {}", method), None),
             );
             if let Ok(response_line) = serde_json::to_string(&error_response) {
-                let _ = transport.write_line(&response_line).await;
+                write_response_line(transport, &response_line).await?;
             }
             return Ok(());
         }
@@ -481,10 +492,7 @@ async fn process_request(
         let response = JsonRpcResponse::new(request_id.clone(), result);
         match serde_json::to_string(&response) {
             Ok(response_line) => {
-                if let Err(e) = transport.write_line(&response_line).await {
-                    report(McpEvent::ResponseWriteFailed { error: &e });
-                    return Err(e.into());
-                }
+                write_response_line(transport, &response_line).await?;
                 if method == "initialize" {
                     report(McpEvent::Initialized);
                 }
@@ -497,7 +505,7 @@ async fn process_request(
                     -32603,
                     format!("Failed to encode response: {e}"),
                 )
-                .await;
+                .await?;
             }
         }
     }
@@ -665,7 +673,8 @@ mod event_tests {
             -32603,
             "Failed to encode response: boom".into(),
         )
-        .await;
+        .await
+        .unwrap();
         assert_eq!(io.output.len(), 1);
         assert_eq!(io.output[0]["id"], 7);
         assert_eq!(io.output[0]["error"]["code"], -32603);
@@ -686,6 +695,45 @@ mod event_tests {
         assert_eq!(*seen.lock().unwrap(), ["ready", "input", "stopped"]);
         assert!(io.output.is_empty());
     }
+
+    #[tokio::test]
+    async fn error_reply_write_failure_from_encode_error() {
+        let mut io = FakeTransport {
+            fail_write: true,
+            ..Default::default()
+        };
+        let (observer, seen) = collector();
+        let result = crate::events::capture::future(
+            observer,
+            write_error_response(
+                &mut io,
+                Value::Null,
+                -32603,
+                "Failed to encode response".into(),
+            ),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(*seen.lock().unwrap(), ["write"]);
+    }
+
+    #[tokio::test]
+    async fn error_reply_write_failure_propagates_and_reports_once() {
+        let mut io = FakeTransport {
+            fail_write: true,
+            ..Default::default()
+        };
+        let (observer, seen) = collector();
+        let request = r#"{"jsonrpc":"2.0","id":1,"method":"unknown"}"#;
+        let result = crate::events::capture::future(
+            observer,
+            process_request(&McpServer::new(), &mut io, request.into()),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(*seen.lock().unwrap(), ["method", "write"]);
+    }
+
     #[tokio::test]
     async fn response_write_failure_preserves_the_error_exit() {
         // initialize produces a successful response through the final write path.
