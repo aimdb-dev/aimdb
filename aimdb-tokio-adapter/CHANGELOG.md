@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`random_u32` from the operating system (#602).** `TokioAdapter` overrides `RuntimeOps::random_u32` with values from std's OS-seeded `RandomState`, so reconnect jitter differs between processes and hosts. No new dependency.
+
 ### Fixed
 
 - **Mailbox readers take part in Tokio's cooperative budget**, like ring and

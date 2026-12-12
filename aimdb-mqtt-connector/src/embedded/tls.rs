@@ -338,7 +338,16 @@ where
         opts,
         write_buffer,
         clock,
+        runtime,
     } = session;
+
+    // Consecutive failed attempts; drives the backoff. The session resets it
+    // when the broker accepts `CONNECT`, not when TLS is established.
+    let mut failures: u32 = 0;
+    let backoff = |failures: &mut u32| {
+        *failures = failures.saturating_add(1);
+        settings.reconnect_delay(*failures, runtime.random_u32())
+    };
 
     // Re-subscribed by the session on every (re)connection, so inbound
     // routing survives reconnects. Built once — borrows `topics` for the loop.
@@ -369,7 +378,7 @@ where
             Ok(stream) => stream,
             Err(_e) => {
                 report(MqttEvent::TlsConnectFailed);
-                aimdb_core::session::Delay::sleep(&delay, settings.reconnection_delay).await;
+                aimdb_core::session::Delay::sleep(&delay, backoff(&mut failures)).await;
                 continue;
             }
         };
@@ -390,7 +399,7 @@ where
         // so it needs no split and takes neither lock twice.
         if let Err(e) = tls.open(TlsContext::new(&tls_config, provider)).await {
             report(MqttEvent::TlsHandshakeFailed { error: e });
-            aimdb_core::session::Delay::sleep(&delay, settings.reconnection_delay).await;
+            aimdb_core::session::Delay::sleep(&delay, backoff(&mut failures)).await;
             continue;
         }
         report(MqttEvent::TlsEstablished);
@@ -411,13 +420,14 @@ where
                 settings: &settings,
                 delay: &delay,
                 clock: clock.as_ref(),
+                failures: &mut failures,
             },
         )
         .await;
 
         report(MqttEvent::TlsSessionFailed { error });
 
-        aimdb_core::session::Delay::sleep(&delay, settings.reconnection_delay).await;
+        aimdb_core::session::Delay::sleep(&delay, backoff(&mut failures)).await;
     }
 }
 

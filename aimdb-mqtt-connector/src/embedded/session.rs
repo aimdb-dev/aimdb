@@ -9,7 +9,7 @@
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::future::Future;
 
-use aimdb_core::{InboundDispatch, InstanceClock, OutboundRoutes};
+use aimdb_core::{InboundDispatch, InstanceClock, OutboundRoutes, RuntimeOps};
 use mountain_mqtt::client::ConnectionSettings;
 use mountain_mqtt::data::quality_of_service::QualityOfService;
 
@@ -65,6 +65,8 @@ pub(super) struct BrokerSession {
     pub(super) opts: Vec<PublishOpts>,
     pub(super) write_buffer: usize,
     pub(super) clock: Arc<dyn InstanceClock>,
+    /// Source of reconnect jitter.
+    pub(super) runtime: Arc<dyn RuntimeOps>,
 }
 
 /// Convert the configured topics once, before the reconnect loop.
@@ -95,7 +97,16 @@ where
         opts,
         write_buffer,
         clock,
+        runtime,
     } = session;
+
+    // Consecutive failed attempts; drives the backoff. The session resets it
+    // when the broker accepts `CONNECT`, not when TCP connects.
+    let mut failures: u32 = 0;
+    let backoff = |failures: &mut u32| {
+        *failures = failures.saturating_add(1);
+        settings.reconnect_delay(*failures, runtime.random_u32())
+    };
 
     // Built once and borrowed for the loop; re-sent on every connection.
     let subscribe_topics = subscription_filters(&topics);
@@ -108,7 +119,7 @@ where
             Ok(stream) => stream,
             Err(_e) => {
                 report(MqttEvent::ConnectFailed);
-                Delay::sleep(&dialer, settings.reconnection_delay).await;
+                Delay::sleep(&dialer, backoff(&mut failures)).await;
                 continue;
             }
         };
@@ -129,12 +140,13 @@ where
                 settings: &settings,
                 delay: &dialer,
                 clock: clock.as_ref(),
+                failures: &mut failures,
             },
         )
         .await;
 
         report(MqttEvent::SessionFailed { error });
 
-        Delay::sleep(&dialer, settings.reconnection_delay).await;
+        Delay::sleep(&dialer, backoff(&mut failures)).await;
     }
 }
