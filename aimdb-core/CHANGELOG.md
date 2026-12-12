@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ClientHandle::subscribe_durable` keeps a subscription alive across reconnects (#548). The engine retries `NotFound` and `Internal` with the configured backoff and a 100 ms minimum retry delay. Other errors terminate the stream. Dropping the stream cancels the subscription.
 - Record metadata gains optional `latest_write_ns`, read from the current buffered value on demand. `InboundRouteStats` gains `last_rejection`, including the reason, instance time, claimed contract, accepted range and diagnostic (up to 96 bytes plus a truncation marker). Recording a rejection uses fixed storage. External `InboundRouteStats` literals must include the new field (#584).
 - `backoff` module (#602): `Backoff` and `delay_ms(attempt, random, &backoff)`, one sans-IO reconnect policy for every connector. Exponential from a base delay, capped, with full jitter that config can turn off. The helper is pure: the caller supplies the random value. Overflow-safe for any attempt and delay, and maps the random value onto `[0, d)` without modulo bias.
 - `RuntimeOps::random_u32()` (#602), a default method, so existing adapters keep compiling. The default is weak entropy: every device running the same firmware draws the same sequence. Adapters override it with real entropy.
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Inbound session mirrors (UDS, AimX and WebSocket clients) now recover after reconnects (#548). The engine replays subscriptions after queued outage commands, so registration cannot evict writes. Late-join snapshots refresh current values where available.
 - **Breaking:** transforms, join inputs and taps subscribe to their inputs during `build()`, not on their first poll (#564). A ring reader starts where it subscribes, so a value written after `build()` but before the stage first ran was silently missed. A `.tap()` closure now receives that `Reader<T>` instead of a `Consumer<T>`: replace `|ctx, consumer| { let mut reader = consumer.subscribe(); … }` with `|ctx, mut reader| { … }`, and `consumer: Consumer<T>` parameters with `mut reader: Reader<T>`. `Consumer<T>` itself, as returned by `db.consumer()`, is unchanged.
 - **Breaking:** each record key is declared once. A second `configure` with the same key now fails `build()` with "key already declared; declare each record once" and its closure is skipped (#551). Before, it added to the first declaration, and a different buffer in the later one silently replaced the first. This replaces the "different type" and "different schema" re-declaration errors. Code that splits one record's setup across two `configure` calls must merge them.
 - `db.producer(key)` and `db.produce(key, …)` now fail with `InvalidOperation` on a record that already has a source or transform, instead of adding a racing second writer (#530). The remote-write check against those writers now also holds after `build()`. Records with an inbound link still accept local writers (two-way mirrors).

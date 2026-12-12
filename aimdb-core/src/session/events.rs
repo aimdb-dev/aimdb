@@ -64,6 +64,21 @@ pub(crate) enum SessionEvent<'a> {
         topic: &'a str,
         skipped: u64,
     },
+    MirrorWaiting {
+        topic: &'a str,
+        error: &'a RpcError,
+    },
+    MirrorInterrupted {
+        topic: &'a str,
+    },
+    MirrorResumed {
+        topic: &'a str,
+    },
+    MirrorStopped {
+        topic: &'a str,
+        /// The permanent error, or `None` when the stream ends normally.
+        error: Option<&'a RpcError>,
+    },
     HelloRefused,
     ReceiveFramingFailed,
     SendFrameRejected {
@@ -157,6 +172,31 @@ pub(crate) fn report(event: SessionEvent<'_>) {
             "mirror gap on '{}': {} update(s) lost (latest-state, no resync)",
             topic,
             skipped
+        ),
+        SessionEvent::MirrorWaiting { topic, error } => {
+            log_warn!(target: target::CLIENT, "subscription '{}' waiting to retry: {:?}", topic, error)
+        }
+        SessionEvent::MirrorInterrupted { topic } => log_warn!(
+            target: target::CLIENT,
+            "inbound mirror '{}' interrupted: subscription ended",
+            topic
+        ),
+        SessionEvent::MirrorResumed { topic } => {
+            log_info!(target: target::CLIENT, "inbound mirror '{}' resumed", topic)
+        }
+        SessionEvent::MirrorStopped {
+            topic,
+            error: Some(error),
+        } => log_warn!(
+            target: target::CLIENT,
+            "inbound mirror '{}' stopped: subscription error: {:?}",
+            topic,
+            error
+        ),
+        SessionEvent::MirrorStopped { topic, error: None } => log_info!(
+            target: target::CLIENT,
+            "inbound mirror '{}' stream ended",
+            topic
         ),
         SessionEvent::HelloRefused => log_error!(
             target: target::CLIENT,
