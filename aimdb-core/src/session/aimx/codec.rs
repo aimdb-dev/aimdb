@@ -70,6 +70,10 @@ struct Frame<'a> {
     ok: Option<&'a RawValue>,
     #[serde(default, borrow, skip_serializing_if = "Option::is_none")]
     err: Option<&'a str>,
+    /// On a `pong`: whether the server holds a handshake session on this
+    /// connection (see [`Outbound::Pong`]). Absent unless the server reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<bool>,
 }
 
 impl<'a> Frame<'a> {
@@ -89,6 +93,7 @@ impl<'a> Frame<'a> {
             data: None,
             ok: None,
             err: None,
+            session: None,
         }
     }
 }
@@ -316,7 +321,11 @@ impl EnvelopeCodec for AimxCodec {
                 frame.data = Some(raw);
                 write_frame(out, &frame)
             }
-            Outbound::Pong => write_frame(out, &Frame::tagged("pong")),
+            Outbound::Pong { session } => {
+                let mut f = Frame::tagged("pong");
+                f.session = session;
+                write_frame(out, &f)
+            }
             // Explicit subscribe ack — only emitted by servers running
             // `acks_subscribe:true` (the WebSocket connector).
             Outbound::Subscribed { sub } => {
@@ -400,7 +409,7 @@ impl EnvelopeCodec for AimxCodec {
             "subscribed" => Ok(Outbound::Subscribed {
                 sub: f.sub.ok_or(CodecError::Malformed)?,
             }),
-            "pong" => Ok(Outbound::Pong),
+            "pong" => Ok(Outbound::Pong { session: f.session }),
             _ => Err(CodecError::Malformed),
         }
     }
@@ -495,11 +504,22 @@ mod tests {
     #[test]
     fn ping_pong_roundtrip() {
         assert!(matches!(roundtrip_inbound(Inbound::Ping), Inbound::Ping));
-        let frame = encode_outbound(Outbound::Pong);
+        // A bare pong stays `{"t":"pong"}` on the wire, as before.
+        let frame = encode_outbound(Outbound::Pong { session: None });
+        assert_eq!(frame, br#"{"t":"pong"}"#);
         assert!(matches!(
             AimxCodec.decode_outbound(&frame).unwrap(),
-            Outbound::Pong
+            Outbound::Pong { session: None }
         ));
+        for session in [true, false] {
+            let frame = encode_outbound(Outbound::Pong {
+                session: Some(session),
+            });
+            assert!(matches!(
+                AimxCodec.decode_outbound(&frame).unwrap(),
+                Outbound::Pong { session: Some(s) } if s == session
+            ));
+        }
     }
 
     #[test]

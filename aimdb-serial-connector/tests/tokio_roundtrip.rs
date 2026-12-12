@@ -56,6 +56,7 @@ async fn aimx_roundtrips_over_the_serial_transport() {
         },
         reads_hello: false,
         acks_subscribe: false,
+        reports_session: false,
     };
     tokio::spawn(serve(
         OneShotListener::new(framed(TokioByteStream(server_end))),

@@ -260,6 +260,7 @@ async fn ws_upgrade_handler(
         },
         reads_hello: false,
         acks_subscribe: true,
+        reports_session: false,
     };
 
     ws.on_upgrade(move |socket: WebSocket| async move {

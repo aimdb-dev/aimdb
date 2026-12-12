@@ -217,6 +217,7 @@ where
                 },
                 reads_hello: false,
                 acks_subscribe: false,
+                reports_session: false,
             };
             let framed = OneShot::new(framed_listener_bounded(listener, self.max_frame));
             let dispatch_config = config;

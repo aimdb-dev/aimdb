@@ -79,6 +79,7 @@ async fn every_client_on_one_serial_line_gets_its_events() {
             },
             reads_hello: false,
             acks_subscribe: false,
+            reports_session: false,
         },
     ));
 
