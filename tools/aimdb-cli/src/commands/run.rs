@@ -207,7 +207,21 @@ fn fetch_ref(src: &Path, url: &str, refname: &str) -> CliResult<String> {
 /// Fetch commit `rev` of `url`: by its full hash where the server allows it,
 /// else the whole repository, where an abbreviated hash also resolves.
 fn fetch_commit(src: &Path, url: &str, rev: &str) -> CliResult<String> {
-    let full_hash = rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit());
+    if !(4..=40).contains(&rev.len()) || !rev.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CliError::RunRevision(format!("invalid commit hash `{rev}`")));
+    }
+    let commit = resolve_commit(src, url, rev)?;
+    // Git can prefer a tag named like an abbreviated hash over the object ID.
+    if !commit.starts_with(&rev.to_ascii_lowercase()) {
+        return Err(CliError::RunRevision(format!(
+            "commit `{commit}` does not match requested hash `{rev}`"
+        )));
+    }
+    Ok(commit)
+}
+
+fn resolve_commit(src: &Path, url: &str, rev: &str) -> CliResult<String> {
+    let full_hash = rev.len() == 40;
     if full_hash && git(src, ["fetch", "--quiet", "--depth", "1", url, rev]).is_ok() {
         return git(src, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"]);
     }
@@ -253,6 +267,13 @@ where
     let out = Command::new("git")
         .current_dir(dir)
         .args(args)
+        // Keep checkout and clean inside the cache even when invoked by a Git hook.
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .output()
