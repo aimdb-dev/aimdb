@@ -183,6 +183,7 @@ impl ConnectorBuilder for UdsServer {
                 reads_hello: false,
                 // AimX's subscribe ack stays implicit (events flow); no ack frame.
                 acks_subscribe: false,
+                reports_session: false,
             };
             let bind_config = config.clone();
             let dispatch_config = config;

@@ -108,6 +108,7 @@ async fn worst_case_identity_fits_serial_frames() {
             },
             reads_hello: false,
             acks_subscribe: false,
+            reports_session: false,
         },
     ));
     let ctx = aimdb_core::RuntimeContext::new(Arc::new(TokioAdapter));

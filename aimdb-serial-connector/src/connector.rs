@@ -96,6 +96,12 @@ impl Dialer for SerialPortDialer {
     }
 }
 
+/// How long a [`SerialClient`] waits without hearing from the server before
+/// it pings it, in ms. The `Pong` tells the client whether the server still
+/// holds its session, so this bounds how long a mirror stays silent after the
+/// peer restarts (see the crate docs, "Sessions on a line that never closes").
+pub const SERIAL_KEEPALIVE_MS: u64 = 2_000;
+
 /// Constructs a serial session client connector.
 pub struct SerialClient;
 
@@ -130,6 +136,7 @@ impl SerialClient {
             .with_config(ClientConfig {
                 reconnect: false,
                 sends_hello: true,
+                keepalive_interval: Some(SERIAL_KEEPALIVE_MS),
                 ..ClientConfig::default()
             })
     }
@@ -149,6 +156,7 @@ impl SerialClient {
             .scheme(DEFAULT_SCHEME)
             .with_config(ClientConfig {
                 sends_hello: true,
+                keepalive_interval: Some(SERIAL_KEEPALIVE_MS),
                 ..ClientConfig::default()
             })
     }
@@ -227,6 +235,9 @@ where
                 reads_hello: false,
                 // AimX's subscribe ack stays implicit (events flow); no ack frame.
                 acks_subscribe: false,
+                // The line outlives the clients on it: tell a client that
+                // greeted a previous boot that its session is gone.
+                reports_session: true,
             };
             let listener = OneShot::new(OneShotListener::new(framed(stream)));
             let dispatch_config = config;

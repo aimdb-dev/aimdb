@@ -50,6 +50,13 @@ pub struct SessionConfig {
     /// event. If `false` (default) the ack is implicit (events carry the
     /// subscription id back).
     pub acks_subscribe: bool,
+    /// If `true`, every [`Outbound::Pong`] says whether a client handshake
+    /// (see [`Session::starts_session`](super::Session::starts_session)) opened
+    /// a session on this connection. Set it for a transport whose connection
+    /// outlives the peers on it, such as a serial line: a client that greeted
+    /// a server which then restarted learns from its next keepalive that its
+    /// session is gone. `false` (default) answers a bare `Pong`.
+    pub reports_session: bool,
 }
 
 /// Bound for the per-connection event funnel: pending outbound updates a
@@ -383,9 +390,10 @@ pub async fn run_session<C, D>(
                     }
                     Inbound::Ping => {
                         out.clear();
-                        if codec.encode(Outbound::Pong, &mut out).is_ok()
-                            && conn.send(&out).await.is_err()
-                        {
+                        let pong = Outbound::Pong {
+                            session: config.reports_session.then_some(greeted),
+                        };
+                        if codec.encode(pong, &mut out).is_ok() && conn.send(&out).await.is_err() {
                             break;
                         }
                     }

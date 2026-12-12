@@ -392,7 +392,17 @@ pub enum Outbound<'a> {
         sub: &'a str,
     },
     /// Keepalive response.
-    Pong,
+    Pong {
+        /// Whether the server holds a session that a client handshake opened
+        /// on this connection. Reported only by a server with
+        /// [`SessionConfig::reports_session`] set; `None` otherwise.
+        ///
+        /// On a connection that outlives its peers (a serial line), `Some(false)`
+        /// after the client sent its handshake means the server restarted
+        /// since: its subscriptions are gone, and the client starts a new
+        /// session on the same connection.
+        session: Option<bool>,
+    },
 }
 
 // ===========================================================================

@@ -80,6 +80,7 @@ pub(crate) enum SessionEvent<'a> {
         error: Option<&'a RpcError>,
     },
     HelloRefused,
+    PeerSessionLost,
     ReceiveFramingFailed,
     SendFrameRejected {
         bytes: usize,
@@ -197,6 +198,10 @@ pub(crate) fn report(event: SessionEvent<'_>) {
             target: target::CLIENT,
             "inbound mirror '{}' stream ended",
             topic
+        ),
+        SessionEvent::PeerSessionLost => log_warn!(
+            target: target::CLIENT,
+            "server holds no session for this client (it restarted?); starting a new one on the same connection"
         ),
         SessionEvent::HelloRefused => log_error!(
             target: target::CLIENT,

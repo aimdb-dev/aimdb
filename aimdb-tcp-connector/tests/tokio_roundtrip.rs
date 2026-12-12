@@ -46,6 +46,7 @@ async fn aimx_roundtrips_over_tcp_loopback() {
         },
         reads_hello: false,
         acks_subscribe: false,
+        reports_session: false,
     };
     tokio::spawn(serve(
         framed_listener(listener),
