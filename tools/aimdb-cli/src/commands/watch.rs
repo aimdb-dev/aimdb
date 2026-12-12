@@ -57,7 +57,8 @@ pub struct WatchCommand {
 }
 
 impl WatchCommand {
-    // A single positional is always a record, including keys named "instance" or "record".
+    // `watch instance` or `watch record` alone is a usage error. A record
+    // named either is watched with `watch record instance` or `watch record record`.
     pub fn is_instance(&self) -> bool {
         self.resource == "instance" && !self.targets.is_empty()
     }
@@ -66,17 +67,27 @@ impl WatchCommand {
         if self.is_instance() {
             if self.new || self.full || self.queue_size.is_some() {
                 return Err(CliError::WatchUsage(
-                    "--new, --full and --queue-size apply only to records",
+                    "--new, --full and --queue-size apply only to records".into(),
                 ));
             }
             return self.watch_instances().await;
         }
         let record = match self.targets.as_slice() {
+            [] if self.resource == "instance" => {
+                return Err(CliError::WatchUsage(
+                    "watch instance needs 1–16 endpoints. To watch a record named `instance`, use: watch record instance".into(),
+                ))
+            }
+            [] if self.resource == "record" => {
+                return Err(CliError::WatchUsage(
+                    "watch record needs a record key. To watch a record named `record`, use: watch record record".into(),
+                ))
+            }
             [] => &self.resource,
             [key] if self.resource == "record" => key,
             _ => {
                 return Err(CliError::WatchUsage(
-                    "Expected watch [record] KEY or watch instance ENDPOINT...",
+                    "Expected watch [record] KEY or watch instance ENDPOINT...".into(),
                 ))
             }
         };
@@ -97,8 +108,25 @@ impl WatchCommand {
 
 impl WatchCommand {
     async fn watch_instances(&self) -> CliResult<()> {
-        use aimdb_client::watch_instance::{Event, InstanceWatch};
-        let mut watch = InstanceWatch::new(&self.targets)?;
+        use aimdb_client::watch_instance::{
+            Event, InstanceWatch, DUPLICATE_ENDPOINT, MAX_ENDPOINTS,
+        };
+        if self.targets.len() > MAX_ENDPOINTS {
+            return Err(CliError::WatchUsage(format!(
+                "watch instance takes at most {MAX_ENDPOINTS} endpoints, got {}",
+                self.targets.len()
+            )));
+        }
+        let mut watch = InstanceWatch::new(&self.targets).map_err(|e| match e {
+            aimdb_client::ClientError::UnsupportedEndpoint { endpoint, reason }
+                if reason == DUPLICATE_ENDPOINT =>
+            {
+                CliError::WatchUsage(format!(
+                    "{endpoint} names an endpoint already listed (spellings of one endpoint count as the same)"
+                ))
+            }
+            e => e.into(),
+        })?;
         let pool = aimdb_mcp::connection::ConnectionPool::new();
         let mut received = 0;
         let mut output = std::io::stdout();

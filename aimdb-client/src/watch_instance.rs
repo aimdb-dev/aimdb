@@ -7,6 +7,12 @@ use tokio::time::{sleep, timeout};
 
 pub type SchemaSnapshot = BTreeMap<String, (String, u32)>;
 
+/// The most endpoints one watch accepts.
+pub const MAX_ENDPOINTS: usize = 16;
+/// The `reason` of the error [`InstanceWatch::new`] returns for an endpoint
+/// given twice, under any spelling.
+pub const DUPLICATE_ENDPOINT: &str = "duplicate watch endpoint";
+
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
@@ -43,12 +49,15 @@ impl InstanceState {
             self.failures = self.failures.saturating_add(1);
             return;
         };
-        if self.failures >= 2 {
+        // An endpoint that failed its first read had no known state yet: its
+        // first success is a recovery too, though it was never `unreachable`.
+        if self.failures >= 2 || (self.failures == 1 && self.last.is_none()) {
             events.push(Event::Reachable {
                 endpoint: endpoint.into(),
             });
         }
         self.failures = 0;
+        let mut now = now;
         if let Some(old) = &self.last {
             for (key, (name, version)) in &now {
                 if let Some((prior, previous)) = old.get(key) {
@@ -63,6 +72,11 @@ impl InstanceState {
                         });
                     }
                 }
+            }
+            // A record read without its contract, or absent for a while, keeps
+            // its last known one, so a later version is compared against it.
+            for (key, contract) in old {
+                now.entry(key.clone()).or_insert_with(|| contract.clone());
             }
         }
         self.last = Some(now);
@@ -79,19 +93,21 @@ pub struct Instance<'a> {
 /// One baseline, owned by a CLI invocation or MCP session.
 pub struct InstanceWatch {
     states: BTreeMap<String, InstanceState>,
+    // Parsed and normalized, so that spellings of one endpoint compare equal.
+    targets: Vec<crate::endpoint::ParsedEndpoint>,
     initialized: bool,
 }
 
 impl InstanceWatch {
     pub fn new(endpoints: &[String]) -> ClientResult<Self> {
-        if !(1..=16).contains(&endpoints.len()) {
+        if !(1..=MAX_ENDPOINTS).contains(&endpoints.len()) {
             return Err(ClientError::unsupported_endpoint(
                 "watch instance",
                 "expected 1–16 endpoints",
             ));
         }
         let mut states = BTreeMap::new();
-        let mut seen = Vec::new();
+        let mut targets = Vec::new();
         for target in endpoints {
             let endpoint = crate::targets::resolve(target)?;
             let mut parsed = crate::endpoint::parse_endpoint(&endpoint)?;
@@ -100,23 +116,27 @@ impl InstanceWatch {
                     .baud
                     .get_or_insert(crate::endpoint::DEFAULT_SERIAL_BAUD);
             }
-            if seen.contains(&parsed) {
+            if targets.contains(&parsed) {
                 return Err(ClientError::unsupported_endpoint(
                     target,
-                    "duplicate watch endpoint",
+                    DUPLICATE_ENDPOINT,
                 ));
             }
-            seen.push(parsed);
+            targets.push(parsed);
             states.insert(endpoint, InstanceState::default());
         }
         Ok(Self {
             states,
+            targets,
             initialized: false,
         })
     }
 
+    /// Whether both watch the same endpoints, however each one is spelled
+    /// (`/tmp/a.sock` and `unix:///tmp/a.sock`, a saved `@name`, a default baud).
     pub fn same_targets(&self, other: &Self) -> bool {
-        self.states.keys().eq(other.states.keys())
+        self.targets.len() == other.targets.len()
+            && self.targets.iter().all(|t| other.targets.contains(t))
     }
 
     pub fn initialized(&self) -> bool {
@@ -246,16 +266,47 @@ mod tests {
     }
 
     #[test]
-    fn missing_metadata_is_not_a_version() {
+    fn missing_metadata_keeps_the_last_known_contract() {
         let mut state = InstanceState::default();
         let mut events = vec![];
-        for v in [1, 0, 2] {
+        // v1, then read without a contract (or without the record), then v2.
+        for v in [1, 0, 0, 2] {
             let mut map = SchemaSnapshot::new();
             if v != 0 {
                 map.insert("power".into(), ("power_reading".into(), v));
             }
             state.observe("alpha", Some(map), &mut events);
+            assert_eq!(state.last.as_ref().unwrap()["power"].1, v.max(1));
         }
-        assert!(events.is_empty());
+        let events = serde_json::to_value(events).unwrap();
+        assert_eq!(events.as_array().unwrap().len(), 1, "{events}");
+        assert_eq!(events[0]["event"], "schema_changed");
+        assert_eq!(events[0]["previous_version"], 1);
+        assert_eq!(events[0]["current_version"], 2);
+    }
+
+    #[test]
+    fn first_success_after_a_failed_baseline_is_reachable() {
+        let mut state = InstanceState::default();
+        let mut events = vec![];
+        let sample = Some(BTreeMap::from([("power".into(), ("reading".into(), 1))]));
+        for item in [None, sample.clone(), None, sample] {
+            state.observe("a", item, &mut events);
+        }
+        // The later single failed read is a blip, not an outage.
+        assert!(matches!(events.as_slice(), [Event::Reachable { .. }]));
+    }
+
+    #[test]
+    fn spellings_of_one_endpoint_are_the_same_targets() {
+        let a = InstanceWatch::new(&["/tmp/a.sock".into(), "serial:///dev/ttyX".into()]).unwrap();
+        let b = InstanceWatch::new(&[
+            "serial:///dev/ttyX?baud=115200".into(),
+            "unix:///tmp/a.sock".into(),
+        ])
+        .unwrap();
+        assert!(a.same_targets(&b));
+        let c = InstanceWatch::new(&["/tmp/a.sock".into()]).unwrap();
+        assert!(!a.same_targets(&c));
     }
 }

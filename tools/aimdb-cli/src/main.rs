@@ -97,7 +97,7 @@ async fn main() {
         && matches!(&cli.command, Command::Watch(cmd) if cmd.is_instance())
     {
         fail(error::CliError::WatchUsage(
-            "Pass endpoints after watch instance without --connect",
+            "Pass endpoints after watch instance without --connect".into(),
         ));
     }
 

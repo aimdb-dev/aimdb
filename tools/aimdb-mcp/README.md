@@ -434,17 +434,21 @@ The tool is unavailable in `--public` mode.
 The first call returns `status: "baseline"`, an empty `events` array and
 `instances` with each resolved endpoint, reachability and last known contracts.
 Repeat in the same session for `changed` or `timeout` (2–30 seconds, default 10).
-Changing the resolved endpoint set or restarting the session resets the baseline.
-Reordering targets preserves it. Only one call can watch at a time. No polling
+Changing the endpoint set or restarting the session resets the baseline.
+Reordering targets or spelling an endpoint differently (`/tmp/a.sock` and
+`unix:///tmp/a.sock`, a default serial baud given or not) preserves it. Only one call can watch at a time. No polling
 runs between calls.
 
 Reads run concurrently with a 1.5 second deadline per endpoint and a one-second
 pause between unchanged rounds. One failed read leaves status unknown. Two
-consecutive failures emit `unreachable` once. The next success emits `reachable`.
+consecutive failures emit `unreachable` once. The next success emits `reachable`,
+as does the first success of an endpoint that was unknown at the baseline.
 The last known contracts survive an outage. A changed declared type or version
 on the same key emits `schema_changed` with `endpoint`, `record_key`,
 `previous_type`, `schema_type`, `previous_version` and `current_version`.
-Missing metadata is unknown. Short outages may be missed. These events cannot
+A record read without its schema, or missing for a while, keeps its last known
+contract, so a later version is still compared against it. Short outages may be
+missed. These events cannot
 establish whether firmware was installed.
 
 With the local AimDB MCP server configured in Codex and targets saved, try asking
@@ -467,8 +471,10 @@ to wait up to ten seconds for two new temperature readings, call `watch_record` 
 - `count` accepts 1–100 updates and defaults to 1. The current snapshot counts
   unless `new_only` is true. Empty records and ring buffers have no snapshot.
 - `timeout_seconds` accepts 1–30 seconds and defaults to 10. The deadline
-  includes connection setup. The client retries missing records until the
-  deadline, so check `list_records` if a key repeatedly times out.
+  includes connection setup.
+- A key the instance does not serve fails at once with `not_found`. A record
+  that disappears during the watch, for example in a restart, is retried until
+  the deadline.
 
 The result includes `endpoint`, `record_name`, `outcome` (`ok`, `timeout` or
 `disconnected`), `received`, `wanted`, total `skipped` and an `updates` array.

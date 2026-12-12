@@ -52,11 +52,18 @@ fn watch_resource_names_remain_valid_record_keys() {
     let socket = dir.path().join("missing.sock");
     let endpoint = socket.to_str().unwrap();
     for key in ["record", "instance"] {
-        assert_eq!(aimdb(&["--connect", endpoint, "watch", key]), 3);
+        // Alone, each is an incomplete command; a record so named is still watchable.
+        assert_eq!(aimdb(&["--connect", endpoint, "watch", key]), 2);
         assert_eq!(aimdb(&["--connect", endpoint, "watch", "record", key]), 3);
     }
     assert_eq!(aimdb(&["watch", "instance", endpoint, "--new"]), 2);
     assert_eq!(aimdb(&["watch", "instance", endpoint, endpoint]), 2);
+    let unix = format!("unix://{endpoint}");
+    assert_eq!(aimdb(&["watch", "instance", endpoint, &unix]), 2);
+    let many: Vec<String> = (0..17).map(|i| format!("/tmp/aimdb-{i}.sock")).collect();
+    let mut args = vec!["watch", "instance"];
+    args.extend(many.iter().map(String::as_str));
+    assert_eq!(aimdb(&args), 2);
 }
 
 #[cfg(unix)]
