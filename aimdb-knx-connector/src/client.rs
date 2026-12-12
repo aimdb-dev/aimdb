@@ -228,10 +228,34 @@ async fn drive_connection<U, D, S>(
 /// Binds a socket, advertises its real local endpoint when the stack exposes
 /// one, drives the shared [`TunnelEngine`] over that socket's lifetime, then
 /// rebinds after the engine's backoff.
+///
+/// Reconnect jitter starts from a fixed seed here, so every device running it
+/// draws the same delays. [`connection_task_seeded`] takes the seed, and
+/// [`KnxConnector`](crate::KnxConnector) uses it.
 pub async fn connection_task<B, D, S>(
     binder: B,
     gateway: SocketAddr,
     clock: Arc<dyn InstanceClock>,
+    delay: D,
+    sink: S,
+    outbound: OutboundRoutes,
+) where
+    B: DatagramBinder,
+    D: Delay,
+    S: TelegramSink + Sync,
+{
+    connection_task_seeded(binder, gateway, clock, 0, delay, sink, outbound).await
+}
+
+/// [`connection_task`] with a seed for the engine's reconnect jitter
+/// ([`TunnelEngine::with_seed`]). Pass the runtime's
+/// [`random_u32`](aimdb_core::RuntimeOps::random_u32), so devices sharing a
+/// gateway don't redial it in lockstep.
+pub async fn connection_task_seeded<B, D, S>(
+    binder: B,
+    gateway: SocketAddr,
+    clock: Arc<dyn InstanceClock>,
+    jitter_seed: u32,
     delay: D,
     sink: S,
     mut outbound: OutboundRoutes,
@@ -241,7 +265,7 @@ pub async fn connection_task<B, D, S>(
     S: TelegramSink + Sync,
 {
     let now_ms = || clock.now().as_nanos() / 1_000_000;
-    let mut engine = TunnelEngine::new(TunnelConfig::default(), now_ms());
+    let mut engine = TunnelEngine::with_seed(TunnelConfig::default(), now_ms(), jitter_seed);
 
     loop {
         let mut socket = match binder.bind(0).await {

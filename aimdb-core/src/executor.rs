@@ -49,6 +49,41 @@ pub trait RuntimeOps: Send + Sync {
     /// performs it (design 058 §3). Code outside an instance (a standalone
     /// client engine) creates its own through `RuntimeContext::new`.
     fn new_clock(&self) -> alloc::sync::Arc<dyn InstanceClock>;
+
+    /// One uniformly distributed random `u32`, for reconnect jitter
+    /// ([`backoff`](crate::backoff)). Not for cryptography.
+    ///
+    /// The default implementation is **weak entropy**: a process-wide counter
+    /// run through an integer mixer. Its output looks uniform, but every
+    /// device that runs the same firmware produces the same sequence, so
+    /// devices that boot together still redial in lockstep. Adapters
+    /// override it with real entropy: the Tokio adapter seeds from the
+    /// operating system, the Embassy adapter from a seed the user supplies
+    /// (TRNG or chip unique ID). A third-party adapter should do the same.
+    fn random_u32(&self) -> u32 {
+        weak_random_u32()
+    }
+}
+
+/// The default [`RuntimeOps::random_u32`]: a Weyl sequence (a counter stepped
+/// by the golden ratio) through the `murmur3` 32-bit finalizer. Uniform
+/// looking, identical on every device.
+fn weak_random_u32() -> u32 {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static STATE: AtomicU32 = AtomicU32::new(0);
+    let x = STATE.fetch_add(0x9E37_79B9, Ordering::Relaxed);
+    mix32(x.wrapping_add(0x9E37_79B9))
+}
+
+/// The `murmur3` 32-bit finalizer: a bijection that spreads every input bit
+/// over the whole output.
+const fn mix32(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x85EB_CA6B);
+    x ^= x >> 13;
+    x = x.wrapping_mul(0xC2B2_AE35);
+    x ^= x >> 16;
+    x
 }
 
 use crate::clock::InstanceClock;
@@ -187,6 +222,13 @@ pub mod test_support {
 
         ops.sleep(core::time::Duration::ZERO).await;
 
+        // Not a statistical test: only rules out a constant.
+        let first = ops.random_u32();
+        assert!(
+            (0..8).any(|_| ops.random_u32() != first),
+            "random_u32 must not return a constant"
+        );
+
         if let Some((secs, nanos)) = clock.unix_time() {
             assert!(
                 nanos < 1_000_000_000,
@@ -198,5 +240,26 @@ pub mod test_support {
                 "unix_time seconds implausible: {secs}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::NoopRuntimeOps;
+    use super::*;
+
+    #[test]
+    fn mix32_is_a_bijection_on_a_sample() {
+        let mut seen = alloc::collections::BTreeSet::new();
+        for x in 0..10_000u32 {
+            assert!(seen.insert(mix32(x)), "collision at {x}");
+        }
+    }
+
+    #[test]
+    fn default_random_u32_varies() {
+        let ops = NoopRuntimeOps;
+        let draws: alloc::collections::BTreeSet<u32> = (0..64).map(|_| ops.random_u32()).collect();
+        assert_eq!(draws.len(), 64);
     }
 }

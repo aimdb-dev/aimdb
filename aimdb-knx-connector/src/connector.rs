@@ -17,7 +17,7 @@ use core::pin::Pin;
 use aimdb_core::connector::{ConnectorBuilder, ConnectorUrl};
 use aimdb_core::{log_info, AimDb, DbError, DbResult, InboundDispatch, OutboundRoutes};
 
-use crate::client::connection_task;
+use crate::client::connection_task_seeded;
 
 type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
@@ -83,10 +83,11 @@ where
             // buffer and goes out once the handshake completes.
             let inbound = InboundDispatch::new(db, "knx", &crate::KnxGrammar)?;
             let outbound = OutboundRoutes::new(db, "knx")?;
-            let task: BoxFuture = Box::pin(connection_task(
+            let task: BoxFuture = Box::pin(connection_task_seeded(
                 self.binder.clone(),
                 gateway,
                 clock,
+                db.runtime_ops().random_u32(),
                 self.delay.clone(),
                 inbound,
                 outbound,

@@ -91,6 +91,7 @@ async fn pump_client_mirrors_record_both_directions() {
             reconnect: true,
             reconnect_delay: 50,
             max_reconnect_delay: 50,
+            reconnect_jitter: false,
             max_reconnect_attempts: 0,
             keepalive_interval: None,
             max_offline_queue: 1024,
@@ -179,6 +180,7 @@ async fn three_outbound_routes_mirror_from_one_task() {
             reconnect: true,
             reconnect_delay: 50,
             max_reconnect_delay: 50,
+            reconnect_jitter: false,
             max_reconnect_attempts: 0,
             keepalive_interval: None,
             max_offline_queue: 1024,
@@ -217,4 +219,41 @@ async fn three_outbound_routes_mirror_from_one_task() {
         .await;
         assert!(mirrored, "client→server mirror of '{key}' did not arrive");
     }
+}
+
+/// The connector drops its setup handle at build time. An inbound-only client
+/// must remain connected and receive the existing value without a new write.
+#[tokio::test]
+async fn inbound_only_client_receives_the_late_join_snapshot() {
+    let key = aimdb_core::Name::<Msg>::new("tele");
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("aimdb.sock");
+    let config = AimxConfig::uds_default().socket_path(sock.to_str().unwrap());
+    let mut server = AimDbBuilder::new()
+        .runtime(Arc::new(TokioAdapter))
+        .with_connector(UdsServer::from_config(config));
+    server.configure(key, |reg| {
+        reg.buffer(BufferCfg::SingleLatest).with_remote_access();
+    });
+    let (source, runner) = server.build().await.unwrap();
+    let want = json!({ "v": 42 });
+    source.set_record_from_json("tele", want.clone()).unwrap();
+    tokio::spawn(runner.run());
+
+    let mut client = AimDbBuilder::new()
+        .runtime(Arc::new(TokioAdapter))
+        .with_connector(UdsClient::new(&sock));
+    client.configure(key, |reg| {
+        reg.buffer(BufferCfg::SingleLatest)
+            .with_remote_access()
+            .link_from("uds://tele")
+            .with_deserializer(|_ctx, bytes: &[u8]| {
+                serde_json::from_slice::<Msg>(bytes)
+                    .map_err(|error| aimdb_core::IngestError::from(error.to_string()))
+            })
+            .finish();
+    });
+    let (mirror, runner) = client.build().await.unwrap();
+    tokio::spawn(runner.run());
+    assert!(mirror_reaches(&Arc::new(mirror), "tele", &want, || {}).await);
 }

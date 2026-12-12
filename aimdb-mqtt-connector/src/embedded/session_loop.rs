@@ -75,6 +75,10 @@ pub(super) struct SessionContext<'a, D> {
     pub(super) settings: &'a Settings,
     pub(super) delay: &'a D,
     pub(super) clock: &'a dyn InstanceClock,
+    /// The caller's count of consecutive failed attempts, which drives its
+    /// reconnect backoff. Reset when the broker accepts `CONNECT`, so a broker
+    /// that takes the connection but refuses the login keeps backing off.
+    pub(super) failures: &'a mut u32,
 }
 
 /// Information refreshed by receive events and consumed by the session loop.
@@ -160,6 +164,7 @@ async fn client_loop<D: Delay>(
         settings,
         delay,
         clock,
+        failures,
     } = context;
     let ping_interval = settings.ping_interval.as_millis() as u64;
     let max_silence = settings.connection_event_max_interval.as_millis() as u64;
@@ -279,7 +284,16 @@ async fn client_loop<D: Delay>(
         match select3(inbound.receive(), publish_arm, delay.sleep(sleep_for)).await {
             Either3::First(chunk) => {
                 reader.feed(&chunk).map_err(client_error)?;
-                drain_packets(&mut reader, &mut state, ring, dispatch, clock, &mut broker).await?;
+                drain_packets(
+                    &mut reader,
+                    &mut state,
+                    ring,
+                    dispatch,
+                    clock,
+                    &mut broker,
+                    failures,
+                )
+                .await?;
             }
             Either3::Second(id) => {
                 publish_staged(outbound, id, opts, &mut state, ring, broker.max_packet_size)
@@ -306,6 +320,7 @@ async fn drain_packets<const N: usize>(
     dispatch: &InboundDispatch,
     clock: &dyn InstanceClock,
     broker: &mut BrokerStatus,
+    failures: &mut u32,
 ) -> Result<(), Error> {
     while let Some(total) = reader.framed_len().map_err(client_error)? {
         // A burst of QoS 1 publishes needs a PUBACK each, so room for one is
@@ -354,6 +369,7 @@ async fn drain_packets<const N: usize>(
         // does, so there is no need to inspect packet types for it.
         if !broker.connected && matches!(state, ClientStateNoQueue::Connected(_)) {
             broker.connected = true;
+            *failures = 0;
         }
     }
     Ok(())
@@ -598,6 +614,7 @@ mod tests {
         let dispatch = InboundDispatch::new(&db, "mqtt", &crate::MqttGrammar).expect("no links");
         let mut outbound = OutboundRoutes::new(&db, "mqtt").expect("no links");
 
+        let mut failures = 0;
         // Built, never polled: `size_of_val` on the future is the whole point.
         let session = run_session(
             NullRead,
@@ -612,6 +629,7 @@ mod tests {
                 settings: &settings,
                 delay: &NullDelay,
                 clock: &clock,
+                failures: &mut failures,
             },
         );
 

@@ -149,6 +149,7 @@ impl ConnectorBuilder for WsClientConnectorBuilder {
                 reconnect: self.auto_reconnect,
                 reconnect_delay: 200,
                 max_reconnect_delay: 30_000,
+                reconnect_jitter: true,
                 max_reconnect_attempts: self.max_reconnect_attempts,
                 keepalive_interval: if self.keepalive_ms > 0 {
                     Some(self.keepalive_ms)
