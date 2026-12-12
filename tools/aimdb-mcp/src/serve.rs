@@ -113,7 +113,7 @@ async fn run_server(server: &McpServer, transport: &mut impl RequestTransport) {
     report(McpEvent::Stopped);
 }
 
-/// Process a single JSON-RPC request
+/// Best-effort JSON-RPC error reply for `id`; serialization and write failures are ignored.
 async fn write_error_response(
     transport: &mut impl RequestTransport,
     id: Value,
@@ -126,6 +126,7 @@ async fn write_error_response(
     }
 }
 
+/// Process a single JSON-RPC request
 async fn process_request(
     server: &McpServer,
     transport: &mut impl RequestTransport,
