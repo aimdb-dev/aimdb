@@ -405,6 +405,36 @@ impl AimxConnection {
         Ok(decode_updates(raw))
     }
 
+    /// Watch one exact record on a shared connection. Dropping the stream
+    /// requests an unsubscribe even when the record is quiet. Missing topics
+    /// and temporary server failures are retried while the stream is alive.
+    /// Use a deadline when waiting for a bounded number of updates.
+    ///
+    /// With `new_only`, skip the single snapshot that may precede live updates.
+    ///
+    /// ```no_run
+    /// # fn example(conn: &aimdb_client::AimxConnection) -> aimdb_client::ClientResult<()> {
+    /// let updates = conn.watch_record("temperature", true)?;
+    /// drop(updates);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn watch_record(
+        &self,
+        key: &str,
+        new_only: bool,
+    ) -> ClientResult<BoxStream<'static, Result<RecordUpdate, ClientError>>> {
+        if key.trim().is_empty() || aimdb_core::session::is_wildcard(key) {
+            return Err(ClientError::protocol("expected one exact record key"));
+        }
+        let raw = self.handle.subscribe_durable(key).map_err(rpc_err)?;
+        // An exact subscription has at most one snapshot frame. A ring or
+        // empty record starts directly with a live event, which must count.
+        Ok(Box::pin(decode_updates(raw).filter(move |item| {
+            futures::future::ready(!new_only || !matches!(item, Ok(u) if u.snapshot_end))
+        })))
+    }
+
     /// Fire-and-forget write to a record (no reply; routes through the server's
     /// producer/arbiter path — single-writer-per-key stays intact).
     ///

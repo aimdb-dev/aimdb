@@ -12,7 +12,7 @@ Model Context Protocol (MCP) server for AimDB - enables LLM-powered introspectio
 - **LLM-Powered**: Natural language queries to AimDB instances
 - **Auto-Discovery**: Automatically finds running AimDB servers
 - **Record Contracts**: Reports each record's declared schema name and version
-- **Rich Toolset**: 15 tools covering introspection, record ops and history, instance watches, the dependency graph, and metrics/profiling
+- **Rich Toolset**: 16 tools covering introspection, record ops and history, instance and record watches, the dependency graph, and metrics/profiling
 - **VS Code Integration**: Works seamlessly with GitHub Copilot
 
 ## Architecture
@@ -213,9 +213,9 @@ This creates an instance at `/tmp/aimdb-demo.sock` with sample records.
 
 ## Available Tools
 
-14 tools in total. The three tools that change a running instance
+15 tools in total. The three tools that change a running instance
 (`set_record`, `reset_stage_profiling`, `reset_buffer_metrics`) are offered only
-with `--allow-writes`, so 11 tools are advertised by default. In `--public` mode only
+with `--allow-writes`, so 12 tools are advertised by default. In `--public` mode only
 `discover_instances`, `list_records`, and `get_record` are advertised (see
 [Tool Modes](#tool-modes)).
 
@@ -453,6 +453,33 @@ With the local AimDB MCP server configured in Codex and targets saved, try askin
 > up to 10 seconds for a change using the same endpoints. Report any schema
 > changes with the previous and current type and version.
 
+### 16. watch_record
+
+Collect updates for one exact record key on a local connection. For example,
+to wait up to ten seconds for two new temperature readings, call `watch_record` with
+
+```json
+{"endpoint":"@alpha","record_name":"temperature","new_only":true,"count":2,"timeout_seconds":10}
+```
+
+- `record_name` is required. Wildcards are rejected. Omit `endpoint` to use
+  `--connect` or `AIMDB_CONNECT`.
+- `count` accepts 1–100 updates and defaults to 1. The current snapshot counts
+  unless `new_only` is true. Empty records and ring buffers have no snapshot.
+- `timeout_seconds` accepts 1–30 seconds and defaults to 10. The deadline
+  includes connection setup. The client retries missing records until the
+  deadline, so check `list_records` if a key repeatedly times out.
+
+The result includes `endpoint`, `record_name`, `outcome` (`ok`, `timeout` or
+`disconnected`), `received`, `wanted`, total `skipped` and an `updates` array.
+Each update carries the value, write stamp `ts` in nanoseconds since instance
+start, number of skipped updates and `snapshot_end`. A timeout preserves any
+updates already received.
+
+Each call opens a fresh subscription and releases it on return. Changes
+between calls can be missed. The tool is read-only and unavailable in
+`--public` mode.
+
 ## Record Contracts
 
 The MCP server does not infer schemas. To learn what a record holds, use the
@@ -502,7 +529,7 @@ The server provides one helper prompt (not available in `--public` mode):
 - **Format**: NDJSON (newline-delimited JSON)
 
 ### Capabilities
-- **Tools**: ✓ (14 tools; 11 advertised by default, all 14 with `--allow-writes`, 3 in `--public` mode)
+- **Tools**: ✓ (15 tools; 12 advertised by default, all 15 with `--allow-writes`, 3 in `--public` mode)
 - **Resources**: ✓ (instances and their records)
 - **Prompts**: ✓ (1 prompt)
 - **Sampling**: ✗ (not supported)
