@@ -22,7 +22,7 @@ pub const EXIT_TIMEOUT: i32 = 4;
 #[derive(Debug, Error)]
 pub enum CliError {
     #[error("{0}")]
-    WatchUsage(&'static str),
+    WatchUsage(String),
     /// Failed to connect to AimDB instance
     #[error(
         "Connection failed: {endpoint}\n  Reason: {reason}{}",

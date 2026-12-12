@@ -38,9 +38,11 @@ async fn snapshot_live_updates_and_partial_timeout_share_a_session() {
     live["count"] = json!(2);
     live["timeout_seconds"] = json!(3);
     let writes = async {
-        for n in 8.. {
+        let mut n = 8;
+        loop {
             tokio::time::sleep(Duration::from_millis(25)).await;
             producer.produce(n);
+            n += 1;
         }
     };
     let result = tokio::select! {
@@ -61,4 +63,11 @@ async fn snapshot_live_updates_and_partial_timeout_share_a_session() {
     assert_eq!(result["received"], 1);
     assert_eq!(result["updates"].as_array().unwrap().len(), 1);
     assert_eq!(pool.connection_count().await, 1);
+
+    // A key the instance does not serve fails at once instead of timing out.
+    let started = std::time::Instant::now();
+    let missing = json!({"endpoint":endpoint,"record_name":"temprature","timeout_seconds":5});
+    let err = watch(&pool, Some(missing)).await.unwrap_err();
+    assert!(err.to_string().contains("not_found"), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(2));
 }
