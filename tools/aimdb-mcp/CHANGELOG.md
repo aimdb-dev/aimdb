@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The MCP server now reports a failed write and stops if it cannot send a JSON-RPC error reply, just as it does for a success reply (#611).
 - Argument errors from the record and graph tools name their prefix once: `Invalid parameters: missing field ...` instead of `Invalid parameters: Invalid parameters: ...` (#619).
 - The MCP server sends only the response to an `initialize` request. The client sends `notifications/initialized` after receiving that response (#586).
 
