@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A trailing `#` now matches the record itself (#617).** `literal_prefix`
+  drops the trailing `.` when every segment after the first wildcard is `#`,
+  so a `sensors.#` history query also returns rows stored under `sensors`,
+  as `matches_pattern` already said it should.
+
 ### Changed
 
 - **`PersistenceBackend::cleanup` keeps each record's newest row (#588).**

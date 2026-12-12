@@ -19,7 +19,14 @@ pub fn literal_prefix(pattern: &str) -> &str {
                 .take(n)
                 .map(|seg| seg.len() + 1)
                 .sum::<usize>();
-            &pattern[..end]
+            // Only `#` from here on: it also matches zero segments, so
+            // `sensors.#` matches the bare key `sensors`, which the separator
+            // would leave out. The matcher still drops `sensors_extra.x`.
+            if pattern.split('.').skip(n).all(|seg| seg == "#") {
+                &pattern[..end - 1]
+            } else {
+                &pattern[..end]
+            }
         }
         None => pattern,
     }
@@ -48,9 +55,46 @@ mod tests {
     #[test]
     fn prefix_stops_at_the_first_wildcard() {
         assert_eq!(literal_prefix("sensors.*"), "sensors.");
-        assert_eq!(literal_prefix("sensors.#"), "sensors.");
+        assert_eq!(literal_prefix("sensors.#"), "sensors");
+        assert_eq!(literal_prefix("sensors.#.temp"), "sensors.");
         assert_eq!(literal_prefix("a.b.*.d"), "a.b.");
         assert_eq!(literal_prefix("sensors.temp"), "sensors.temp");
+    }
+
+    /// The prefix is a sound prefilter: every key a pattern matches starts with
+    /// it. A trailing `#` also matches zero segments, so `sensors.#` matches the
+    /// bare key `sensors` (#617).
+    #[test]
+    fn every_matching_key_starts_with_the_prefix() {
+        let patterns = [
+            "sensors.#",
+            "sensors.#.#",
+            "sensors.*",
+            "sensors.#.temp",
+            "a.b.#",
+            "a.b.*.d",
+            "sensors.temp",
+        ];
+        let keys = [
+            "sensors",
+            "sensors.temp",
+            "sensors.a.temp",
+            "sensors_extra.temp",
+            "a.b",
+            "a.b.c",
+            "a.b.c.d",
+        ];
+        for pattern in patterns {
+            for key in keys {
+                if crate::topic_matches(pattern, key) {
+                    let prefix = literal_prefix(pattern);
+                    assert!(
+                        key.starts_with(prefix),
+                        "{pattern:?} matches {key:?}, which does not start with {prefix:?}"
+                    );
+                }
+            }
+        }
     }
 
     /// A leading wildcard leaves nothing to narrow with.

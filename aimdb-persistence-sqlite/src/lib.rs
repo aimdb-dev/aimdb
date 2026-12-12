@@ -574,6 +574,29 @@ mod tests {
         assert_eq!(names, ["sensors.public", "sensors.secret.deep"]);
     }
 
+    /// `#` also matches zero segments, so `sensors.#` includes the record
+    /// `sensors` itself, but still not `sensors_extra.a` (#617).
+    #[tokio::test]
+    async fn a_trailing_multi_level_wildcard_includes_the_bare_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("bare.db");
+        let backend = SqliteBackend::new(&db_path).unwrap();
+
+        let value = serde_json::json!({"v": 1});
+        for name in ["sensors", "sensors.a", "sensors_extra.a"] {
+            backend.store(name, &value, 1000).await.unwrap();
+        }
+
+        let results = backend
+            .query("sensors.#", QueryParams::default())
+            .await
+            .unwrap();
+
+        let mut names: Vec<&str> = results.iter().map(|r| r.record_name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["sensors", "sensors.a"]);
+    }
+
     /// The matcher is case-sensitive; `LIKE` was not.
     #[tokio::test]
     async fn matching_is_case_sensitive() {
