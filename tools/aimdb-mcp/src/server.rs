@@ -330,6 +330,46 @@ impl McpServer {
                 }),
             },
             Tool {
+                name: "query_record".to_string(),
+                description: "Get the stored history of a record, or of every record matching a pattern \
+                    (temp.*, #), from an instance with persistence (with_persistence). Returns \
+                    {\"record_name\", \"count\", \"rows\"}, rows oldest first, each as {\"topic\": the record \
+                    the row belongs to, \"time\": storage time in RFC 3339 UTC, \"ts_ms\": the same as Unix \
+                    milliseconds, \"value\"}. Unlike get_record and drain_record, these times are wall-clock. \
+                    limit keeps the NEWEST rows of the range per matching record (default 50), \
+                    not rows spread across it: to see older rows, move until back. Only records the \
+                    application persists (.persist()) have history. An instance without persistence \
+                    answers not_found with \"history is not enabled on this instance\".".to_string(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "endpoint": {
+                            "type": "string",
+                            "description": "Endpoint URL (unix://PATH, serial://DEVICE?baud=N, tcp://HOST:PORT) or a bare path. Falls back to AIMDB_CONNECT env var if omitted."
+                        },
+                        "record_name": {
+                            "type": "string",
+                            "description": "Record name (e.g. temp.berlin) or pattern: * matches one dot-separated segment, # any number"
+                        },
+                        "since": {
+                            "type": "string",
+                            "description": "Start of the range, inclusive: a duration back from now (90s, 15m, 24h, 7d) or an RFC 3339 timestamp (2026-12-12T08:00:00Z). Omit for all stored history."
+                        },
+                        "until": {
+                            "type": "string",
+                            "description": "End of the range, inclusive, in the same forms as since. Omit for now."
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "Rows per matching record, the newest ones in the range (default 50). The default fits one record with small values in a serial frame (8 KiB). A larger limit, or a pattern matching several records, makes a larger reply: frame limits are UDS none, TCP 64 KiB, serial 8 KiB, and a reply over the limit fails."
+                        }
+                    },
+                    "required": ["record_name"],
+                    "additionalProperties": false
+                }),
+            },
+            Tool {
                 name: "graph_nodes".to_string(),
                 description: "Get all nodes in the dependency graph. Returns metadata for all records as graph nodes, including origin (source/link/transform/passive), schema (name and version), buffer configuration, tap count, and the address of each outbound link. Useful for understanding database topology and data flow.".to_string(),
                 input_schema: json!({
@@ -514,6 +554,7 @@ impl McpServer {
             "set_record" => tools::set_record(params.arguments).await,
             "get_instance_info" => tools::get_instance_info(params.arguments).await,
             "drain_record" => tools::drain_record(params.arguments).await,
+            "query_record" => tools::query_record(params.arguments).await,
             "graph_nodes" => tools::graph_nodes(params.arguments).await,
             "graph_edges" => tools::graph_edges(params.arguments).await,
             "graph_topo_order" => tools::graph_topo_order(params.arguments).await,
@@ -651,6 +692,7 @@ mod tests {
             "set_record",
             "get_instance_info",
             "drain_record",
+            "query_record",
             "graph_nodes",
             "graph_edges",
             "graph_topo_order",
@@ -717,9 +759,45 @@ mod tests {
             "graph_nodes",
             "get_buffer_metrics",
             "drain_record",
+            "query_record",
         ] {
             assert!(names.iter().any(|n| n == tool), "{tool} missing by default");
         }
+    }
+
+    /// `query_record` (#580): a read, offered by default, with the CLI's
+    /// arguments and the newest-rows rule spelled out.
+    #[tokio::test]
+    async fn query_record_schema() {
+        let server = McpServer::new();
+        server.set_state(ServerState::Ready).await;
+        let tools = server.handle_tools_list().await.unwrap().tools;
+        let tool = tools
+            .iter()
+            .find(|t| t.name == "query_record")
+            .expect("query_record offered by default");
+        let schema = &tool.input_schema;
+        assert_eq!(schema["required"], json!(["record_name"]));
+        assert_eq!(schema["additionalProperties"], json!(false));
+        let props = schema["properties"].as_object().unwrap();
+        let mut names: Vec<_> = props.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            ["endpoint", "limit", "record_name", "since", "until"]
+        );
+        assert_eq!(props["limit"]["minimum"], json!(1));
+        for text in [
+            tool.description.as_str(),
+            props["limit"]["description"].as_str().unwrap(),
+        ] {
+            assert!(text.contains("default 50"), "{text}");
+        }
+        assert!(tool.description.contains("NEWEST"), "{}", tool.description);
+        assert!(props["since"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("24h"));
     }
 
     #[tokio::test]

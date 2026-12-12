@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- README: querying history from the CLI / MCP, and a downsampling pattern (a timer loop writing a second, persisted record) (#580).
+
 ### Changed
 
 - **`PersistenceBackend::cleanup` keeps each record's newest row (#588).**

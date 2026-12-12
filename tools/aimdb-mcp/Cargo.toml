@@ -79,6 +79,8 @@ tokio-test = "0.4"
 # tests/get_record.rs: a real AimX server over a Unix socket.
 aimdb-tokio-adapter = { version = "0.8.0", path = "../../aimdb-tokio-adapter" }
 aimdb-uds-connector = { version = "0.2.0", path = "../../aimdb-uds-connector" }
+# tests/query_record.rs: a mock persistence backend behind `record.query`.
+aimdb-persistence = { version = "0.3.0", path = "../../aimdb-persistence" }
 # tests/serial_session.rs: a board (`SerialServer`) behind a pty.
 aimdb-serial-connector = { version = "0.2.0", path = "../../aimdb-serial-connector", features = [
     "std",

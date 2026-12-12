@@ -12,7 +12,7 @@ Model Context Protocol (MCP) server for AimDB - enables LLM-powered introspectio
 - **LLM-Powered**: Natural language queries to AimDB instances
 - **Auto-Discovery**: Automatically finds running AimDB servers
 - **Record Contracts**: Reports each record's declared schema name and version
-- **Rich Toolset**: 13 tools covering introspection, record ops, the dependency graph, and metrics/profiling
+- **Rich Toolset**: 14 tools covering introspection, record ops and history, the dependency graph, and metrics/profiling
 - **VS Code Integration**: Works seamlessly with GitHub Copilot
 
 ## Architecture
@@ -213,9 +213,9 @@ This creates an instance at `/tmp/aimdb-demo.sock` with sample records.
 
 ## Available Tools
 
-13 tools in total. The three tools that change a running instance
+14 tools in total. The three tools that change a running instance
 (`set_record`, `reset_stage_profiling`, `reset_buffer_metrics`) are offered only
-with `--allow-writes`, so 10 tools are advertised by default. In `--public` mode only
+with `--allow-writes`, so 11 tools are advertised by default. In `--public` mode only
 `discover_instances`, `list_records`, and `get_record` are advertised (see
 [Tool Modes](#tool-modes)).
 
@@ -304,7 +304,39 @@ To wait for the *next* update after a prompt ("press B1, then check it
 fired"), use the CLI's `aimdb watch --new --timeout`; see
 [Waiting for an event](../aimdb-cli/README.md#waiting-for-an-event-agents-scripts).
 
-### 7. graph_nodes
+### 7. query_record
+
+Stored history of a record or pattern (`record.query`), oldest row first.
+Needs persistence on the instance (`with_persistence`, and `.persist()` on the
+record); without it the tool reports "history is not enabled on this instance
+(no `with_persistence`)".
+
+Arguments: `record_name` (a name, or a pattern like `temp.*`), and optional
+`since` / `until` (a duration back from now such as `24h`, or RFC 3339) and
+`limit`.
+
+```
+Query: "What did the Vienna temperature do over the last 24 hours?"
+
+Call:   query_record { "record_name": "temp.vienna", "since": "24h" }
+Result: { "record_name": "temp.vienna", "count": 50,
+          "rows": [{ "topic": "temp.vienna", "time": "2026-12-12T07:00:00.250Z",
+                     "ts_ms": 1797058800250, "value": { "c": 18.5 } }, ...] }
+```
+
+`time` and `ts_ms` are wall-clock storage times, unlike the instance-relative
+`ts` of `get_record` and `drain_record`.
+
+**`limit` keeps the newest rows** of the range per matching record, not rows
+spread across it; the default is 50. The default is sized so that one record
+with small values fits in a serial frame (8 KiB), the smallest of any
+transport. A larger limit, or a pattern that matches several records, makes a
+larger reply; whether it fits is up to the caller. Frame limits: UDS none, TCP
+64 KiB, serial 8 KiB. For a coarser history over a long range, persist a
+downsampled record; see
+[Downsampling](../../aimdb-persistence/README.md#downsampling).
+
+### 8. graph_nodes
 
 List all nodes in the dependency graph:
 
@@ -314,7 +346,7 @@ Query: "Show me the record graph nodes"
 Result: Per-record origin (source/link/transform/passive), schema name and version, buffer config, tap count, and outbound link addresses
 ```
 
-### 8. graph_edges
+### 9. graph_edges
 
 List the directed edges (data flow) between records:
 
@@ -324,7 +356,7 @@ Query: "How does data flow between records?"
 Result: Directed edges from sources through transforms to consumers
 ```
 
-### 9. graph_topo_order
+### 10. graph_topo_order
 
 Show the topological (spawn/initialization) order of records:
 
@@ -334,7 +366,7 @@ Query: "What order are records initialized in?"
 Result: Record keys ordered so dependencies precede their dependents
 ```
 
-### 10. get_stage_profiling
+### 11. get_stage_profiling
 
 Show automatic per-stage timing — how long each `.source()` / `.tap()` / `.link()`
 callback takes (wall-clock, including `.await` / I/O / sleeps) — for records
@@ -351,7 +383,7 @@ Result: Per-stage call_count / avg / min / max (ns) plus a "bottleneck" pointing
 Stage names come from `.with_name("...")` on the registrar; unnamed stages show as
 `source[0]`, `tap[0]`, etc.
 
-### 11. reset_stage_profiling
+### 12. reset_stage_profiling
 
 Reset stage profiling counters for every record on the target instance (requires
 `--allow-writes`, write permission on the instance and the `profiling` feature).
@@ -363,7 +395,7 @@ Query: "Reset the stage profiling counters."
 Result: { "reset": true }
 ```
 
-### 12. get_buffer_metrics
+### 13. get_buffer_metrics
 
 Return live buffer introspection counters
 (`produced_count` / `consumed_count` / `dropped_count` / `occupancy`) for records
@@ -376,7 +408,7 @@ Query: "What's the producer/consumer lag on my Temperature buffer?"
 Result: Per-record produced/consumed/dropped counts and current (used, capacity).
 ```
 
-### 13. reset_buffer_metrics
+### 14. reset_buffer_metrics
 
 Reset buffer introspection counters for every record on the target instance
 (requires `--allow-writes`, write permission on the instance and the `metrics`
@@ -437,7 +469,7 @@ The server provides one helper prompt (not available in `--public` mode):
 - **Format**: NDJSON (newline-delimited JSON)
 
 ### Capabilities
-- **Tools**: ✓ (13 tools; 10 advertised by default, all 13 with `--allow-writes`, 3 in `--public` mode)
+- **Tools**: ✓ (14 tools; 11 advertised by default, all 14 with `--allow-writes`, 3 in `--public` mode)
 - **Resources**: ✓ (instances and their records)
 - **Prompts**: ✓ (1 prompt)
 - **Sampling**: ✗ (not supported)

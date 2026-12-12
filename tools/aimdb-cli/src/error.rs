@@ -59,6 +59,11 @@ pub enum CliError {
     #[error("Invalid JSON value: {input}\n  Error: {error}\n  Hint: Use single quotes around JSON: 'aimdb record set Config '{{\"key\":\"value\"}}'")]
     InvalidJson { input: String, error: String },
 
+    /// A command-line argument that clap accepts but the command cannot use,
+    /// e.g. an unreadable `--since`
+    #[error("Invalid argument: {0}")]
+    InvalidArgument(String),
+
     /// Server returned an error response
     #[error("Server error: {code}\n  Message: {message}{}", .details.as_ref().map(|d| format!("\n  Details: {d}")).unwrap_or_default())]
     ServerError {
@@ -155,7 +160,9 @@ impl CliError {
             // A reply or file that does not parse.
             | Self::Json(_) => EXIT_ENVIRONMENT,
             // `InvalidJson` is JSON given on the command line.
-            Self::UnsupportedEndpoint { .. } | Self::InvalidJson { .. } => EXIT_USAGE,
+            Self::UnsupportedEndpoint { .. }
+            | Self::InvalidJson { .. }
+            | Self::InvalidArgument(_) => EXIT_USAGE,
             Self::RecordNotFound { .. }
             | Self::WriteProtected { .. }
             | Self::ServerError { .. }
@@ -247,6 +254,7 @@ mod tests {
                 reason: "unknown scheme".into(),
             },
             CliError::invalid_json("{", "eof"),
+            CliError::InvalidArgument("invalid time `x`".into()),
         ];
         let rejected = [
             CliError::record_not_found("r"),

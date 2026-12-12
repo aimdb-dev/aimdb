@@ -75,4 +75,4 @@ pub use buffer_metrics::{get_buffer_metrics, reset_buffer_metrics};
 pub use graph::{graph_edges, graph_nodes, graph_topo_order};
 pub use instance::{discover_instances, get_instance_info};
 pub use profiling::{get_stage_profiling, reset_stage_profiling};
-pub use record::{drain_record, get_record, list_records, set_record};
+pub use record::{drain_record, get_record, list_records, query_record, set_record};
