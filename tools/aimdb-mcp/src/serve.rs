@@ -18,7 +18,7 @@ use tracing::{debug, info};
 /// The flags of `aimdb mcp` and `aimdb-mcp`.
 #[derive(Debug, Clone, Default, clap::Args)]
 pub struct McpArgs {
-    /// Public mode: expose only read-only tools (discover_instances, list_records, get_record).
+    /// Public mode: read-only discovery, reads and bounded watches on the configured hub.
     /// Intended for untrusted / internet-facing endpoints.
     #[arg(long)]
     pub public: bool,

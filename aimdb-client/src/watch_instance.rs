@@ -22,6 +22,16 @@ pub enum Event {
     Reachable {
         endpoint: String,
     },
+    SourceVersionChanged {
+        endpoint: String,
+        record_key: String,
+        link: String,
+        previous_version: u32,
+        current_version: u32,
+        outcome: String,
+        reason: Option<String>,
+        at_ns: u64,
+    },
     SchemaChanged {
         endpoint: String,
         record_key: String,
@@ -35,10 +45,43 @@ pub enum Event {
 #[derive(Default)]
 struct InstanceState {
     failures: u8,
+    sources: BTreeMap<(String, String), (u64, u32)>,
     last: Option<SchemaSnapshot>,
 }
 
 impl InstanceState {
+    fn observe_source(
+        &mut self,
+        endpoint: &str,
+        record: &str,
+        link: &str,
+        admission: &crate::LastAdmission,
+        events: &mut Vec<Event>,
+    ) {
+        let Some(current_version) = admission.source_version else {
+            return;
+        };
+        let key = (record.to_owned(), link.to_owned());
+        let Some((stamp, previous_version)) =
+            self.sources.insert(key, (admission.at_ns, current_version))
+        else {
+            return;
+        };
+        // A clock reset starts a new baseline. Equal stamps cannot prove freshness.
+        if admission.at_ns > stamp && current_version != previous_version {
+            events.push(Event::SourceVersionChanged {
+                endpoint: endpoint.into(),
+                record_key: record.into(),
+                link: link.into(),
+                previous_version,
+                current_version,
+                outcome: admission.outcome.clone(),
+                reason: admission.reason.clone(),
+                at_ns: admission.at_ns,
+            });
+        }
+    }
+
     fn observe(&mut self, endpoint: &str, sample: Option<SchemaSnapshot>, events: &mut Vec<Event>) {
         let Some(now) = sample else {
             if self.failures == 1 {
@@ -96,6 +139,7 @@ pub struct InstanceWatch {
     // Parsed and normalized, so that spellings of one endpoint compare equal.
     targets: Vec<crate::endpoint::ParsedEndpoint>,
     initialized: bool,
+    source_versions: bool,
 }
 
 impl InstanceWatch {
@@ -129,13 +173,21 @@ impl InstanceWatch {
             states,
             targets,
             initialized: false,
+            source_versions: false,
         })
     }
 
-    /// Whether both watch the same endpoints, however each one is spelled
+    /// Also watch fresh inbound decisions, independently of declared schemas.
+    pub fn with_source_versions(mut self, enabled: bool) -> Self {
+        self.source_versions = enabled;
+        self
+    }
+
+    /// Whether both watch the same signals and endpoints, however each one is spelled
     /// (`/tmp/a.sock` and `unix:///tmp/a.sock`, a saved `@name`, a default baud).
     pub fn same_targets(&self, other: &Self) -> bool {
-        self.targets.len() == other.targets.len()
+        self.source_versions == other.source_versions
+            && self.targets.len() == other.targets.len()
             && self.targets.iter().all(|t| other.targets.contains(t))
     }
 
@@ -168,22 +220,33 @@ impl InstanceWatch {
         loop {
             let round = join_all(self.states.keys().map(|key| {
                 let request = read(key.clone());
-                async move {
-                    let records = timeout(Duration::from_millis(1500), request).await.ok()??;
-                    Some(
-                        records
-                            .into_iter()
-                            .filter_map(|r| {
-                                Some((r.record_key, (r.schema_type?, r.schema_version?)))
-                            })
-                            .collect(),
-                    )
-                }
+                async move { timeout(Duration::from_millis(1500), request).await.ok()? }
             }))
             .await;
             let mut events = Vec::new();
             for ((endpoint, state), sample) in self.states.iter_mut().zip(round) {
-                state.observe(endpoint, sample, &mut events);
+                let schemas = sample.map(|records| {
+                    if self.source_versions {
+                        for record in &records {
+                            for route in &record.inbound_routes {
+                                if let Some(admission) = &route.stats.last_admission {
+                                    state.observe_source(
+                                        endpoint,
+                                        &record.record_key,
+                                        &route.link,
+                                        admission,
+                                        &mut events,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    records
+                        .into_iter()
+                        .filter_map(|r| Some((r.record_key, (r.schema_type?, r.schema_version?))))
+                        .collect()
+                });
+                state.observe(endpoint, schemas, &mut events);
             }
             if !self.initialized || !events.is_empty() {
                 self.initialized = true;
@@ -309,4 +372,33 @@ mod tests {
         let c = InstanceWatch::new(&["/tmp/a.sock".into()]).unwrap();
         assert!(!a.same_targets(&c));
     }
+}
+
+#[test]
+fn fresh_versions_are_per_link_and_include_rejections() {
+    let mut state = InstanceState::default();
+    let mut events = Vec::new();
+    for (link, at_ns, source_version) in [
+        ("a", 1, 1),
+        ("b", 2, 2),
+        ("a", 3, 1),
+        ("a", 4, 3),
+        ("a", 4, 3),
+    ] {
+        let decision = crate::LastAdmission {
+            source_version: Some(source_version),
+            at_ns,
+            outcome: if source_version == 3 {
+                "rejected"
+            } else {
+                "accepted"
+            }
+            .into(),
+            reason: (source_version == 3).then(|| "too_new".into()),
+        };
+        state.observe_source("hub", "power", link, &decision, &mut events);
+    }
+    assert!(
+        matches!(&events[..], [Event::SourceVersionChanged { previous_version:1,current_version:3, reason:Some(reason),.. }] if reason=="too_new")
+    );
 }
