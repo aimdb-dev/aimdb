@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Retention cleanup keeps each record's newest row (#588).** `cleanup`
+  used to delete every row older than the cutoff, so a record that had not
+  changed for longer than the retention lost its only value. It now deletes
+  only rows that have a newer row for the same record.
+
 ### Security
 
 - **Upgrade `rusqlite` 0.32 → 0.41 (bundled SQLite 3.54.1)** to fix

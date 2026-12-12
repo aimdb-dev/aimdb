@@ -74,7 +74,9 @@ pub trait PersistenceBackend: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
-    /// Delete all rows older than `older_than` (Unix ms).
+    /// Delete rows older than `older_than` (Unix ms), except each record's
+    /// newest row: a record that has not changed for longer than the
+    /// retention window keeps its latest value. Returns the rows deleted.
     ///
     /// Called automatically by the retention cleanup task registered during
     /// `with_persistence()`. Can also be called explicitly.

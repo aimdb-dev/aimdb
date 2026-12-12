@@ -120,7 +120,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
   delegates I/O to the backend trait, which is responsible for its own async
   strategy.
 - **Retention via `on_start()` hook** — a cleanup task is registered during
-  `with_persistence()` and runs once at startup, then every 24 hours.
+  `with_persistence()` and runs once at startup, then every 24 hours. It
+  deletes rows older than the retention but keeps each record's newest row,
+  so a value that has not changed in a long time is still there.
 
 ## API Reference
 

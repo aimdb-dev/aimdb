@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`PersistenceBackend::cleanup` keeps each record's newest row (#588).**
+  The trait docs now state this; the SQLite backend implements it. Custom
+  backends should do the same, so retention never removes a record's latest
+  value.
+
 ### Changed (breaking)
 
 - **`.persist()` takes no name (#426).** History is stored under the record
