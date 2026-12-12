@@ -201,6 +201,49 @@ Arguments:
 Options:
 - `-f, --format <FORMAT>`: Output format (default: json)
 
+#### `record history`
+Show the stored history of a record, oldest row first. Needs persistence on
+the instance (`with_persistence`, and `.persist()` on the record); without it
+the command reports "history is not enabled on this instance (no
+`with_persistence`)".
+
+```bash
+aimdb record history <RECORD> [--since <TIME>] [--until <TIME>] [--limit <N>] [-f <FORMAT>]
+```
+
+Arguments:
+- `<RECORD>`: Record name, or a pattern: `temp.*` (`*` is one dot-separated
+  segment, `#` any number)
+
+Options:
+- `--since <TIME>`: Start of the range, inclusive. A duration back from now
+  (`90s`, `15m`, `24h`, `7d`) or an RFC 3339 timestamp
+  (`2026-12-12T08:00:00Z`). Default: all stored history
+- `--until <TIME>`: End of the range, inclusive, in the same forms. Default: now
+- `-l, --limit <N>`: Rows per matching record (default: 50). The limit keeps
+  the **newest** rows of the range, not rows spread across it; to see older
+  rows, move `--until` back
+- `-f, --format <FORMAT>`: `table` (default): the time in UTC, the record, and
+  the value as one line of raw JSON. `json` / `json-compact`: the full rows,
+  `{"topic", "payload", "ts"}` with `ts` in Unix milliseconds
+
+```bash
+aimdb record history temp.vienna --since 24h
+aimdb record history 'temp.*' --since 2026-12-12T00:00:00Z --until 1h --limit 10
+```
+
+**Reply size.** The default of 50 rows is sized so that one record with small
+values (about 150 bytes per row) fits in a serial frame, the smallest frame of
+any transport. A larger `--limit`, or a pattern that matches several records
+(the limit applies to each), makes a larger reply; whether it fits is up to
+you. Frame limits: UDS none, TCP 64 KiB, serial 8 KiB. A reply over the limit
+is not delivered: over TCP the command fails with `internal`, over serial it
+times out after `--request-timeout`. Both errors name the frame limit as the
+likely cause.
+
+For a coarser history over a long range, persist a downsampled record; see
+[Downsampling](../../aimdb-persistence/README.md#downsampling).
+
 #### `record set`
 Set the value of a writable record.
 

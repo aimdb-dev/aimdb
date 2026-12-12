@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`history` (#580):** `AimxConnection::history(&HistoryQuery)` returns typed `QueryRecord` rows from `record.query`; a server without `with_persistence` fails with `not_found` and the message `history::NOT_ENABLED`; an `internal` error carries `history::TOO_LARGE_HINT`. A limit above `i64::MAX` is sent as `i64::MAX`. `HistoryQuery::from_args` parses `24h`-style durations and RFC 3339 (`history::parse_time`) and applies `history::DEFAULT_LIMIT` (50). `QueryRecord` is re-exported. New dependency: `chrono` (no default features).
 - `LastRejection` re-exported (feature `observability`): the type of `InboundRouteStats::last_rejection` (#584).
 - **Serial ports and saved targets (#583).** `serial` (feature `transport-serial`): `list_ports`, `probe`, `open_failure`. A failed `serial://` connect now reports why the port would not open, or that it opened and nothing answered. `targets`: endpoints saved by name in `targets.json`, resolved from `@NAME` with `targets::resolve`. `aimdb-uds-connector` is a Unix-only dependency, so the crate builds on Windows; `unix://` is refused there.
 - **Requests time out (#474).** Every typed call that awaits a reply

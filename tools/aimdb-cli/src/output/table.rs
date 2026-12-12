@@ -458,6 +458,37 @@ pub fn format_graph_edges_table(edges: &[serde_json::Value]) -> String {
     builder.build().with(Style::modern()).to_string()
 }
 
+/// `record history` as a table: the storage time in UTC, the record, and the
+/// value as one line of raw JSON. Rows stay in the server's order (oldest
+/// first).
+pub fn format_history_table(pattern: &str, rows: &[aimdb_client::QueryRecord]) -> String {
+    if rows.is_empty() {
+        return format!("No stored history for '{pattern}' in this range");
+    }
+
+    let mut builder = Builder::default();
+    builder.push_record(vec!["Time (UTC)", "Record", "Value"]);
+    for row in rows {
+        builder.push_record(vec![
+            utc_millis(row.ts),
+            row.topic.clone(),
+            serde_json::to_string(&row.payload).unwrap_or_default(),
+        ]);
+    }
+
+    // No rule between rows: a history runs to 50 rows and more.
+    builder.build().with(Style::sharp()).to_string()
+}
+
+/// Unix milliseconds as `2026-12-12 07:00:00.250`, in UTC.
+fn utc_millis(ts_ms: u64) -> String {
+    i64::try_from(ts_ms)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|t| t.format("%Y-%m-%d %H:%M:%S%.3f").to_string())
+        .unwrap_or_else(|| ts_ms.to_string())
+}
+
 /// Format topological order as a table
 pub fn format_topo_order_table(order: &[String]) -> String {
     if order.is_empty() {
@@ -480,6 +511,45 @@ pub fn format_topo_order_table(order: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_table_shows_utc_time_record_and_raw_value() {
+        let rows = vec![
+            aimdb_client::QueryRecord {
+                topic: "temp.berlin".into(),
+                payload: serde_json::json!({"c": 18.0}),
+                ts: 1_797_058_800_250,
+            },
+            aimdb_client::QueryRecord {
+                topic: "temp.vienna".into(),
+                payload: serde_json::json!({"c": 21.5}),
+                ts: 1_797_058_860_000,
+            },
+        ];
+        let table = format_history_table("temp.*", &rows);
+        let lines: Vec<&str> = table.lines().collect();
+        assert!(lines[1].contains("Time (UTC)"), "{table}");
+        let berlin = lines
+            .iter()
+            .position(|l| l.contains("temp.berlin"))
+            .unwrap();
+        let vienna = lines
+            .iter()
+            .position(|l| l.contains("temp.vienna"))
+            .unwrap();
+        assert!(berlin < vienna, "oldest first:\n{table}");
+        assert!(lines[berlin].contains("2026-12-12 07:00:00.250"), "{table}");
+        assert!(lines[berlin].contains(r#"{"c":18.0}"#), "{table}");
+        assert!(lines[vienna].contains("2026-12-12 07:01:00.000"), "{table}");
+    }
+
+    #[test]
+    fn empty_history_says_so() {
+        assert_eq!(
+            format_history_table("temp.berlin", &[]),
+            "No stored history for 'temp.berlin' in this range"
+        );
+    }
 
     fn instance(protocol: &str, name: Option<&str>) -> InstanceInfo {
         InstanceInfo {

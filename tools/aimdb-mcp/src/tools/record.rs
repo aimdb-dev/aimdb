@@ -1,4 +1,5 @@
-//! Record-related tools (list_records, get_record, set_record)
+//! Record-related tools (list_records, get_record, set_record, drain_record,
+//! query_record)
 
 use crate::error::{McpError, McpResult};
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,22 @@ struct DrainRecordParams {
     /// Maximum number of values to drain (optional)
     #[serde(skip_serializing_if = "Option::is_none")]
     limit: Option<u32>,
+}
+
+/// Parameters for query_record tool
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueryRecordParams {
+    /// Endpoint of the AimDB instance: a `scheme://` URL or bare path (falls back to AIMDB_CONNECT env).
+    endpoint: Option<String>,
+    /// Record name or pattern (`temp.*`, `#`)
+    record_name: String,
+    /// Start of the range: a duration back from now (`24h`) or RFC 3339
+    since: Option<String>,
+    /// End of the range: a duration back from now (`15m`) or RFC 3339
+    until: Option<String>,
+    /// Newest rows to keep per matching record (default 50)
+    limit: Option<usize>,
 }
 
 /// Record information (MCP format)
@@ -274,6 +291,87 @@ pub async fn drain_record(args: Option<Value>) -> McpResult<Value> {
     }))
 }
 
+/// Stored history of a record or pattern (`record.query`).
+///
+/// Needs `with_persistence()` on the instance; without it the tool answers
+/// with [`aimdb_client::history::NOT_ENABLED`].
+///
+/// # Parameters
+/// - `endpoint` (optional): endpoint URL or bare path; falls back to `--connect` / `AIMDB_CONNECT`
+/// - `record_name` (required): record name or pattern
+/// - `since` / `until` (optional): `24h`-style duration back from now, or RFC 3339
+/// - `limit` (optional): newest rows per matching record, default 50
+///
+/// # Returns
+/// - `{record_name, rows: [{topic, time, ts_ms, value}], count}`, oldest first
+pub async fn query_record(args: Option<Value>) -> McpResult<Value> {
+    debug!("🕰️  query_record called with args: {:?}", args.as_ref());
+
+    let params: QueryRecordParams = serde_json::from_value(args.unwrap_or(Value::Null))
+        .map_err(|e| McpError::InvalidParams(format!("Invalid parameters: {}", e)))?;
+    let query = history_query(&params, aimdb_client::history::now_ms())?;
+
+    let endpoint = super::resolve_endpoint(params.endpoint)?;
+    debug!(
+        "🔌 Connecting to {} to query history of '{}'",
+        endpoint, params.record_name
+    );
+
+    // `record.query` touches no drain cursor, so the shared session is safe.
+    let client = super::shared_client(&endpoint).await?;
+    let client = client.lock().await;
+    let rows = client.history(&query).await.map_err(McpError::Client)?;
+
+    debug!(
+        "✅ {} history row(s) for '{}'",
+        rows.len(),
+        params.record_name
+    );
+    Ok(history_json(&params.record_name, &rows))
+}
+
+/// The client query for the tool's arguments; relative times count back from
+/// `now_ms`.
+fn history_query(params: &QueryRecordParams, now_ms: u64) -> McpResult<aimdb_client::HistoryQuery> {
+    if params.limit == Some(0) {
+        return Err(McpError::InvalidParams("limit must be at least 1".into()));
+    }
+    aimdb_client::HistoryQuery::from_args(
+        params.record_name.as_str(),
+        params.since.as_deref(),
+        params.until.as_deref(),
+        params.limit,
+        now_ms,
+    )
+    .map_err(McpError::InvalidParams)
+}
+
+/// The tool's reply: each row with its storage time as RFC 3339 (UTC) and as
+/// Unix milliseconds.
+fn history_json(record_name: &str, rows: &[aimdb_client::QueryRecord]) -> Value {
+    let rows: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "topic": row.topic,
+                "time": rfc3339_utc(row.ts),
+                "ts_ms": row.ts,
+                "value": row.payload,
+            })
+        })
+        .collect();
+    json!({ "record_name": record_name, "count": rows.len(), "rows": rows })
+}
+
+/// Unix milliseconds as RFC 3339 in UTC, to the millisecond.
+fn rfc3339_utc(ts_ms: u64) -> String {
+    i64::try_from(ts_ms)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        .unwrap_or_else(|| ts_ms.to_string())
+}
+
 /// A value with its write stamp, as AimX 4.0 carries it: `{"value", "ts"}`,
 /// `ts` in nanoseconds since the server instance started.
 fn stamped_json(sample: &aimdb_client::Stamped<Value>) -> Value {
@@ -296,6 +394,82 @@ mod tests {
         assert_eq!(
             stamped_json(&sample),
             json!({"value": {"c": 21.5}, "ts": 81})
+        );
+    }
+
+    const NOW: u64 = 1_797_058_800_000; // 2026-12-12T07:00:00Z
+
+    fn query_params(args: Value) -> QueryRecordParams {
+        serde_json::from_value(args).unwrap()
+    }
+
+    /// Without `since` / `until` / `limit`: no range, the default limit.
+    #[test]
+    fn query_record_sends_the_default_limit() {
+        let q = history_query(&query_params(json!({"record_name": "temp.*"})), NOW).unwrap();
+        assert_eq!(
+            q.params(),
+            json!({"name": "temp.*", "limit": aimdb_client::history::DEFAULT_LIMIT})
+        );
+    }
+
+    /// `since` / `until` take the CLI's forms; `limit` passes through.
+    #[test]
+    fn query_record_maps_time_and_limit() {
+        let args = json!({
+            "record_name": "temp.berlin",
+            "since": "24h",
+            "until": "2026-12-12T06:00:00Z",
+            "limit": 200
+        });
+        let q = history_query(&query_params(args), NOW).unwrap();
+        assert_eq!(
+            q.params(),
+            json!({
+                "name": "temp.berlin",
+                "limit": 200,
+                "start": NOW - 86_400_000,
+                "end": NOW - 3_600_000
+            })
+        );
+    }
+
+    #[test]
+    fn query_record_refuses_bad_arguments() {
+        for args in [
+            json!({"record_name": "r", "since": "yesterday"}),
+            json!({"record_name": "r", "since": "1h", "until": "2h"}),
+            json!({"record_name": "r", "limit": 0}),
+        ] {
+            let err = history_query(&query_params(args.clone()), NOW).unwrap_err();
+            assert!(matches!(err, McpError::InvalidParams(_)), "{args}: {err:?}");
+        }
+        // A missing record name or an unknown argument fails at parse time.
+        for args in [json!({}), json!({"record_name": "r", "from": "1h"})] {
+            assert!(serde_json::from_value::<QueryRecordParams>(args).is_err());
+        }
+    }
+
+    /// Rows carry the storage time readable and as Unix milliseconds.
+    #[test]
+    fn query_record_reply_shape() {
+        let rows = vec![aimdb_client::QueryRecord {
+            topic: "temp.berlin".into(),
+            payload: json!({"c": 21.5}),
+            ts: NOW + 250,
+        }];
+        assert_eq!(
+            history_json("temp.*", &rows),
+            json!({
+                "record_name": "temp.*",
+                "count": 1,
+                "rows": [{
+                    "topic": "temp.berlin",
+                    "time": "2026-12-12T07:00:00.250Z",
+                    "ts_ms": NOW + 250,
+                    "value": {"c": 21.5}
+                }]
+            })
         );
     }
 

@@ -1,8 +1,9 @@
 //! Record Management Commands
 
 use crate::commands::Target;
-use crate::error::CliResult;
+use crate::error::{CliError, CliResult};
 use crate::output::{json, table, OutputFormat};
+use aimdb_client::HistoryQuery;
 use clap::Args;
 
 /// Record management commands
@@ -33,6 +34,36 @@ pub enum RecordSubcommand {
         #[arg(short, long, value_enum, default_value = "json")]
         format: OutputFormat,
     },
+    /// Show the stored history of a record (needs `with_persistence` on the instance)
+    ///
+    /// Rows come oldest first. `--limit` keeps the newest rows of the range per
+    /// matching record, not rows spread across it.
+    History {
+        /// Record name, or a pattern (`temp.*`; `*` is one segment, `#` any number)
+        record: String,
+
+        /// Start of the range: a duration back from now (`90s`, `15m`, `24h`, `7d`)
+        /// or an RFC 3339 timestamp (`2026-12-12T08:00:00Z`)
+        #[arg(long)]
+        since: Option<String>,
+
+        /// End of the range, in the same forms as `--since` [default: now]
+        #[arg(long)]
+        until: Option<String>,
+
+        /// Newest rows to show per matching record [default: 50]
+        ///
+        /// The default fits one record with small values in a serial frame
+        /// (8 KiB). A larger limit, or a pattern that matches several records,
+        /// makes a larger reply; a reply over the transport's frame limit fails
+        /// (UDS none, TCP 64 KiB, serial 8 KiB).
+        #[arg(short, long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+
+        /// Output format
+        #[arg(short, long, value_enum, default_value = "table")]
+        format: OutputFormat,
+    },
     /// Set value of a writable record
     Set {
         /// Record name
@@ -54,6 +85,23 @@ impl RecordCommand {
                 list_records(target, format, writable).await
             }
             RecordSubcommand::Get { record, format } => get_record(&record, target, format).await,
+            RecordSubcommand::History {
+                record,
+                since,
+                until,
+                limit,
+                format,
+            } => {
+                let query = HistoryQuery::from_args(
+                    record,
+                    since.as_deref(),
+                    until.as_deref(),
+                    limit.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
+                    aimdb_client::history::now_ms(),
+                )
+                .map_err(CliError::InvalidArgument)?;
+                record_history(&query, target, format).await
+            }
             RecordSubcommand::Set {
                 name,
                 value,
@@ -106,6 +154,28 @@ async fn get_record(name: &str, target: Target<'_>, format: OutputFormat) -> Cli
         OutputFormat::JsonCompact => serde_json::to_string(&crate::output::stamped_json(&sample))?,
         #[cfg(feature = "yaml")]
         OutputFormat::Yaml => serde_yaml::to_string(&crate::output::stamped_json(&sample))
+            .map_err(|e| anyhow::anyhow!("YAML serialization error: {}", e))?,
+    };
+
+    println!("{}", output);
+    Ok(())
+}
+
+async fn record_history(
+    query: &HistoryQuery,
+    target: Target<'_>,
+    format: OutputFormat,
+) -> CliResult<()> {
+    let client = target.connect().await?;
+
+    let rows = client.history(query).await?;
+
+    let output = match format {
+        OutputFormat::Table => table::format_history_table(&query.pattern, &rows),
+        OutputFormat::Json => serde_json::to_string_pretty(&rows)?,
+        OutputFormat::JsonCompact => serde_json::to_string(&rows)?,
+        #[cfg(feature = "yaml")]
+        OutputFormat::Yaml => serde_yaml::to_string(&rows)
             .map_err(|e| anyhow::anyhow!("YAML serialization error: {}", e))?,
     };
 
