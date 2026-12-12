@@ -424,7 +424,7 @@ impl Drop for DrainOnExit<'_> {
 /// How an inbound update competes for room in its subscription's sink.
 ///
 /// Every update stops one slot short of a full sink: that last slot belongs to
-/// the terminal error [`end_sub`] may still have to deliver, so a slow
+/// the terminal error [`send_terminal`] may still have to deliver, so a slow
 /// subscriber sees *why* its stream ended rather than a disconnect-shaped EOF.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Delivery {
@@ -510,10 +510,15 @@ fn deliver(
     }
 }
 
-/// End a subscription with a terminal `err` and drop its sink.
-///
 /// The error lands in the slot [`deliver`] never fills, so it reaches the
 /// subscriber even behind a full queue of buffered updates.
+fn send_terminal(tx: Sender<Result<SubUpdate, RpcError>>, err: RpcError) {
+    // The subscriber may have dropped the stream concurrently.
+    let result = tx.try_send(Err(err));
+    debug_assert!(!matches!(result, Err(async_channel::TrySendError::Full(_))));
+}
+
+/// End a subscription with a terminal error and drop its sink.
 fn end_sub(
     subs: &mut HashMap<String, Sender<Result<SubUpdate, RpcError>>>,
     last_seq: &mut HashMap<String, u64>,
@@ -521,7 +526,7 @@ fn end_sub(
     err: RpcError,
 ) {
     if let Some(tx) = subs.remove(sub) {
-        let _ = tx.try_send(Err(err));
+        send_terminal(tx, err);
         last_seq.remove(sub);
     }
 }
@@ -801,22 +806,15 @@ where
         };
 
         read_first = !matches!(step, ClientStep::Inbound(_));
-        // Frames and commands are link activity; only a genuinely idle link
-        // needs a Ping. A sweep is local bookkeeping with no wire traffic, so a
-        // busy-cancelling caller must not suppress the keepalive with it.
-        if !matches!(
-            step,
-            ClientStep::Keepalive | ClientStep::Prune | ClientStep::Retry
-        ) {
-            last_activity = ctx.time().now().as_nanos();
-        }
-
+        // Only received frames and successful sends reset the idle clock.
+        // Local cancellations and durable bookkeeping may produce no traffic.
         match step {
             ClientStep::Inbound(recv) => {
                 let frame = match recv {
                     Ok(Some(frame)) => frame,
                     Ok(None) | Err(_) => return Ended::Disconnected,
                 };
+                last_activity = ctx.time().now().as_nanos();
                 match codec.decode_outbound(&frame) {
                     // The reply to the handshake hello, which nobody awaits.
                     // Only a refusal is worth a word: the server keeps
@@ -921,6 +919,7 @@ where
                     {
                         return Ended::Disconnected;
                     }
+                    last_activity = ctx.time().now().as_nanos();
                 }
             }
 
@@ -931,12 +930,12 @@ where
                 if idle_ms >= interval_ms {
                     // Genuinely idle for a full window: ping and re-arm.
                     out.clear();
-                    if codec.encode_inbound(Inbound::Ping, &mut out).is_ok()
-                        && conn.send(&out).await.is_err()
-                    {
-                        return Ended::Disconnected;
+                    if codec.encode_inbound(Inbound::Ping, &mut out).is_ok() {
+                        if conn.send(&out).await.is_err() {
+                            return Ended::Disconnected;
+                        }
+                        last_activity = ctx.time().now().as_nanos();
                     }
-                    last_activity = ctx.time().now().as_nanos();
                     keepalive_timer = Some(
                         ctx.time()
                             .sleep(core::time::Duration::from_millis(interval_ms))
@@ -992,6 +991,7 @@ where
                     // is simply absent — removing it is a no-op.
                     ClientCmd::CancelCall { id } => {
                         pending.remove(&id);
+                        continue;
                     }
                     ClientCmd::Subscribe {
                         id, topic, events, ..
@@ -1017,6 +1017,7 @@ where
                         }
                     }
                 }
+                last_activity = ctx.time().now().as_nanos();
             }
         }
     }

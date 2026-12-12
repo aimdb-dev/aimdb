@@ -28,7 +28,7 @@ impl Entry {
             topic: &self.topic,
             error: Some(&error),
         });
-        let _ = self.sink.try_send(Err(error));
+        send_terminal(self.sink, error);
     }
 }
 

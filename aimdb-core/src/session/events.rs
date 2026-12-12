@@ -76,7 +76,7 @@ pub(crate) enum SessionEvent<'a> {
     },
     MirrorStopped {
         topic: &'a str,
-        /// The permanent error, or `None` when the engine stops.
+        /// The permanent error, or `None` when the stream ends normally.
         error: Option<&'a RpcError>,
     },
     HelloRefused,
@@ -195,7 +195,7 @@ pub(crate) fn report(event: SessionEvent<'_>) {
         ),
         SessionEvent::MirrorStopped { topic, error: None } => log_info!(
             target: target::CLIENT,
-            "inbound mirror '{}' stopped: client engine stopped",
+            "inbound mirror '{}' stream ended",
             topic
         ),
         SessionEvent::HelloRefused => log_error!(

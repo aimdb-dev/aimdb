@@ -728,6 +728,10 @@ impl EnvelopeCodec for WireCodec {
                 out.extend_from_slice(alloc::format!("U {sub}").as_bytes());
                 Ok(())
             }
+            Inbound::Ping => {
+                out.push(b'P');
+                Ok(())
+            }
             Inbound::Write { topic, .. } => {
                 out.extend_from_slice(alloc::format!("W {topic}").as_bytes());
                 Ok(())
@@ -842,9 +846,11 @@ impl Pipe {
 
 #[derive(Clone, Default)]
 struct SleepLog {
+    #[cfg(target_has_atomic = "64")]
+    clock: Arc<crate::executor::test_support::ManualClock>,
     waits: Arc<spin::Mutex<Vec<u64>>>,
     block_first: bool,
-    pause_redial: bool,
+    yield_on_sleep: bool,
 }
 
 impl crate::RuntimeOps for SleepLog {
@@ -856,7 +862,7 @@ impl crate::RuntimeOps for SleepLog {
         waits.push(d.as_millis() as u64);
         if self.block_first && waits.len() == 1 {
             Box::pin(pending())
-        } else if self.pause_redial {
+        } else if self.yield_on_sleep {
             Box::pin(tokio::task::yield_now())
         } else {
             Box::pin(core::future::ready(()))
@@ -864,6 +870,9 @@ impl crate::RuntimeOps for SleepLog {
     }
     fn log(&self, _level: crate::LogLevel, _msg: &str) {}
     fn new_clock(&self) -> Arc<dyn crate::InstanceClock> {
+        #[cfg(target_has_atomic = "64")]
+        return self.clock.clone();
+        #[cfg(not(target_has_atomic = "64"))]
         crate::executor::test_support::NoopRuntimeOps.new_clock()
     }
 }
@@ -914,7 +923,7 @@ async fn durable_refusals_back_off_on_the_same_connection() {
 #[tokio::test]
 async fn outage_writes_precede_replay_and_one_shots_end() {
     let (handle, mut engine, mut servers) = pipe_client(SleepLog {
-        pause_redial: true,
+        yield_on_sleep: true,
         ..Default::default()
     });
     let mut once = handle.subscribe("once").unwrap();
@@ -1093,7 +1102,7 @@ async fn engine_drop_ends_unprocessed_registrations() {
 #[tokio::test]
 async fn shutdown_drains_a_write_queued_during_redial() {
     let (handle, mut engine, mut servers) = pipe_client(SleepLog {
-        pause_redial: true,
+        yield_on_sleep: true,
         ..Default::default()
     });
     assert!(futures_util::poll!(&mut engine).is_pending());
@@ -1176,4 +1185,69 @@ async fn full_sink_reports_wire_recovery_and_preserves_the_local_gap() {
     assert!(futures_util::poll!(&mut engine).is_pending());
     assert_eq!(stream.next().await.unwrap().unwrap().skipped, 1);
     assert_eq!(resumed.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn durable_terminal_errors_survive_a_full_sink_across_reconnect() {
+    for expected in [RpcError::Denied, RpcError::Internal] {
+        let (handle, engine, mut servers) = pipe_client(SleepLog::default());
+        let mut engine = Box::pin(tokio::task::unconstrained(engine));
+        let mut stream = handle.subscribe_durable("tele").unwrap();
+        assert!(futures_util::poll!(&mut engine).is_pending());
+        let mut server = servers.try_recv().unwrap();
+        let id = server.subscribe_id("tele");
+        for seq in 1..=SUBSCRIBE_CHANNEL_CAP {
+            server.reply(alloc::format!("E {id} {seq} old"));
+        }
+        assert!(futures_util::poll!(&mut engine).is_pending());
+        drop(server);
+        if expected == RpcError::Internal {
+            handle.next_id.store(usize::MAX, Ordering::Relaxed);
+        }
+        assert!(futures_util::poll!(&mut engine).is_pending());
+        let mut server = servers.try_recv().unwrap();
+        if expected == RpcError::Denied {
+            let id = server.subscribe_id("tele");
+            server.reply(alloc::format!("error {id} denied"));
+            assert!(futures_util::poll!(&mut engine).is_pending());
+        }
+        for _ in 1..SUBSCRIBE_CHANNEL_CAP {
+            assert!(stream.next().await.unwrap().is_ok());
+        }
+        assert_eq!(stream.next().await.unwrap().unwrap_err(), expected);
+        assert!(stream.next().await.is_none());
+    }
+}
+
+#[cfg(target_has_atomic = "64")]
+#[tokio::test]
+async fn unsent_durable_work_does_not_postpone_keepalive() {
+    let (tx, mut servers) = unbounded_channel();
+    let runtime = SleepLog {
+        yield_on_sleep: true,
+        ..Default::default()
+    };
+    let clock = runtime.clock.clone();
+    let config = ClientConfig {
+        keepalive_interval: Some(100),
+        ..ClientConfig::default()
+    };
+    let (handle, mut engine) = run_client(
+        PipeDialer(tx),
+        WireCodec,
+        config,
+        crate::RuntimeContext::new(Arc::new(runtime)),
+    );
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    let mut server = servers.try_recv().unwrap();
+    clock.advance(core::time::Duration::from_millis(50));
+    // Exhausted ids force a durable step without any outbound frame.
+    handle.next_id.store(usize::MAX, Ordering::Relaxed);
+    let mut stream = handle.subscribe_durable("tele").unwrap();
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    assert!(matches!(stream.next().await, Some(Err(RpcError::Internal))));
+    assert!(server.rx.try_recv().is_err());
+    clock.advance(core::time::Duration::from_millis(50));
+    assert!(futures_util::poll!(&mut engine).is_pending());
+    assert_eq!(server.frame(), "P");
 }
