@@ -27,6 +27,7 @@ aimdb-tokio-adapter = { path = "../../aimdb-tokio-adapter", features = [
 aimdb-client = { path = "../../aimdb-client" }
 aimdb-data-contracts = { path = "../../aimdb-data-contracts", features = [
     "observable",
+    "migratable",
 ] }
 aimdb-uds-connector = { path = "../../aimdb-uds-connector" }
 aimdb-build-info = { path = "../../aimdb-build-info" }

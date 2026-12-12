@@ -6,6 +6,7 @@ use crate::connection::ConnectionPool;
 use once_cell::sync::OnceCell;
 
 pub mod buffer_metrics;
+pub mod fleet;
 pub mod graph;
 pub mod instance;
 pub mod profiling;

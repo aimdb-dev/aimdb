@@ -12,7 +12,7 @@ Model Context Protocol (MCP) server for AimDB - enables LLM-powered introspectio
 - **LLM-Powered**: Natural language queries to AimDB instances
 - **Auto-Discovery**: Automatically finds running AimDB servers
 - **Record Contracts**: Reports each record's declared schema name and version
-- **Rich Toolset**: 13 tools covering introspection, record ops, the dependency graph, and metrics/profiling
+- **Rich Toolset**: 14 tools covering introspection, record ops, the dependency graph, and metrics/profiling
 - **VS Code Integration**: Works seamlessly with GitHub Copilot
 
 ## Architecture
@@ -213,9 +213,9 @@ This creates an instance at `/tmp/aimdb-demo.sock` with sample records.
 
 ## Available Tools
 
-13 tools in total. The three tools that change a running instance
+14 tools in total. The three tools that change a running instance
 (`set_record`, `reset_stage_profiling`, `reset_buffer_metrics`) are offered only
-with `--allow-writes`, so 10 tools are advertised by default. In `--public` mode only
+with `--allow-writes`, so 11 tools are advertised by default. In `--public` mode only
 `discover_instances`, `list_records`, and `get_record` are advertised (see
 [Tool Modes](#tool-modes)).
 
@@ -388,6 +388,28 @@ Query: "Reset the buffer metrics counters."
 Result: { "reset": true }
 ```
 
+### 14. watch_fleet
+
+Pass a list of explicit targets to start a read-only watch.
+
+```json
+{"endpoints":["@alpha","@beta","@gamma","@hub"],"timeout_seconds":10}
+```
+
+The first call returns a baseline. Repeat with the same targets in the same MCP session to
+wait for a change. The server polls record metadata concurrently, resting one second between
+rounds. It returns on a change or timeout. No work runs between calls. Changing the resolved
+endpoint set replaces the single baseline. Use 1–16 distinct endpoints and a 2–30 second
+deadline. The tool is unavailable in public mode.
+
+Two consecutive failed reads (including 1.5 second timeouts) produce `unreachable`.
+A successful read restores `reachable`. A changed declared type or version on the same
+record key produces `schema_changed`, including after a reconnect. Missing metadata
+is unknown. An outage alone proves neither reboot nor firmware change. Keep stable endpoint
+identities and use `get_record` to verify fresh samples. Short outages may fall between polls.
+
+[Run the local Codex example](../../examples/remote-access-demo/FLEET.md)
+
 ## Record Contracts
 
 The MCP server does not infer schemas. To learn what a record holds, use the
@@ -437,7 +459,7 @@ The server provides one helper prompt (not available in `--public` mode):
 - **Format**: NDJSON (newline-delimited JSON)
 
 ### Capabilities
-- **Tools**: ✓ (13 tools; 10 advertised by default, all 13 with `--allow-writes`, 3 in `--public` mode)
+- **Tools**: ✓ (14 tools; 11 advertised by default, all 14 with `--allow-writes`, 3 in `--public` mode)
 - **Resources**: ✓ (instances and their records)
 - **Prompts**: ✓ (1 prompt)
 - **Sampling**: ✗ (not supported)

@@ -42,6 +42,7 @@ pub enum ServerState {
 
 /// MCP server
 pub struct McpServer {
+    fleet: Mutex<tools::fleet::Fleet>,
     state: Arc<Mutex<ServerState>>,
     connection_pool: ConnectionPool,
     /// When true, only PUBLIC_TOOLS are advertised and callable.
@@ -54,6 +55,7 @@ impl McpServer {
     /// Create a new MCP server
     pub fn new() -> Self {
         Self {
+            fleet: Mutex::default(),
             state: Arc::new(Mutex::new(ServerState::Uninitialized)),
             connection_pool: ConnectionPool::new(),
             public_mode: false,
@@ -178,6 +180,17 @@ impl McpServer {
         debug!("📋 Listing available tools");
 
         let mut tools = vec![
+            Tool {
+                name: "watch_fleet".into(),
+                description: "Read-only. First call returns a baseline. Repeat with the same endpoints to wait for reachability or declared record schema changes. Changing the endpoint set resets the baseline. Unreachable means two failed reads, not proof of a restart. No background notifications.".into(),
+                input_schema: json!({
+                    "type":"object","required":["endpoints"],"additionalProperties":false,
+                    "properties":{
+                        "endpoints":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":true,"items":{"type":"string","minLength":1}},
+                        "timeout_seconds":{"type":"integer","minimum":2,"maximum":30,"default":10}
+                    }
+                }),
+            },
             Tool {
                 name: "discover_instances".to_string(),
                 description: "Discover AimDB instances on this host. Connects to each Unix socket in /tmp/*.sock and /var/run/aimdb/*.sock, \
@@ -508,6 +521,7 @@ impl McpServer {
                 tools::discover_instances(None, false).await
             }
             "discover_instances" => tools::discover_instances(params.arguments, true).await,
+            "watch_fleet" => tools::fleet::watch(&self.fleet, params.arguments).await,
             "list_records" => tools::list_records(params.arguments).await,
             "get_record" => tools::get_record(params.arguments).await,
             "set_record" => tools::set_record(params.arguments).await,
