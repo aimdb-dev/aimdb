@@ -72,7 +72,7 @@ pub(crate) enum SessionEvent<'a> {
     },
     MirrorStopped {
         topic: &'a str,
-        /// The server's refusal; `None` when the client engine stopped.
+        /// The permanent error, or `None` if a new subscription could not be queued.
         error: Option<&'a RpcError>,
     },
     HelloRefused,
@@ -171,7 +171,7 @@ pub(crate) fn report(event: SessionEvent<'_>) {
         ),
         SessionEvent::MirrorInterrupted { topic } => log_warn!(
             target: target::CLIENT,
-            "inbound mirror '{}' interrupted: the connection dropped; subscribing again",
+            "inbound mirror '{}' interrupted: subscription ended",
             topic
         ),
         SessionEvent::MirrorResumed { topic } => {
@@ -182,13 +182,13 @@ pub(crate) fn report(event: SessionEvent<'_>) {
             error: Some(error),
         } => log_warn!(
             target: target::CLIENT,
-            "inbound mirror '{}' stopped: subscription refused: {:?}",
+            "inbound mirror '{}' stopped: subscription error: {:?}",
             topic,
             error
         ),
         SessionEvent::MirrorStopped { topic, error: None } => log_warn!(
             target: target::CLIENT,
-            "inbound mirror '{}' stopped: the client engine has stopped",
+            "inbound mirror '{}' stopped: could not queue a subscription",
             topic
         ),
         SessionEvent::HelloRefused => log_error!(

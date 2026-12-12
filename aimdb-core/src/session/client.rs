@@ -184,6 +184,7 @@ enum ClientCmd {
         id: u64,
         topic: String,
         events: Sender<Result<SubUpdate, RpcError>>,
+        report_eviction: bool,
     },
     Write {
         topic: String,
@@ -234,8 +235,9 @@ impl ClientHandle {
     /// without an admission lock. Dropping the evictee drops its reply sender,
     /// which is how the displaced caller learns. Fails once the engine has stopped.
     ///
-    /// A [`ClientCmd::CancelCall`] is the one command that must not be evicted
-    /// *silently*: its entry is already in the engine's table, and nothing else
+    /// An evicted mirror subscribe reports a retryable error to its pump.
+    /// An evicted [`ClientCmd::CancelCall`] needs a sweep: its entry is
+    /// already in the engine's table, and nothing else
     /// frees it before the connection ends. Eviction is FIFO-oldest and a
     /// cancellation is always younger than its own request, so an evicted one
     /// names an entry the engine already holds or never created — never one
@@ -245,6 +247,16 @@ impl ClientHandle {
         match self.cmd_tx.force_send(cmd) {
             Ok(Some(ClientCmd::CancelCall { .. })) => {
                 self.request_prune();
+                Ok(())
+            }
+            Ok(Some(ClientCmd::Subscribe {
+                events,
+                report_eviction: true,
+                ..
+            })) => {
+                // Still in the command queue, so this sink is empty. A plain EOF
+                // is reserved for a disconnect and should trigger an immediate retry.
+                let _ = events.try_send(Err(RpcError::Internal));
                 Ok(())
             }
             Ok(_) => Ok(()),
@@ -336,12 +348,21 @@ impl ClientHandle {
         &self,
         topic: impl Into<String>,
     ) -> Result<BoxStream<'static, Result<SubUpdate, RpcError>>, RpcError> {
+        self.subscribe_inner(topic.into(), false)
+    }
+
+    fn subscribe_inner(
+        &self,
+        topic: String,
+        report_eviction: bool,
+    ) -> Result<BoxStream<'static, Result<SubUpdate, RpcError>>, RpcError> {
         let (events, rx) =
             async_channel::bounded::<Result<SubUpdate, RpcError>>(SUBSCRIBE_CHANNEL_CAP);
         self.enqueue(ClientCmd::Subscribe {
             id: self.next_id()?,
-            topic: topic.into(),
+            topic,
             events,
+            report_eviction,
         })?;
         // The receiver is itself a `Stream<Item = SubUpdate>`.
         Ok(Box::pin(rx))
@@ -906,7 +927,9 @@ where
                     ClientCmd::CancelCall { id } => {
                         pending.remove(&id);
                     }
-                    ClientCmd::Subscribe { id, topic, events } => {
+                    ClientCmd::Subscribe {
+                        id, topic, events, ..
+                    } => {
                         subs.insert(id.to_string(), events);
                         out.clear();
                         let sent = codec
@@ -959,7 +982,9 @@ where
 /// queue, not the record buffer, decides what survives.
 ///
 /// Across a reconnect, each inbound pump subscribes again and the server's
-/// late-join snapshot brings its record up to date.
+/// late-join snapshot brings its record up to date. Each pump owns a handle
+/// clone until its future exits or is dropped. Drop the pump futures as well
+/// as external handles when shutting down via the last handle.
 /// Outbound routes forward only new writes; a value written during the outage
 /// waits in the command queue.
 pub fn pump_client(
@@ -989,7 +1014,7 @@ pub fn pump_client(
                     crate::OutboundPayload::Owned(bytes) => Payload::from(bytes),
                 };
                 if handle.write(msg.topic, payload).is_err() {
-                    break; // engine stopped — all handles dropped
+                    break; // the engine no longer accepts commands
                 }
             }
         }));
@@ -1065,44 +1090,36 @@ pub fn refuse_inline_envelopes(
 /// stream that ends without an error is subscribed again. The new subscribe
 /// waits in the command queue while the engine redials and goes out on the
 /// next connection, where the server's late-join snapshot brings the record
-/// up to date. A subscription that ended without delivering anything waits
-/// out the client's backoff ([`ClientConfig::reconnect_delay`], growing to
-/// [`ClientConfig::max_reconnect_delay`]) before the next try, so mirrors
-/// evicting each other's subscribes from a full command queue cannot spin.
-///
-/// The mirror stops for good only when the server refuses the subscription
-/// or the engine has stopped. It reports the interruption, the resumption
-/// (on the first update after it) and the stop, so no direction of a link
-/// goes quiet unseen.
+/// up to date. Queue eviction and retryable subscription errors use the
+/// client's reconnect backoff. A disconnect queues a new subscribe immediately,
+/// including for quiet topics. Permanent subscription errors stop the mirror.
 async fn inbound_pump(handle: ClientHandle, inbound: crate::InboundDispatch, id: Arc<str>) {
     let topic = id.as_ref();
-    // Consecutive subscriptions that ended without delivering an update.
-    let mut empty_ends: u32 = 0;
+    // Consecutive retryable failures since the last update or disconnect.
+    let mut failures: u32 = 0;
     // Between an interruption and the first update after it.
     let mut interrupted = false;
     loop {
-        if empty_ends > 0 {
-            let delay = delay_ms(empty_ends, handle.ctx.ops().random_u32(), &handle.backoff);
+        if failures > 0 {
+            let delay = delay_ms(failures, handle.ctx.ops().random_u32(), &handle.backoff);
             handle
                 .ctx
                 .time()
                 .sleep(core::time::Duration::from_millis(delay))
                 .await;
         }
-        let mut stream = match handle.subscribe(topic) {
+        let mut stream = match handle.subscribe_inner(topic.into(), true) {
             Ok(s) => s,
-            // Engine stopped: no `reconnect`, attempts exhausted, or every
-            // other handle dropped.
+            // The engine has closed its queue, or correlation IDs are exhausted.
             Err(_) => {
                 report(SessionEvent::MirrorStopped { topic, error: None });
                 return;
             }
         };
-        let mut delivered = false;
-        while let Some(update) = stream.next().await {
-            match update {
-                Ok(update) => {
-                    delivered = true;
+        loop {
+            match stream.next().await {
+                Some(Ok(update)) => {
+                    failures = 0;
                     if interrupted {
                         interrupted = false;
                         report(SessionEvent::MirrorResumed { topic });
@@ -1116,8 +1133,15 @@ async fn inbound_pump(handle: ClientHandle, inbound: crate::InboundDispatch, id:
                     }
                     inbound.dispatch(topic, &update.data);
                 }
-                // Server rejected the subscription — terminal, not retried.
-                Err(e) => {
+                Some(Err(RpcError::NotFound | RpcError::Internal | RpcError::Protocol)) => {
+                    failures = failures.saturating_add(1);
+                    break;
+                }
+                None => {
+                    failures = 0;
+                    break;
+                }
+                Some(Err(e)) => {
                     report(SessionEvent::MirrorStopped {
                         topic,
                         error: Some(&e),
@@ -1125,12 +1149,6 @@ async fn inbound_pump(handle: ClientHandle, inbound: crate::InboundDispatch, id:
                     return;
                 }
             }
-        }
-        // Disconnect-shaped end: subscribe again.
-        if delivered {
-            empty_ends = 0;
-        } else {
-            empty_ends = empty_ends.saturating_add(1);
         }
         if !interrupted {
             interrupted = true;

@@ -828,20 +828,55 @@ async fn a_refused_subscription_stops_the_mirror() {
     assert_eq!(*events.lock(), ["refused"]);
 }
 
-/// Subscriptions that end without delivering anything wait out the client's
-/// backoff, growing to its cap, so a mirror cannot spin re-subscribing.
 #[tokio::test]
-async fn empty_subscriptions_back_off_before_the_next_try() {
-    let (inbound, _seen) = recording_inbound("tele");
+async fn evicted_mirror_subscribes_back_off() {
+    let (inbound, _) = recording_inbound("tele");
     let sleeps = SleepLog::default();
     let (handle, cmd_rx, _prune_rx) =
-        test_handle_with(256, crate::RuntimeContext::new(Arc::new(sleeps.clone())));
+        test_handle_with(1, crate::RuntimeContext::new(Arc::new(sleeps.clone())));
+    let mut pump = Box::pin(inbound_pump(handle.clone(), inbound, Arc::from("tele")));
+    for _ in 0..3 {
+        assert!(futures_util::poll!(pump.as_mut()).is_pending());
+        handle.write("other", Payload::from(&b"x"[..])).unwrap();
+    }
+    assert!(futures_util::poll!(pump.as_mut()).is_pending());
+    stop_engine(&cmd_rx);
+    pump.await;
+    assert_eq!(*sleeps.0.lock(), [100, 200, 300]);
+}
 
+#[tokio::test]
+async fn quiet_disconnects_retry_immediately_and_transient_errors_back_off() {
+    let (inbound, seen) = recording_inbound("tele");
+    let sleeps = SleepLog::default();
+    let (handle, cmd_rx, _prune_rx) =
+        test_handle_with(1, crate::RuntimeContext::new(Arc::new(sleeps.clone())));
     let pump = inbound_pump(handle, inbound, Arc::from("tele"));
     let remote = async {
-        for _ in 0..3 {
+        for error in [RpcError::NotFound, RpcError::Internal, RpcError::Protocol] {
+            next_subscribe(&cmd_rx, "tele")
+                .await
+                .send(Err(error))
+                .await
+                .unwrap();
+        }
+        for _ in 0..5 {
             drop(next_subscribe(&cmd_rx, "tele").await);
         }
+        next_subscribe(&cmd_rx, "tele")
+            .await
+            .send(Err(RpcError::NotFound))
+            .await
+            .unwrap();
+        let recovered = next_subscribe(&cmd_rx, "tele").await;
+        recovered
+            .send(Ok(SubUpdate::new(
+                Payload::from(&b"after"[..]),
+                crate::Stamp::from_nanos(0),
+            )))
+            .await
+            .unwrap();
+        drop(recovered);
         stop_engine(&cmd_rx);
     };
     tokio::time::timeout(
@@ -849,10 +884,9 @@ async fn empty_subscriptions_back_off_before_the_next_try() {
         futures_util::future::join(pump, remote),
     )
     .await
-    .expect("the pump must stop with the engine");
-
-    // The handle's schedule: 100 ms, doubling, capped at 300 ms.
-    assert_eq!(*sleeps.0.lock(), [100, 200, 300]);
+    .expect("mirror must recover and stop with the engine");
+    assert_eq!(*sleeps.0.lock(), [100, 200, 300, 100]);
+    assert_eq!(*seen.lock(), [b"after".to_vec()]);
 }
 
 /// The same over a real engine (#548): the client redials after the server
