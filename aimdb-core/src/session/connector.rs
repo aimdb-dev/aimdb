@@ -77,6 +77,12 @@ impl<D, C> SessionClientConnector<D, C> {
         self.config = config;
         self
     }
+
+    /// The client engine config this connector runs with: a transport's
+    /// defaults, or what [`with_config`](Self::with_config) set.
+    pub fn config(&self) -> &ClientConfig {
+        &self.config
+    }
 }
 
 impl<D, C> ConnectorBuilder for SessionClientConnector<D, C>

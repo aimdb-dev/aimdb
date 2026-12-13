@@ -16,8 +16,8 @@ use aimdb_core::connector::ConnectorBuilder;
 use aimdb_core::remote::{AimxConfig, SecurityPolicy};
 use aimdb_core::session::aimx::{AimxCodec, AimxDispatch};
 use aimdb_core::session::{
-    Dispatch, FramingDialer, FramingListener, OneShot, SessionClientConnector, SessionConfig,
-    SessionLimits, SessionServerConnector, StreamDialer, StreamListener,
+    ClientConfig, Dispatch, FramingDialer, FramingListener, OneShot, SessionClientConnector,
+    SessionConfig, SessionLimits, SessionServerConnector, StreamDialer, StreamListener,
 };
 use aimdb_core::{AimDb, DbError, DbResult};
 
@@ -91,6 +91,14 @@ pub fn framed_listener_bounded<L: StreamListener>(
     FramingListener::new(listener, LengthFramers::new(max_frame))
 }
 
+/// How long a [`TcpClient`] waits without hearing from the server before it
+/// pings it, in ms. A peer that resets or drops off the network without
+/// closing the socket leaves the connection half-open, and a mirror that only
+/// listens would never notice: the pings, and the engine ending a connection
+/// whose pings go unanswered, bound that to a few windows (see
+/// [`ClientConfig::keepalive_interval`]).
+pub const TCP_KEEPALIVE_MS: u64 = 2_000;
+
 /// Constructs a TCP session client connector over an adapter's dialer.
 pub struct TcpClient;
 
@@ -99,6 +107,11 @@ impl TcpClient {
     ///
     /// `dialer` comes from an adapter (`TokioNet::tcp()`, `EmbassyNet::tcp(..)`),
     /// which also resolves the host.
+    ///
+    /// The client pings a server it hasn't heard from for [`TCP_KEEPALIVE_MS`],
+    /// so a receive-only mirror notices a peer that restarted. A caller passing
+    /// its own config through `.with_config(...)` keeps that by setting
+    /// `keepalive_interval`.
     #[allow(clippy::new_ret_no_self)]
     pub fn new<D: StreamDialer>(
         dialer: D,
@@ -121,6 +134,10 @@ impl TcpClient {
             AimxCodec,
         )
         .scheme(DEFAULT_SCHEME)
+        .with_config(ClientConfig {
+            keepalive_interval: Some(TCP_KEEPALIVE_MS),
+            ..ClientConfig::default()
+        })
     }
 }
 

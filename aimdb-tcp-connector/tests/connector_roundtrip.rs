@@ -213,3 +213,15 @@ async fn a_policy_allowed_write_lands_through_the_built_server() {
         "the policy's writable marking must reach record metadata"
     );
 }
+
+/// #638: a receive-only mirror must ping, or it never notices a peer that
+/// reset without closing the socket.
+#[test]
+fn tcp_client_pings_by_default() {
+    use aimdb_tcp_connector::connector::TCP_KEEPALIVE_MS;
+    let client = TcpClient::new(TokioNet::tcp(), "127.0.0.1", 7001);
+    assert_eq!(client.config().keepalive_interval, Some(TCP_KEEPALIVE_MS));
+    assert!(client.config().reconnect);
+    let bounded = TcpClient::bounded(TokioNet::tcp(), "127.0.0.1", 7001, 1024);
+    assert_eq!(bounded.config().keepalive_interval, Some(TCP_KEEPALIVE_MS));
+}
