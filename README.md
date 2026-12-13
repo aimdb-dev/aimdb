@@ -27,15 +27,22 @@ Define typed records, react to changes, and evolve data contracts without updati
 
 <p align="center">
   <a href="https://aimdb.dev/demo">Live demo</a> ·
+  <a href="#3-watch-your-fleet">CLI &amp; MCP</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/aimdb-usage-guide.md">Documentation</a> ·
   <a href="#use-it-from-your-language">Python, C++, TypeScript</a> ·
   <a href="https://github.com/aimdb-dev/aimdb/discussions">Discussions</a>
 </p>
 
-[![AimDB live demo: a reading sent as old firmware power_reading @1 is upgraded to @2 by the hub and admitted](assets/demo-older-firmware.gif)](https://aimdb.dev/demo)
+[![AimDB fleet activity showing Phone 1 switching from v2 to v1 and the hub converting 326 W to 326,000 mW](assets/live-fleet.png)](https://aimdb.dev/demo)
 
-**[Try the live demo](https://aimdb.dev/demo)**. Switch off the simulated fleet and send a `power_reading` as firmware `@1` from your phone or browser. Watch the hub upgrade it to `@2`. Send the same reading as `@3` to see the hub reject an unsupported version.
+**[Turn your phone into a power station](https://aimdb.dev/demo)**. Select **Join with phone** and scan the QR code or open it in a new tab. Switch from v2 to v1. The station now sends watts, and the hub converts them to milliwatts.
+
+**Let an agent watch.** Select **Connect agent** and add the read-only URL to any client that supports remote MCP over Streamable HTTP. Keep both tabs open. Anyone with the URL can read this session’s hub. Set Phone 1 to v2, send the prompt below, then switch to v1 while the agent watches.
+
+> Watch Phone 1 while I switch versions. Use `watch_instance` with `source_versions: true` to establish a baseline and again to detect the change. Tell me how the hub handled it, then use `watch_record` to check two fresh readings from `live.1.power`.
+
+After the agent confirms both readings, try v3. The hub rejects the unsupported version.
 
 ## The problem
 
@@ -49,7 +56,7 @@ AimDB runs inside your application. Each node keeps its own records in memory. A
 
 For data ingestion over MQTT, keep your broker. AimDB maps incoming messages to typed records so your tasks can react to updates, transform values and publish results.
 
-For history across restarts, opt into [SQLite persistence](aimdb-persistence) with `.persist()`.
+For history across restarts, opt into [SQLite persistence](aimdb-persistence-sqlite) with `.persist()`.
 
 AimDB is especially useful when devices and services update on different schedules. If you only forward opaque messages between endpoints, an MQTT client may be enough.
 
@@ -57,19 +64,23 @@ AimDB is especially useful when devices and services update on different schedul
 
 | | What you get | Built on |
 | --- | --- | --- |
-| **Stable** | Every record has a typed contract. Rust checks local record types at compile time. The hub checks incoming schema versions at runtime. | `SchemaType`, compile-time checks |
+| **Stable** | Rust checks local record types at compile time. For versioned contracts, the hub checks incoming schema versions at runtime. | `SchemaType`, compile-time checks |
 | **Evolvable** | Old and new nodes run side by side. The hub upgrades v1 payloads to v2 on arrival and can downgrade for older peers. | `migration_chain!`, works `no_std` |
-| **Centrally managed** | One shared contracts crate defines every record, key and link. The same CLI or AI client inspects and manages any node, from the cloud hub to an MCU on a serial port. | `RecordKey`, `aimdb` CLI, MCP server |
+| **Observable** | Watch several AimDB instances for outages and schema changes, then inspect fresh readings from a single record. | AimX, [CLI and MCP](#3-watch-your-fleet) |
 | **Coordinated** | Tasks gate their work on a shared system state without polling or hidden globals. One orchestrator writes it, every stage reads it, and `build()` rejects reads that could disagree. | `Shareable`, `.shared()`, `WaitSet` |
-| **Testable before hardware** | Each contract can generate realistic data for itself, so you can build the hub and dashboard before a single board ships. Dev-only: CI proves release builds contain none of it. | `Simulatable`, `.simulate()` |
+| **Testable before hardware** | Generate simulated readings from your contracts to test the hub and dashboard before a single board ships. | `Simulatable`, `.simulate()` |
 
 ## Quick start
 
-### Your first typed pipeline in 5 minutes
+### Your first typed pipeline
+
+From a checkout of this repository, run `cargo run -p readme-quickstart` to try the [example](examples/readme-quickstart/src/main.rs).
+
+To build it in a new project, use both AimDB crates from `main`. The typed keys and tap API below are newer than the crates.io release.
 
 ```bash
 cargo new my-aimdb-app && cd my-aimdb-app
-cargo add aimdb-core aimdb-tokio-adapter
+cargo add --git https://github.com/aimdb-dev/aimdb --branch main aimdb-core aimdb-tokio-adapter
 cargo add tokio --features full
 ```
 
@@ -207,18 +218,43 @@ migration_chain! {
 
 The compiler checks that the migration steps form a chain. CI builds a [similar chain for Cortex-M](tools/embedded-check-fixture/src/contracts.rs).
 
-### 3. Manage every node from one place
+### 3. Watch your fleet
 
-The same `aimdb` CLI talks to the hub over TCP and to a microcontroller over a serial port:
+In the [demo](https://aimdb.dev/demo), select **Watch teaser** to see a read-only agent monitor four native AimDB instances on one host. An operator restarts Alpha with v2. The agent detects the outage, recovery and schema change, then checks that the same sample reached the hub. The interactive browser demo exposes one hub and reports changes in the versions its stations send.
+
+To try the [CLI](tools/aimdb-cli/) locally, run these commands from the repository root on Linux or macOS.
 
 ```bash
-aimdb --connect tcp://hub.local:7001 record list      # every record, with live values
-aimdb --connect tcp://hub.local:7001 graph dot | dot -Tsvg > fleet.svg
-aimdb serial list                                     # which USB port is the board?
-aimdb --connect serial:///dev/ttyACM0?baud=115200 record list
+cargo install --locked --path tools/aimdb-cli
+cargo run -p remote-access-demo --bin server
 ```
 
-Or point an AI client at the built-in [MCP server](tools/aimdb-mcp/) (also [listed on Glama](https://glama.ai/mcp/servers/aimdb-dev/aimdb)) and ask: *"What is the current temperature at station alpha?"*
+For your own application, [`aimdb run`](tools/aimdb-cli/#run) can launch a local Cargo project or a Git repository.
+
+In a second terminal, discover local AimX sockets and wait for two new readings.
+
+```bash
+aimdb instance list
+aimdb --connect unix:///tmp/aimdb-demo.sock watch record server::Temperature --new --count 2 --timeout 15
+```
+
+For stations on different hosts, supply their AimX endpoints explicitly. Replace the example addresses with your own, or use [saved targets](tools/aimdb-cli/#saved-targets) such as `@alpha` and `@beta`.
+
+```bash
+aimdb watch instance tcp://alpha.local:7001 tcp://beta.local:7001 --timeout 30
+```
+
+You can use any AI provider through a client that supports local MCP servers over stdio. Configure the client to run `aimdb` with the argument `mcp`. The [AimDB MCP server](tools/aimdb-mcp/) is read-only by default.
+
+| Client | Setup |
+| --- | --- |
+| Claude Code | `aimdb mcp install --claude-code` |
+| Codex | `codex mcp add aimdb -- aimdb mcp` |
+| VS Code | [Configure the workspace MCP server](tools/aimdb-mcp/README.md#vs-code-configuration) |
+
+Start a new session and try this prompt with your own endpoints.
+
+> Use `watch_instance` on `tcp://alpha.local:7001` and `tcp://beta.local:7001` to establish a baseline. Watch both for 30 seconds. Report any reachability or schema changes, including the previous and current versions.
 
 ## Coordinate tasks with a shared state
 
@@ -286,7 +322,6 @@ cargo run -p hello-orchestration
 
 ## Proven in the open
 
-- **Live schema evolution.** The [aimdb.dev demo](https://aimdb.dev/demo) shows how the hub upgrades older power readings and rejects unsupported versions.
 - **Migrations are tested both ways.** [Round-trip tests](aimdb-data-contracts/tests/migration_roundtrip.rs) cover upgrade and downgrade across multi-step chains.
 - **Same behaviour on every runtime.** A [shared conformance suite](aimdb-core/src/buffer/test_support.rs) runs every buffer on Tokio, Embassy and WASM.
 - **Performance is measured.** Per-message [allocation baselines](aimdb-bench/data/baselines) for Tokio, Embassy and WASM are committed to the repo.
