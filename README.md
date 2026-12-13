@@ -38,7 +38,7 @@ Define typed records, react to changes, and evolve data contracts without updati
 
 **[Turn your phone into a power station](https://aimdb.dev/demo)**. Select **Join with phone** and scan the QR code or open it in a new tab. Switch from v2 to v1. The station now sends watts, and the hub converts them to milliwatts.
 
-**Let an agent watch.** Select **Connect agent** and follow the Codex instructions or copy the read-only MCP URL into your client. Keep both tabs open. Anyone with the URL can read this session’s hub. Set Phone 1 to v2, send the prompt below, then switch to v1 while the agent watches.
+**Let an agent watch.** Select **Connect agent** and add the read-only URL to any client that supports remote MCP over Streamable HTTP. Keep both tabs open. Anyone with the URL can read this session’s hub. Set Phone 1 to v2, send the prompt below, then switch to v1 while the agent watches.
 
 > Watch Phone 1 while I switch versions. Use `watch_instance` with `source_versions: true` to establish a baseline and again to detect the change. Tell me how the hub handled it, then use `watch_record` to check two fresh readings from `live.1.power`.
 
@@ -244,11 +244,15 @@ For stations on different hosts, supply their AimX endpoints explicitly. Replace
 aimdb watch instance tcp://alpha.local:7001 tcp://beta.local:7001 --timeout 30
 ```
 
-To give Codex the same view, register the local [MCP server](tools/aimdb-mcp/) and start a new Codex session. Access is read-only by default.
+You can use any AI provider through a client that supports local MCP servers over stdio. Configure the client to run `aimdb` with the argument `mcp`. The [AimDB MCP server](tools/aimdb-mcp/) is read-only by default.
 
-```bash
-codex mcp add aimdb -- aimdb mcp
-```
+| Client | Setup |
+| --- | --- |
+| Claude Code | `aimdb mcp install --claude-code` |
+| Codex | `codex mcp add aimdb -- aimdb mcp` |
+| VS Code | [Configure the workspace MCP server](tools/aimdb-mcp/README.md#vs-code-configuration) |
+
+Start a new session and try this prompt with your own endpoints.
 
 > Use `watch_instance` on `tcp://alpha.local:7001` and `tcp://beta.local:7001` to establish a baseline. Watch both for 30 seconds. Report any reachability or schema changes, including the previous and current versions.
 
