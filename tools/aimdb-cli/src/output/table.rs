@@ -692,7 +692,7 @@ Permissions:
         assert!(header.contains("Permissions"), "{out}");
         assert!(!header.contains("Records"), "{out}");
 }
-        
+
     #[test]
     fn test_format_records_table() {
         let key_sensor_temperature_1 = StringKey::new("sensor.temperature");
