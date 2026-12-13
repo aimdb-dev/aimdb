@@ -684,7 +684,7 @@ Permissions:
     }
 
     #[test]
-    fn instances_table_labels_the_permission_count_as_permissions()  {
+    fn instances_table_labels_the_permission_count_as_permissions() {
         colored::control::set_override(false);
         let out = format_instances_table(&[instance("3.1", Some("gateway-3"))]);
         let header = out.lines().nth(1).unwrap();
@@ -693,7 +693,6 @@ Permissions:
         assert!(!header.contains("Records"), "{out}");
 }
         
-
     #[test]
     fn test_format_records_table() {
         let key_sensor_temperature_1 = StringKey::new("sensor.temperature");
