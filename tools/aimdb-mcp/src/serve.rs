@@ -199,13 +199,7 @@ async fn process_request(
         Ok(req) => req,
         Err(e) => {
             report(McpEvent::RequestParseFailed { error: &e });
-            let error_response = JsonRpcErrorResponse::new(
-                Value::Null,
-                JsonRpcError::new(-32700, "Parse error".to_string(), None),
-            );
-            if let Ok(response_line) = serde_json::to_string(&error_response) {
-                write_response_line(transport, &response_line).await?;
-            }
+            write_error_response(transport, Value::Null, -32700, "Parse error".to_string()).await?;
             return Ok(());
         }
     };
@@ -250,25 +244,25 @@ async fn process_request(
                     },
                     Err(e) => {
                         report(McpEvent::InitializeFailed { error: &e });
-                        let error_response = JsonRpcErrorResponse::new(
+                        write_error_response(
+                            transport,
                             request_id.clone(),
-                            JsonRpcError::new(e.error_code(), e.message(), None),
-                        );
-                        if let Ok(response_line) = serde_json::to_string(&error_response) {
-                            write_response_line(transport, &response_line).await?;
-                        }
+                            e.error_code(),
+                            e.message(),
+                        )
+                        .await?;
                         return Ok(());
                     }
                 },
                 Err(e) => {
                     report(McpEvent::InitializeParamsInvalid { error: &e });
-                    let error_response = JsonRpcErrorResponse::new(
+                    write_error_response(
+                        transport,
                         request_id.clone(),
-                        JsonRpcError::new(-32602, format!("Invalid params: {}", e), None),
-                    );
-                    if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        write_response_line(transport, &response_line).await?;
-                    }
+                        -32602,
+                        format!("Invalid params: {}", e),
+                    )
+                    .await?;
                     return Ok(());
                 }
             }
@@ -292,13 +286,13 @@ async fn process_request(
                 },
                 Err(e) => {
                     report(McpEvent::ToolsListFailed { error: &e });
-                    let error_response = JsonRpcErrorResponse::new(
+                    write_error_response(
+                        transport,
                         request_id.clone(),
-                        JsonRpcError::new(e.error_code(), e.message(), None),
-                    );
-                    if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        write_response_line(transport, &response_line).await?;
-                    }
+                        e.error_code(),
+                        e.message(),
+                    )
+                    .await?;
                     return Ok(());
                 }
             }
@@ -341,13 +335,13 @@ async fn process_request(
                 },
                 Err(e) => {
                     report(McpEvent::ResourcesListFailed { error: &e });
-                    let error_response = JsonRpcErrorResponse::new(
+                    write_error_response(
+                        transport,
                         request_id.clone(),
-                        JsonRpcError::new(e.error_code(), e.message(), None),
-                    );
-                    if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        write_response_line(transport, &response_line).await?;
-                    }
+                        e.error_code(),
+                        e.message(),
+                    )
+                    .await?;
                     return Ok(());
                 }
             }
@@ -374,57 +368,49 @@ async fn process_request(
                     },
                     Err(e) => {
                         report(McpEvent::ResourceReadFailed { error: &e });
-                        let error_response = JsonRpcErrorResponse::new(
+                        write_error_response(
+                            transport,
                             request_id.clone(),
-                            JsonRpcError::new(e.error_code(), e.message(), None),
-                        );
-                        if let Ok(response_line) = serde_json::to_string(&error_response) {
-                            write_response_line(transport, &response_line).await?;
-                        }
+                            e.error_code(),
+                            e.message(),
+                        )
+                        .await?;
                         return Ok(());
                     }
                 },
                 Err(e) => {
                     report(McpEvent::ResourceReadParamsInvalid { error: &e });
-                    let error_response = JsonRpcErrorResponse::new(
+                    write_error_response(
+                        transport,
                         request_id.clone(),
-                        JsonRpcError::new(-32602, format!("Invalid params: {}", e), None),
-                    );
-                    if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        write_response_line(transport, &response_line).await?;
-                    }
+                        -32602,
+                        format!("Invalid params: {}", e),
+                    )
+                    .await?;
                     return Ok(());
                 }
             }
         }
         "resources/subscribe" => {
             debug!("🔔 resources/subscribe not supported (use drain_record tool instead)");
-            let error_response = JsonRpcErrorResponse::new(
+            write_error_response(
+                transport,
                 request_id.clone(),
-                JsonRpcError::new(
-                    -32601,
-                    "Resource subscriptions are not supported. Use the drain_record tool for batch data access.".to_string(),
-                    None,
-                ),
-            );
-            if let Ok(response_line) = serde_json::to_string(&error_response) {
-                write_response_line(transport, &response_line).await?;
-            }
+                -32601,
+                "Resource subscriptions are not supported. Use the drain_record tool for batch data access.".to_string(),
+            )
+            .await?;
             return Ok(());
         }
         "resources/unsubscribe" => {
             debug!("🔕 resources/unsubscribe not supported (use drain_record tool instead)");
-            let error_response = JsonRpcErrorResponse::new(
+            write_error_response(
+                transport,
                 request_id.clone(),
-                JsonRpcError::new(
-                    -32601,
-                    "Resource subscriptions are not supported. Use the drain_record tool for batch data access.".to_string(),
-                    None,
-                ),
-            );
-            if let Ok(response_line) = serde_json::to_string(&error_response) {
-                write_response_line(transport, &response_line).await?;
-            }
+                -32601,
+                "Resource subscriptions are not supported. Use the drain_record tool for batch data access.".to_string(),
+            )
+            .await?;
             return Ok(());
         }
         "prompts/list" => {
@@ -446,13 +432,13 @@ async fn process_request(
                 },
                 Err(e) => {
                     report(McpEvent::PromptsListFailed { error: &e });
-                    let error_response = JsonRpcErrorResponse::new(
+                    write_error_response(
+                        transport,
                         request_id.clone(),
-                        JsonRpcError::new(e.error_code(), e.message(), None),
-                    );
-                    if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        write_response_line(transport, &response_line).await?;
-                    }
+                        e.error_code(),
+                        e.message(),
+                    )
+                    .await?;
                     return Ok(());
                 }
             }
@@ -478,38 +464,38 @@ async fn process_request(
                     },
                     Err(e) => {
                         report(McpEvent::PromptGetFailed { error: &e });
-                        let error_response = JsonRpcErrorResponse::new(
+                        write_error_response(
+                            transport,
                             request_id.clone(),
-                            JsonRpcError::new(e.error_code(), e.message(), None),
-                        );
-                        if let Ok(response_line) = serde_json::to_string(&error_response) {
-                            write_response_line(transport, &response_line).await?;
-                        }
+                            e.error_code(),
+                            e.message(),
+                        )
+                        .await?;
                         return Ok(());
                     }
                 },
                 Err(e) => {
                     report(McpEvent::PromptGetParamsInvalid { error: &e });
-                    let error_response = JsonRpcErrorResponse::new(
+                    write_error_response(
+                        transport,
                         request_id.clone(),
-                        JsonRpcError::new(-32602, format!("Invalid params: {}", e), None),
-                    );
-                    if let Ok(response_line) = serde_json::to_string(&error_response) {
-                        write_response_line(transport, &response_line).await?;
-                    }
+                        -32602,
+                        format!("Invalid params: {}", e),
+                    )
+                    .await?;
                     return Ok(());
                 }
             }
         }
         _ => {
             report(McpEvent::UnknownMethod { method: &method });
-            let error_response = JsonRpcErrorResponse::new(
+            write_error_response(
+                transport,
                 request_id.clone(),
-                JsonRpcError::new(-32601, format!("Method not found: {}", method), None),
-            );
-            if let Ok(response_line) = serde_json::to_string(&error_response) {
-                write_response_line(transport, &response_line).await?;
-            }
+                -32601,
+                format!("Method not found: {}", method),
+            )
+            .await?;
             return Ok(());
         }
     };
@@ -736,6 +722,100 @@ mod event_tests {
         assert_eq!(io.output.len(), 2);
         assert_eq!(io.output[0]["error"]["code"], -32700);
         assert_eq!(io.output[1]["error"]["code"], -32601);
+    }
+    #[tokio::test]
+    async fn error_replies_keep_their_exact_code_message_and_id() {
+        use serde_json::json;
+        let unsupported = "Resource subscriptions are not supported. Use the drain_record tool for batch data access.";
+        // A fresh server is not initialized, so the list/read/get handlers fail.
+        let cases = [
+            ("invalid", json!(null), -32700, "Parse error".to_string()),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#,
+                json!(1),
+                -32602,
+                "Invalid params: invalid type: null, expected struct InitializeParams".to_string(),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":"v","method":"initialize","params":{"protocolVersion":"1999-01-01","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#,
+                json!("v"),
+                -32003,
+                "Unsupported protocol version: 1999-01-01".to_string(),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+                json!(2),
+                -32002,
+                "Protocol not initialized - call initialize first".to_string(),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#,
+                json!(3),
+                -32002,
+                "Protocol not initialized - call initialize first".to_string(),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":"r","method":"resources/read"}"#,
+                json!("r"),
+                -32602,
+                "Invalid params: invalid type: null, expected struct ResourceReadParams"
+                    .to_string(),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"aimdb://x"}}"#,
+                json!(4),
+                -32002,
+                "Protocol not initialized - call initialize first".to_string(),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":5,"method":"resources/subscribe"}"#,
+                json!(5),
+                -32601,
+                unsupported.to_string(),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":6,"method":"resources/unsubscribe"}"#,
+                json!(6),
+                -32601,
+                unsupported.to_string(),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":7,"method":"prompts/list"}"#,
+                json!(7),
+                -32002,
+                "Protocol not initialized - call initialize first".to_string(),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":"p","method":"prompts/get","params":{}}"#,
+                json!("p"),
+                -32602,
+                "Invalid params: missing field `name`".to_string(),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":8,"method":"prompts/get","params":{"name":"x"}}"#,
+                json!(8),
+                -32002,
+                "Protocol not initialized - call initialize first".to_string(),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":9,"method":"no/such"}"#,
+                json!(9),
+                -32601,
+                "Method not found: no/such".to_string(),
+            ),
+        ];
+        let server = Arc::new(McpServer::new());
+        for (request, id, code, message) in cases {
+            let mut io = FakeTransport::default();
+            process_request(&server, &mut io, request.into(), &mut Calls::default())
+                .await
+                .unwrap();
+            assert_eq!(
+                io.output,
+                [json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})],
+                "{request}"
+            );
+        }
     }
     #[tokio::test]
     async fn initialize_writes_only_the_response() {
