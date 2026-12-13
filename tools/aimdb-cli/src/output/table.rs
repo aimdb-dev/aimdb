@@ -19,7 +19,7 @@ pub fn format_instances_table(instances: &[InstanceInfo]) -> String {
         "Name",
         "Server Version",
         "Protocol",
-        "Records",
+        "Permissions",
         "Writable",
         "Authenticated",
     ]);
@@ -682,6 +682,17 @@ Permissions:
         assert!(out.contains("gateway-3"), "{out}");
         assert!(out.lines().nth(5).unwrap().contains(" – "), "{out}");
     }
+
+    #[test]
+    fn instances_table_labels_the_permission_count_as_permissions()  {
+        colored::control::set_override(false);
+        let out = format_instances_table(&[instance("3.1", Some("gateway-3"))]);
+        let header = out.lines().nth(1).unwrap();
+        // The column shows permissions.len(), not a record count (issue #635).
+        assert!(header.contains("Permissions"), "{out}");
+        assert!(!header.contains("Records"), "{out}");
+}
+        
 
     #[test]
     fn test_format_records_table() {
