@@ -19,7 +19,7 @@ pub fn format_instances_table(instances: &[InstanceInfo]) -> String {
         "Name",
         "Server Version",
         "Protocol",
-        "Records",
+        "Permissions",
         "Writable",
         "Authenticated",
     ]);
