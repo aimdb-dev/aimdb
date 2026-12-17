@@ -4,6 +4,10 @@ on:
   push:
     tags:
       - 'v*'
+  # Dry run: "Run workflow" in the Actions tab builds every CLI archive,
+  # assembles install.sh and smoke-tests it on each platform, then stops.
+  # Nothing is published; the assets are the run's release-assets artifact.
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -13,6 +17,9 @@ env:
 jobs:
   checks:
     name: Comprehensive checks
+    # CI already runs these on every pull request; a dry run tries only the
+    # release pipeline.
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -85,7 +92,11 @@ jobs:
         merge-multiple: true
 
     - name: Build the CLI installer and install.sh
-      run: scripts/assemble-release.sh "${GITHUB_REF#refs/tags/}" release-assets
+      # A dry run has no tag: its install.sh names v0.0.0-dry-run, which is
+      # only ever served by the smoke tests' local server.
+      run: |
+        if [ "$GITHUB_EVENT_NAME" = push ]; then tag=${GITHUB_REF#refs/tags/}; else tag=v0.0.0-dry-run; fi
+        scripts/assemble-release.sh "$tag" release-assets
 
     - name: Lint install.sh
       run: |
@@ -141,6 +152,8 @@ jobs:
   release:
     name: Create Release and Publish
     needs: [checks, smoke]
+    # Only a pushed vX.Y.Z tag publishes; a dry run ends after the smoke tests.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
