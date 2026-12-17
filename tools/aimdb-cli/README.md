@@ -13,6 +13,27 @@ The AimDB CLI is a thin client over the AimX remote access protocol, providing i
 
 ## Installation
 
+Prebuilt, on Linux (x86_64, arm64, armv7 such as a Raspberry Pi 2 or later;
+glibc 2.28 or later) and macOS:
+
+```bash
+curl -fsSL https://aimdb.dev/install | sh
+```
+
+The [script](../../scripts/install.sh) installs this release's `aimdb` into
+`$CARGO_HOME/bin` (`~/.cargo/bin`) after checking its SHA-256 checksum, and
+needs no sudo. If Rust is missing it asks to install it through rustup, since
+`aimdb run --git` builds fleets from source; with rustup present it only adds
+the pinned toolchain and leaves your default alone. Pass flags through `sh`:
+
+```bash
+curl -fsSL https://aimdb.dev/install | sh -s -- --yes      # no questions (CI, containers)
+curl -fsSL https://aimdb.dev/install | sh -s -- --no-rust  # only the CLI
+```
+
+A specific release's script is at
+`https://github.com/aimdb-dev/aimdb/releases/download/vX.Y.Z/install.sh`.
+
 Build from source:
 
 ```bash

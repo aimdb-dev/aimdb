@@ -75,3 +75,8 @@ transport-tcp = ["aimdb-client/transport-tcp", "aimdb-mcp/transport-tcp"]
 [dev-dependencies]
 tokio-test = "0.4"
 tempfile = "3"
+
+# The prebuilt CLI that https://aimdb.dev/install installs (dist-workspace.toml).
+# scripts/build-cli-archive.sh builds it, with transport-tcp.
+[package.metadata.dist]
+dist = true

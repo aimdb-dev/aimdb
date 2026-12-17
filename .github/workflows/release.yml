@@ -4,32 +4,182 @@ on:
   push:
     tags:
       - 'v*'
+  # Dry run: "Run workflow" in the Actions tab builds every CLI archive,
+  # assembles install.sh and smoke-tests it on each platform, then stops.
+  # Nothing is published; the assets are the run's release-assets artifact.
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
+  # Keep in step with cargo-dist-version in dist-workspace.toml.
+  DIST_VERSION: "0.34.0"
 
 jobs:
-  release:
-    name: Create Release and Publish
+  checks:
+    name: Comprehensive checks
+    # CI already runs these on every pull request; a dry run tries only the
+    # release pipeline.
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      discussions: write
     steps:
     - uses: actions/checkout@v7
-    
+
     - name: Install Rust
       uses: actions-rust-lang/setup-rust-toolchain@v2
       with:
         rustflags: ""
-    
+
     - name: Run comprehensive checks
       run: make check
-    
+
+  # The prebuilt aimdb CLI that https://aimdb.dev/install installs, one archive
+  # per target in dist-workspace.toml. Linux targets are cross-built with
+  # cargo-zigbuild against an old glibc (see scripts/build-cli-archive.sh).
+  cli:
+    name: Build aimdb CLI (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { runner: ubuntu-22.04, target: aarch64-unknown-linux-gnu }
+          - { runner: ubuntu-22.04, target: armv7-unknown-linux-gnueabihf }
+          - { runner: macos-15, target: aarch64-apple-darwin }
+          - { runner: macos-15, target: x86_64-apple-darwin }
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        rustflags: ""
+        target: ${{ matrix.target }}
+
+    - name: Install cargo-zigbuild
+      if: runner.os == 'Linux'
+      run: pip3 install cargo-zigbuild
+
+    - name: Build the CLI archive
+      run: scripts/build-cli-archive.sh "${{ matrix.target }}" release-assets
+
+    - uses: actions/upload-artifact@v7
+      with:
+        name: cli-${{ matrix.target }}
+        path: release-assets
+        if-no-files-found: error
+
+  # dist's installer and the filled-in install.sh, next to the archives.
+  assemble:
+    name: Assemble release assets
+    needs: cli
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        rustflags: ""
+
+    - name: Install dist
+      run: curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/axodotdev/cargo-dist/releases/download/v${DIST_VERSION}/cargo-dist-installer.sh" | sh
+
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: cli-*
+        path: release-assets
+        merge-multiple: true
+
+    - name: Build the CLI installer and install.sh
+      # A dry run has no tag: its install.sh names v0.0.0-dry-run, which is
+      # only ever served by the smoke tests' local server.
+      run: |
+        if [ "$GITHUB_EVENT_NAME" = push ]; then tag=${GITHUB_REF#refs/tags/}; else tag=v0.0.0-dry-run; fi
+        scripts/assemble-release.sh "$tag" release-assets
+
+    - name: Lint install.sh
+      run: |
+        shellcheck -s sh release-assets/install.sh
+        dash -n release-assets/install.sh
+        bash --posix -n release-assets/install.sh
+
+    - uses: actions/upload-artifact@v7
+      with:
+        name: release-assets
+        path: release-assets
+        if-no-files-found: error
+
+  # The release candidate, against its real assets, on each kind of machine,
+  # before anything is published.
+  smoke:
+    name: Smoke test (${{ matrix.name }})
+    needs: assemble
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x86_64 Linux, runner: ubuntu-22.04, image: 'ubuntu:24.04' }
+          - { name: arm64 Linux, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04' }
+          - { name: armv7 Linux, runner: ubuntu-22.04, image: 'debian:12', platform: linux/arm/v7 }
+          - { name: macOS, runner: macos-15 }
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/download-artifact@v8
+      with:
+        name: release-assets
+        path: release-assets
+    - name: Set up QEMU
+      if: matrix.platform
+      uses: docker/setup-qemu-action@v3
+    - name: Serve the assets over HTTPS
+      run: scripts/install-test/start-server.sh release-assets
+    - name: Run the cases
+      env:
+        IMAGE: ${{ matrix.image }}
+        PLATFORM: ${{ matrix.platform }}
+      run: |
+        for case in no-rust-flag bad-checksum no-rust-yes; do
+          if [ -n "$IMAGE" ]; then
+            scripts/install-test/docker-case.sh "$IMAGE" "$case" "$PLATFORM"
+          else
+            AIMDB_DOWNLOAD_URL=https://localhost:8443 CURL_CA_BUNDLE="$PWD/certs/ca-bundle.pem" \
+              sh scripts/install-test/run-case.sh "$case" release-assets/install.sh </dev/null
+          fi
+        done
+
+  release:
+    name: Create Release and Publish
+    needs: [checks, smoke]
+    # Only a pushed vX.Y.Z tag publishes; a dry run ends after the smoke tests.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      discussions: write
+      id-token: write
+      attestations: write
+    steps:
+    - uses: actions/checkout@v7
+
     - name: Get the version
       id: get_version
-      run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-    
+      run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/download-artifact@v8
+      with:
+        name: release-assets
+        path: release-assets
+
+    - name: Attest the release assets
+      uses: actions/attest@v4
+      with:
+        subject-path: |
+          release-assets/aimdb-cli-*.tar.gz
+          release-assets/aimdb-cli-installer.sh
+          release-assets/install.sh
+
     - name: Extract release notes
       id: release_notes
       run: |
@@ -45,16 +195,32 @@ jobs:
             echo "See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for details." > release_notes.md
           fi
         fi
-    
+        cat >> release_notes.md <<EOF
+
+        ## Install the aimdb CLI
+
+        \`\`\`sh
+        curl -fsSL https://github.com/${{ github.repository }}/releases/download/${VERSION}/install.sh | sh
+        \`\`\`
+
+        Linux (x86_64, arm64, armv7) and macOS. The script ([source](https://github.com/${{ github.repository }}/blob/${VERSION}/scripts/install.sh)) installs this release's prebuilt \`aimdb\` and, after asking, Rust through rustup.
+        EOF
+
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v3
       with:
         body_path: release_notes.md
         draft: false
         prerelease: false
+        files: |
+          release-assets/install.sh
+          release-assets/aimdb-cli-installer.sh
+          release-assets/aimdb-cli-*.tar.gz
+          release-assets/aimdb-cli-*.tar.gz.sha256
+          release-assets/sha256.sum
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    
+
     # Publishing to crates.io is done manually to handle version-specific logic
     # Run `make publish` locally after verifying the release
     # - name: Publish to crates.io
