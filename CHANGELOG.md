@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — one-command CLI install (aimdb.dev/install)
+
+- `scripts/install.sh` installs the prebuilt `aimdb` CLI on Linux and macOS (x86_64 and arm64) and, after asking, Rust through rustup at the version in `rust-toolchain.toml`, so `aimdb run --git` can build fleets. `--yes` answers for CI and containers; `--no-rust` installs only the CLI. It never needs sudo: a missing C linker only gets a hint. The script verifies the archive against SHA-256 checksums written into it at release time, and nothing runs if the download is cut off.
+- Each `vX.Y.Z` release now builds the CLI with [dist](https://opensource.axo.dev/cargo-dist/) (`dist-workspace.toml`, `aimdb-cli` only, with `transport-tcp`) and attaches the archives, dist's installer and the filled-in `install.sh`, with GitHub artifact attestations. The release smoke-tests the script against its own assets before publishing. aimdb.dev/install only redirects to the latest release's `install.sh`.
+- The `Install script` workflow runs the script against each row of its behavior table (Ubuntu, Debian and Fedora containers, macOS) on pull requests that touch it, and nightly runs it end to end: install, then `aimdb run --git` on talk-to-your-fleet until its hub shows up.
+
 ### Added — inbound link diagnostics (#584)
 
 - Record listings expose the current value’s write timestamp and each inbound link’s most recent rejection, including its reason, time, claimed contract, accepted range and diagnostic.

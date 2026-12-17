@@ -1,0 +1,32 @@
+# dist (https://opensource.axo.dev/cargo-dist/) builds the prebuilt aimdb CLI
+# archives and the installer that scripts/install.sh hands them to.
+#
+# Only aimdb-cli is distributed (see [package.metadata.dist] in its
+# Cargo.toml); every other package opts out through `dist = false` below.
+#
+# There is deliberately no `ci = "github"`: dist does not own the release
+# workflow. .github/workflows/release.yml runs `dist build` for each target and
+# attaches the archives to the repo-wide vX.Y.Z release, next to install.sh.
+# Bump cargo-dist-version together with DIST_VERSION in that workflow and in
+# .github/workflows/install-script.yml.
+[workspace]
+members = ["cargo:."]
+
+[dist]
+cargo-dist-version = "0.34.0"
+hosting = "github"
+installers = ["shell"]
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+]
+# gzip unpacks with any tar; .tar.xz needs xz, which minimal images lack.
+unix-archive = ".tar.gz"
+# $CARGO_HOME/bin: already on PATH once rustup is installed.
+install-path = "CARGO_HOME"
+install-updater = false
+# The GitHub Release already carries the source archives.
+source-tarball = false
+dist = false

@@ -1,0 +1,199 @@
+# Tests for scripts/install.sh (https://aimdb.dev/install): one job per row of
+# its behavior table, against a CLI that dist builds from this commit and an
+# HTTPS server standing in for the GitHub Release. The nightly run adds the
+# end-to-end case: install, then `aimdb run` the talk-to-your-fleet demo.
+name: Install script
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/install.sh'
+      - 'scripts/fill-install-sh.sh'
+      - 'scripts/install-test/**'
+      - 'dist-workspace.toml'
+      - '.github/workflows/install-script.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/install.sh'
+      - 'scripts/fill-install-sh.sh'
+      - 'scripts/install-test/**'
+      - 'dist-workspace.toml'
+      - '.github/workflows/install-script.yml'
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keep in step with cargo-dist-version in dist-workspace.toml.
+  DIST_VERSION: "0.34.0"
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: shellcheck, dash and bash --posix
+      run: |
+        shellcheck -s sh scripts/install.sh scripts/fill-install-sh.sh scripts/install-test/run-case.sh
+        for f in scripts/install.sh scripts/fill-install-sh.sh scripts/install-test/run-case.sh; do
+          dash -n "$f"
+          bash --posix -n "$f"
+        done
+
+  # A release in miniature: the CLI archive for one target, dist's installer
+  # and a filled-in install.sh.
+  build:
+    name: Build test release (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { runner: macos-15, target: aarch64-apple-darwin }
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Rust
+      uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        rustflags: ""
+    - name: Install dist
+      shell: bash
+      run: curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/axodotdev/cargo-dist/releases/download/v${DIST_VERSION}/cargo-dist-installer.sh" | sh
+    - name: Build
+      shell: bash
+      run: |
+        cli_version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "aimdb-cli") | .version')
+        dist build --tag "aimdb-cli-v${cli_version}" --artifacts=local --target "${{ matrix.target }}"
+        dist build --tag "aimdb-cli-v${cli_version}" --artifacts=global
+        mkdir release-assets
+        cp target/distrib/aimdb-cli-*.tar.gz target/distrib/aimdb-cli-installer.sh release-assets/
+        scripts/fill-install-sh.sh v0.0.0-test release-assets release-assets/install.sh
+    - uses: actions/upload-artifact@v7
+      with:
+        name: test-release-${{ matrix.target }}
+        path: release-assets
+        if-no-files-found: error
+
+  linux:
+    name: ${{ matrix.case }} (${{ matrix.image }})
+    needs: build
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: 'ubuntu:24.04', case: no-rust-yes }
+          - { image: 'debian:12', case: no-rust-yes }
+          - { image: 'fedora:latest', case: no-rust-yes }
+          - { image: 'ubuntu:24.04', case: no-rust-no-tty }
+          - { image: 'ubuntu:24.04', case: rustup-newer-default }
+          - { image: 'debian:12', case: distro-cargo, packages: cargo }
+          - { image: 'ubuntu:24.04', case: no-cc }
+          - { image: 'fedora:latest', case: no-cc }
+          - { image: 'ubuntu:24.04', case: no-rust-flag }
+          - { image: 'ubuntu:24.04', case: bad-checksum }
+          - { image: 'ubuntu:24.04', case: template }
+          - { image: 'ubuntu:24.04', case: unsupported-os }
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/download-artifact@v8
+      with:
+        name: test-release-x86_64-unknown-linux-gnu
+        path: release-assets
+    - name: Serve the test release over HTTPS
+      run: |
+        python3 scripts/install-test/serve-https.py release-assets certs 8443 &
+        for _ in $(seq 30); do [ -f certs/ca-bundle.pem ] && curl -fsS --cacert certs/ca-bundle.pem -o /dev/null https://localhost:8443/install.sh && break; sleep 1; done
+    # No -t: the container has no terminal, as under CI or Docker for real.
+    - name: Run the case
+      run: |
+        docker run --rm --network host -v "$PWD:/w" -w /w \
+          -e AIMDB_DOWNLOAD_URL=https://localhost:8443 \
+          -e CURL_CA_BUNDLE=/w/certs/ca-bundle.pem \
+          "${{ matrix.image }}" sh -c '
+            set -e
+            if command -v apt-get >/dev/null; then
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates ${{ matrix.packages }} >/dev/null
+            elif command -v dnf >/dev/null; then
+              dnf install -y -q --allowerasing curl tar gzip ${{ matrix.packages }} >/dev/null
+            fi
+            sh scripts/install-test/run-case.sh "${{ matrix.case }}" release-assets/install.sh'
+
+  macos:
+    name: ${{ matrix.case }} (macOS)
+    needs: build
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [no-rust-yes, no-rust-no-tty, no-rust-flag, bad-checksum]
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/download-artifact@v8
+      with:
+        name: test-release-aarch64-apple-darwin
+        path: release-assets
+    - name: Serve the test release over HTTPS
+      run: |
+        python3 scripts/install-test/serve-https.py release-assets certs 8443 &
+        for _ in $(seq 30); do [ -f certs/ca-bundle.pem ] && curl -fsS --cacert certs/ca-bundle.pem -o /dev/null https://localhost:8443/install.sh && break; sleep 1; done
+    # run-case.sh gives the case a fresh $HOME and a system-only PATH, which
+    # hides the runner's preinstalled rustup.
+    - name: Run the case
+      run: |
+        AIMDB_DOWNLOAD_URL=https://localhost:8443 CURL_CA_BUNDLE="$PWD/certs/ca-bundle.pem" \
+          sh scripts/install-test/run-case.sh "${{ matrix.case }}" release-assets/install.sh </dev/null
+
+  # What a visitor does at the end of the demo: install, then run the fleet
+  # until its hub shows up in `aimdb instance list`.
+  end-to-end:
+    name: End to end (${{ matrix.runner }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { runner: macos-15, target: aarch64-apple-darwin }
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/download-artifact@v8
+      with:
+        name: test-release-${{ matrix.target }}
+        path: release-assets
+    - name: Serve the test release over HTTPS
+      run: |
+        python3 scripts/install-test/serve-https.py release-assets certs 8443 &
+        for _ in $(seq 30); do [ -f certs/ca-bundle.pem ] && curl -fsS --cacert certs/ca-bundle.pem -o /dev/null https://localhost:8443/install.sh && break; sleep 1; done
+    - name: Install, run the fleet, wait for its hub
+      timeout-minutes: 40
+      run: |
+        export HOME="$RUNNER_TEMP/visitor"
+        mkdir -p "$HOME"
+        cd "$HOME"
+        unset CARGO_HOME RUSTUP_HOME
+        export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+        AIMDB_DOWNLOAD_URL=https://localhost:8443 CURL_CA_BUNDLE="$GITHUB_WORKSPACE/certs/ca-bundle.pem" \
+          sh "$GITHUB_WORKSPACE/release-assets/install.sh" --yes </dev/null
+        . "$HOME/.cargo/env"
+        aimdb --version
+        rustc +"$(sed -n 's/^RUST_VERSION="\(.*\)"$/\1/p' "$GITHUB_WORKSPACE/release-assets/install.sh")" --version
+        aimdb run --git https://github.com/lxsaah/talk-to-your-fleet --yes </dev/null >fleet.log 2>&1 &
+        fleet=$!
+        for _ in $(seq 360); do
+          instances=$(aimdb instance list --format json 2>/dev/null || true)
+          if [ "${instances#*\{}" != "$instances" ]; then
+            aimdb instance list
+            kill "$fleet" 2>/dev/null || true
+            exit 0
+          fi
+          kill -0 "$fleet" 2>/dev/null || { echo "the fleet exited"; cat fleet.log; exit 1; }
+          sleep 5
+        done
+        echo "no hub after 30 minutes"; tail -100 fleet.log; exit 1
