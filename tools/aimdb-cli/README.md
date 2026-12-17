@@ -13,7 +13,8 @@ The AimDB CLI is a thin client over the AimX remote access protocol, providing i
 
 ## Installation
 
-Prebuilt, on Linux and macOS:
+Prebuilt, on Linux (x86_64, arm64, armv7 such as a Raspberry Pi 2 or later;
+glibc 2.28 or later) and macOS:
 
 ```bash
 curl -fsSL https://aimdb.dev/install | sh

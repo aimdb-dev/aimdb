@@ -1,7 +1,8 @@
 # Tests for scripts/install.sh (https://aimdb.dev/install): one job per row of
-# its behavior table, against a CLI that dist builds from this commit and an
-# HTTPS server standing in for the GitHub Release. The nightly run adds the
-# end-to-end case: install, then `aimdb run` the talk-to-your-fleet demo.
+# its behavior table, on x86_64, arm64 and armv7 Linux and on macOS, against a
+# CLI built from this commit and an HTTPS server standing in for the GitHub
+# Release. The nightly run adds the end-to-end case: install, then `aimdb run`
+# the talk-to-your-fleet demo.
 name: Install script
 
 on:
@@ -9,6 +10,8 @@ on:
     paths:
       - 'scripts/install.sh'
       - 'scripts/fill-install-sh.sh'
+      - 'scripts/build-cli-archive.sh'
+      - 'scripts/assemble-release.sh'
       - 'scripts/install-test/**'
       - 'dist-workspace.toml'
       - '.github/workflows/install-script.yml'
@@ -17,6 +20,8 @@ on:
     paths:
       - 'scripts/install.sh'
       - 'scripts/fill-install-sh.sh'
+      - 'scripts/build-cli-archive.sh'
+      - 'scripts/assemble-release.sh'
       - 'scripts/install-test/**'
       - 'dist-workspace.toml'
       - '.github/workflows/install-script.yml'
@@ -37,22 +42,47 @@ jobs:
     - uses: actions/checkout@v7
     - name: shellcheck, dash and bash --posix
       run: |
-        shellcheck -s sh scripts/install.sh scripts/fill-install-sh.sh scripts/install-test/run-case.sh
-        for f in scripts/install.sh scripts/fill-install-sh.sh scripts/install-test/run-case.sh; do
+        shellcheck -s sh scripts/*.sh scripts/install-test/*.sh
+        for f in scripts/*.sh scripts/install-test/*.sh; do
           dash -n "$f"
           bash --posix -n "$f"
         done
 
-  # A release in miniature: the CLI archive for one target, dist's installer
-  # and a filled-in install.sh.
+  # A release in miniature: every target's CLI archive...
   build:
-    name: Build test release (${{ matrix.target }})
+    name: Build CLI (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
         include:
           - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { runner: ubuntu-22.04, target: aarch64-unknown-linux-gnu }
+          - { runner: ubuntu-22.04, target: armv7-unknown-linux-gnueabihf }
           - { runner: macos-15, target: aarch64-apple-darwin }
+          - { runner: macos-15, target: x86_64-apple-darwin }
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Rust
+      uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        rustflags: ""
+        target: ${{ matrix.target }}
+    - name: Install cargo-zigbuild
+      if: runner.os == 'Linux'
+      run: pip3 install cargo-zigbuild
+    - name: Build the CLI archive
+      run: scripts/build-cli-archive.sh "${{ matrix.target }}" release-assets
+    - uses: actions/upload-artifact@v7
+      with:
+        name: cli-${{ matrix.target }}
+        path: release-assets
+        if-no-files-found: error
+
+  # ...plus dist's installer and a filled-in install.sh.
+  assemble:
+    name: Assemble test release
+    needs: build
+    runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
     - name: Install Rust
@@ -60,72 +90,76 @@ jobs:
       with:
         rustflags: ""
     - name: Install dist
-      shell: bash
       run: curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/axodotdev/cargo-dist/releases/download/v${DIST_VERSION}/cargo-dist-installer.sh" | sh
-    - name: Build
-      shell: bash
-      run: |
-        cli_version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "aimdb-cli") | .version')
-        dist build --tag "aimdb-cli-v${cli_version}" --artifacts=local --target "${{ matrix.target }}"
-        dist build --tag "aimdb-cli-v${cli_version}" --artifacts=global
-        mkdir release-assets
-        cp target/distrib/aimdb-cli-*.tar.gz target/distrib/aimdb-cli-installer.sh release-assets/
-        scripts/fill-install-sh.sh v0.0.0-test release-assets release-assets/install.sh
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: cli-*
+        path: release-assets
+        merge-multiple: true
+    - name: Assemble
+      run: scripts/assemble-release.sh v0.0.0-test release-assets
     - uses: actions/upload-artifact@v7
       with:
-        name: test-release-${{ matrix.target }}
+        name: test-release
         path: release-assets
         if-no-files-found: error
 
   linux:
-    name: ${{ matrix.case }} (${{ matrix.image }})
-    needs: build
-    runs-on: ubuntu-22.04
+    name: ${{ matrix.case }} (${{ matrix.image }}, ${{ matrix.arch }})
+    needs: assemble
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { image: 'ubuntu:24.04', case: no-rust-yes }
-          - { image: 'debian:12', case: no-rust-yes }
-          - { image: 'fedora:latest', case: no-rust-yes }
-          - { image: 'ubuntu:24.04', case: no-rust-no-tty }
-          - { image: 'ubuntu:24.04', case: rustup-newer-default }
-          - { image: 'debian:12', case: distro-cargo, packages: cargo }
-          - { image: 'ubuntu:24.04', case: no-cc }
-          - { image: 'fedora:latest', case: no-cc }
-          - { image: 'ubuntu:24.04', case: no-rust-flag }
-          - { image: 'ubuntu:24.04', case: bad-checksum }
-          - { image: 'ubuntu:24.04', case: template }
-          - { image: 'ubuntu:24.04', case: unsupported-os }
+          # x86_64: every row of the behavior table.
+          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: no-rust-yes }
+          - { arch: x86_64, runner: ubuntu-22.04, image: 'debian:12', case: no-rust-yes }
+          - { arch: x86_64, runner: ubuntu-22.04, image: 'fedora:latest', case: no-rust-yes }
+          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: no-rust-no-tty }
+          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: rustup-newer-default }
+          - { arch: x86_64, runner: ubuntu-22.04, image: 'debian:12', case: distro-cargo, packages: cargo }
+          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: no-cc }
+          - { arch: x86_64, runner: ubuntu-22.04, image: 'fedora:latest', case: no-cc }
+          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: no-rust-flag }
+          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: bad-checksum }
+          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: template }
+          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: unsupported-os }
+          # arm64, natively.
+          - { arch: arm64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04', case: no-rust-yes }
+          - { arch: arm64, runner: ubuntu-24.04-arm, image: 'debian:12', case: no-rust-yes }
+          - { arch: arm64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04', case: no-rust-no-tty }
+          - { arch: arm64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04', case: rustup-newer-default }
+          - { arch: arm64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04', case: no-cc }
+          - { arch: arm64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04', case: bad-checksum }
+          # armv7 (Raspberry Pi OS 32-bit and the like), under QEMU.
+          - { arch: armv7, runner: ubuntu-22.04, platform: linux/arm/v7, image: 'debian:12', case: no-rust-yes }
+          - { arch: armv7, runner: ubuntu-22.04, platform: linux/arm/v7, image: 'debian:11', case: no-rust-flag }
+          - { arch: armv7, runner: ubuntu-22.04, platform: linux/arm/v7, image: 'debian:12', case: no-rust-no-tty }
+          - { arch: armv7, runner: ubuntu-22.04, platform: linux/arm/v7, image: 'debian:12', case: bad-checksum }
+          - { arch: armv7, runner: ubuntu-22.04, platform: linux/arm/v7, image: 'debian:12', case: arm64-kernel-32bit-userland }
     steps:
     - uses: actions/checkout@v7
     - uses: actions/download-artifact@v8
       with:
-        name: test-release-x86_64-unknown-linux-gnu
+        name: test-release
         path: release-assets
+    - name: Set up QEMU
+      if: matrix.platform
+      uses: docker/setup-qemu-action@v3
     - name: Serve the test release over HTTPS
-      run: |
-        python3 scripts/install-test/serve-https.py release-assets certs 8443 &
-        for _ in $(seq 30); do [ -f certs/ca-bundle.pem ] && curl -fsS --cacert certs/ca-bundle.pem -o /dev/null https://localhost:8443/install.sh && break; sleep 1; done
-    # No -t: the container has no terminal, as under CI or Docker for real.
+      run: scripts/install-test/start-server.sh release-assets
     - name: Run the case
-      run: |
-        docker run --rm --network host -v "$PWD:/w" -w /w \
-          -e AIMDB_DOWNLOAD_URL=https://localhost:8443 \
-          -e CURL_CA_BUNDLE=/w/certs/ca-bundle.pem \
-          "${{ matrix.image }}" sh -c '
-            set -e
-            if command -v apt-get >/dev/null; then
-              apt-get update -qq
-              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates ${{ matrix.packages }} >/dev/null
-            elif command -v dnf >/dev/null; then
-              dnf install -y -q --allowerasing curl tar gzip ${{ matrix.packages }} >/dev/null
-            fi
-            sh scripts/install-test/run-case.sh "${{ matrix.case }}" release-assets/install.sh'
+      env:
+        IMAGE: ${{ matrix.image }}
+        CASE: ${{ matrix.case }}
+        PLATFORM: ${{ matrix.platform }}
+        PACKAGES: ${{ matrix.packages }}
+      run: scripts/install-test/docker-case.sh "$IMAGE" "$CASE" "$PLATFORM" "$PACKAGES"
 
   macos:
     name: ${{ matrix.case }} (macOS)
-    needs: build
+    needs: assemble
     runs-on: macos-15
     strategy:
       fail-fast: false
@@ -135,12 +169,10 @@ jobs:
     - uses: actions/checkout@v7
     - uses: actions/download-artifact@v8
       with:
-        name: test-release-aarch64-apple-darwin
+        name: test-release
         path: release-assets
     - name: Serve the test release over HTTPS
-      run: |
-        python3 scripts/install-test/serve-https.py release-assets certs 8443 &
-        for _ in $(seq 30); do [ -f certs/ca-bundle.pem ] && curl -fsS --cacert certs/ca-bundle.pem -o /dev/null https://localhost:8443/install.sh && break; sleep 1; done
+      run: scripts/install-test/start-server.sh release-assets
     # run-case.sh gives the case a fresh $HOME and a system-only PATH, which
     # hides the runner's preinstalled rustup.
     - name: Run the case
@@ -153,24 +185,20 @@ jobs:
   end-to-end:
     name: End to end (${{ matrix.runner }})
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    needs: build
+    needs: assemble
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
-          - { runner: macos-15, target: aarch64-apple-darwin }
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
     steps:
     - uses: actions/checkout@v7
     - uses: actions/download-artifact@v8
       with:
-        name: test-release-${{ matrix.target }}
+        name: test-release
         path: release-assets
     - name: Serve the test release over HTTPS
-      run: |
-        python3 scripts/install-test/serve-https.py release-assets certs 8443 &
-        for _ in $(seq 30); do [ -f certs/ca-bundle.pem ] && curl -fsS --cacert certs/ca-bundle.pem -o /dev/null https://localhost:8443/install.sh && break; sleep 1; done
+      run: scripts/install-test/start-server.sh release-assets
     - name: Install, run the fleet, wait for its hub
       timeout-minutes: 40
       run: |

@@ -10,7 +10,7 @@
 # on stdin, as CI does: the no-terminal cases rely on that.
 #
 # Cases: no-rust-yes no-rust-no-tty rustup-newer-default distro-cargo no-cc
-#        no-rust-flag bad-checksum template unsupported-os
+#        no-rust-flag bad-checksum template unsupported-os arm64-kernel-32bit-userland
 set -u
 
 [ $# -eq 2 ] || { echo "usage: $0 CASE FILLED_INSTALL_SH" >&2; exit 2; }
@@ -119,6 +119,23 @@ case "$case_name" in
         run
         [ "$status" -ne 0 ] || fail "install.sh ran on FreeBSD"
         expect_output "only Linux and macOS are supported for now"
+        pass ;;
+    arm64-kernel-32bit-userland)
+        # Raspberry Pi OS 32-bit on a 64-bit kernel: uname -m says aarch64,
+        # but only 32-bit binaries run. Fake the kernel in an armhf userland.
+        [ "$(getconf LONG_BIT)" = 32 ] || skip "not a 32-bit userland"
+        case "$(uname -m)" in arm*) ;; *) skip "not an ARM machine" ;; esac
+        real_uname=$(command -v uname)
+        mkdir "$HOME/shim"
+        # shellcheck disable=SC2016 # $1 and $@ belong to the shim
+        printf '#!/bin/sh\nif [ "$1" = -m ]; then echo aarch64; else exec %s "$@"; fi\n' "$real_uname" >"$HOME/shim/uname"
+        chmod +x "$HOME/shim/uname"
+        PATH="$HOME/shim:$PATH"
+        [ "$(uname -m)" = aarch64 ] || fail "the uname shim is not in effect"
+        run --no-rust
+        expect_ok
+        expect_cli
+        expect_output "armv7-unknown-linux-gnueabihf"
         pass ;;
     *) echo "unknown case: $case_name" >&2; exit 2 ;;
 esac

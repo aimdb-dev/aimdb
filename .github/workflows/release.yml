@@ -25,8 +25,9 @@ jobs:
     - name: Run comprehensive checks
       run: make check
 
-  # The prebuilt aimdb CLI that https://aimdb.dev/install installs. dist builds
-  # one archive per target; the release job attaches them to this release.
+  # The prebuilt aimdb CLI that https://aimdb.dev/install installs, one archive
+  # per target in dist-workspace.toml. Linux targets are cross-built with
+  # cargo-zigbuild against an old glibc (see scripts/build-cli-archive.sh).
   cli:
     name: Build aimdb CLI (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
@@ -35,9 +36,10 @@ jobs:
       matrix:
         include:
           - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
-          - { runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { runner: ubuntu-22.04, target: aarch64-unknown-linux-gnu }
+          - { runner: ubuntu-22.04, target: armv7-unknown-linux-gnueabihf }
           - { runner: macos-15, target: aarch64-apple-darwin }
-          - { runner: macos-15-intel, target: x86_64-apple-darwin }
+          - { runner: macos-15, target: x86_64-apple-darwin }
     steps:
     - uses: actions/checkout@v7
 
@@ -47,33 +49,24 @@ jobs:
         rustflags: ""
         target: ${{ matrix.target }}
 
-    - name: Install dist
-      shell: bash
-      run: curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/axodotdev/cargo-dist/releases/download/v${DIST_VERSION}/cargo-dist-installer.sh" | sh
+    - name: Install cargo-zigbuild
+      if: runner.os == 'Linux'
+      run: pip3 install cargo-zigbuild
 
-    # dist picks packages by tag. aimdb-cli has its own version, so name it
-    # through its package tag; the archives go to this vX.Y.Z release anyway.
     - name: Build the CLI archive
-      shell: bash
-      run: |
-        cli_version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "aimdb-cli") | .version')
-        dist build --tag "aimdb-cli-v${cli_version}" --artifacts=local --target "${{ matrix.target }}"
+      run: scripts/build-cli-archive.sh "${{ matrix.target }}" release-assets
 
     - uses: actions/upload-artifact@v7
       with:
         name: cli-${{ matrix.target }}
-        path: target/distrib/aimdb-cli-*.tar.gz*
+        path: release-assets
         if-no-files-found: error
 
-  release:
-    name: Create Release and Publish
-    needs: [checks, cli]
+  # dist's installer and the filled-in install.sh, next to the archives.
+  assemble:
+    name: Assemble release assets
+    needs: cli
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      discussions: write
-      id-token: write
-      attestations: write
     steps:
     - uses: actions/checkout@v7
 
@@ -83,12 +76,7 @@ jobs:
         rustflags: ""
 
     - name: Install dist
-      shell: bash
       run: curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/axodotdev/cargo-dist/releases/download/v${DIST_VERSION}/cargo-dist-installer.sh" | sh
-
-    - name: Get the version
-      id: get_version
-      run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
 
     - uses: actions/download-artifact@v8
       with:
@@ -97,14 +85,7 @@ jobs:
         merge-multiple: true
 
     - name: Build the CLI installer and install.sh
-      shell: bash
-      run: |
-        cli_version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "aimdb-cli") | .version')
-        dist build --tag "aimdb-cli-v${cli_version}" --artifacts=global
-        cp target/distrib/aimdb-cli-installer.sh release-assets/
-        (cd release-assets && sha256sum aimdb-cli-*.tar.gz > sha256.sum)
-        scripts/fill-install-sh.sh "${{ steps.get_version.outputs.VERSION }}" release-assets release-assets/install.sh
-        ls -l release-assets
+      run: scripts/assemble-release.sh "${GITHUB_REF#refs/tags/}" release-assets
 
     - name: Lint install.sh
       run: |
@@ -112,15 +93,71 @@ jobs:
         dash -n release-assets/install.sh
         bash --posix -n release-assets/install.sh
 
-    # The release candidate, against its real assets, before anything is published.
-    - name: Smoke-test install.sh against these assets
+    - uses: actions/upload-artifact@v7
+      with:
+        name: release-assets
+        path: release-assets
+        if-no-files-found: error
+
+  # The release candidate, against its real assets, on each kind of machine,
+  # before anything is published.
+  smoke:
+    name: Smoke test (${{ matrix.name }})
+    needs: assemble
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x86_64 Linux, runner: ubuntu-22.04, image: 'ubuntu:24.04' }
+          - { name: arm64 Linux, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04' }
+          - { name: armv7 Linux, runner: ubuntu-22.04, image: 'debian:12', platform: linux/arm/v7 }
+          - { name: macOS, runner: macos-15 }
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/download-artifact@v8
+      with:
+        name: release-assets
+        path: release-assets
+    - name: Set up QEMU
+      if: matrix.platform
+      uses: docker/setup-qemu-action@v3
+    - name: Serve the assets over HTTPS
+      run: scripts/install-test/start-server.sh release-assets
+    - name: Run the cases
+      env:
+        IMAGE: ${{ matrix.image }}
+        PLATFORM: ${{ matrix.platform }}
       run: |
-        python3 scripts/install-test/serve-https.py release-assets certs 8443 &
-        for _ in $(seq 30); do [ -f certs/ca-bundle.pem ] && curl -fsS --cacert certs/ca-bundle.pem -o /dev/null https://localhost:8443/install.sh && break; sleep 1; done
-        export AIMDB_DOWNLOAD_URL=https://localhost:8443 CURL_CA_BUNDLE=$PWD/certs/ca-bundle.pem
         for case in no-rust-flag bad-checksum no-rust-yes; do
-          scripts/install-test/run-case.sh "$case" release-assets/install.sh
+          if [ -n "$IMAGE" ]; then
+            scripts/install-test/docker-case.sh "$IMAGE" "$case" "$PLATFORM"
+          else
+            AIMDB_DOWNLOAD_URL=https://localhost:8443 CURL_CA_BUNDLE="$PWD/certs/ca-bundle.pem" \
+              sh scripts/install-test/run-case.sh "$case" release-assets/install.sh </dev/null
+          fi
         done
+
+  release:
+    name: Create Release and Publish
+    needs: [checks, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      discussions: write
+      id-token: write
+      attestations: write
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Get the version
+      id: get_version
+      run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/download-artifact@v8
+      with:
+        name: release-assets
+        path: release-assets
 
     - name: Attest the release assets
       uses: actions/attest@v4
@@ -153,7 +190,7 @@ jobs:
         curl -fsSL https://github.com/${{ github.repository }}/releases/download/${VERSION}/install.sh | sh
         \`\`\`
 
-        Linux and macOS. The script ([source](https://github.com/${{ github.repository }}/blob/${VERSION}/scripts/install.sh)) installs this release's prebuilt \`aimdb\` and, after asking, Rust through rustup.
+        Linux (x86_64, arm64, armv7) and macOS. The script ([source](https://github.com/${{ github.repository }}/blob/${VERSION}/scripts/install.sh)) installs this release's prebuilt \`aimdb\` and, after asking, Rust through rustup.
         EOF
 
     - name: Create GitHub Release

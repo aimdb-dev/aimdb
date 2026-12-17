@@ -1,6 +1,6 @@
 # 065 — Install script (aimdb.dev/install)
 
-**Status:** ✅ Implemented in the aimdb repo (`scripts/install.sh`, `dist-workspace.toml`, `.github/workflows/release.yml`, `.github/workflows/install-script.yml`). The aimdb-site redirects, the talk-to-your-fleet README and the demo page are separate changes. See [Implementation notes](#implementation-notes) for where the code departs from this draft.
+**Status:** ✅ Implemented in the aimdb repo (`scripts/install.sh`, `scripts/build-cli-archive.sh`, `dist-workspace.toml`, `.github/workflows/release.yml`, `.github/workflows/install-script.yml`). The aimdb-site redirects, the talk-to-your-fleet README and the demo page are separate changes. See [Implementation notes](#implementation-notes) for where the code departs from this draft.
 
 **Original draft:** Dec 17, 2026.
 
@@ -131,7 +131,7 @@ The end-to-end case is the one that matters to visitors. It covers the script, t
 
 The script ships with the next tagged release. The demo page switches to it only once the end-to-end test passes.
 
-- [x] Run `dist init` in the aimdb repo: GitHub CI, `shell` installer, `aimdb-cli` only, `transport-tcp` feature.
+- [x] Set up dist in the aimdb repo: `shell` installer, `aimdb-cli` only (archives built by `scripts/build-cli-archive.sh` with `transport-tcp`).
 - [x] Add `scripts/install.sh` with the `main()` wrapper and the version placeholders.
 - [x] Extend the release workflow: fill in the placeholders, shellcheck, attach `install.sh`, add attestations.
 - [x] Add the test matrix from Testing.
@@ -154,12 +154,24 @@ Old releases keep working: a pinned `/install/<version>` URL still resolves to t
 
 What the code does where this draft is silent or turned out to be wrong.
 
-- **dist does not own the release workflow.** dist picks packages by tag:
-  `vX.Y.Z` releases every package at version X.Y.Z, but `aimdb-cli` has its
-  own version (0.8.0 next to workspace 3.0.0), so `dist plan --tag v3.0.1`
-  finds nothing to release. `dist-workspace.toml` therefore has no
-  `ci = "github"`. `release.yml` runs `dist build --tag aimdb-cli-v<version>`
-  per target and attaches the archives to the repo-wide `vX.Y.Z` release.
+- **dist does not own the release workflow, and only makes the installer.**
+  dist picks packages by tag: `vX.Y.Z` releases every package at version
+  X.Y.Z, but `aimdb-cli` has its own version (0.8.0 next to workspace 3.0.0),
+  so `dist plan --tag v3.0.1` finds nothing to release. And dist cannot pin
+  the glibc version of a Linux build: on Ubuntu 22.04 runners its binaries
+  need glibc 2.35, and its cross-built armv7 binary needs 2.34, too new for
+  Raspberry Pi OS Bullseye. So `scripts/build-cli-archive.sh` builds every
+  archive in dist's layout (Linux with `cargo zigbuild` against glibc 2.28),
+  `scripts/assemble-release.sh` runs `dist build --artifacts=global` under the
+  `aimdb-cli-v<version>` tag for the installer, and `release.yml` attaches
+  both to the repo-wide `vX.Y.Z` release. `dist-workspace.toml` has no
+  `ci = "github"`.
+- **ARM.** Linux builds cover x86_64, arm64 and armv7 (hard-float, NEON:
+  Raspberry Pi 2 and later); macOS covers both. `install.sh` picks the build
+  by the userland, not the kernel: a 32-bit Raspberry Pi OS on a 64-bit
+  kernel reports `aarch64` but gets armv7. ARMv6 (Pi Zero, Pi 1) is refused
+  with a message. CI tests arm64 natively and armv7 under QEMU, including
+  Debian 11 for the glibc floor.
 - **Checksums are in install.sh, not in dist's installer.** dist 0.34 embeds
   archive checksums in its installer only when every archive is built in the
   same invocation, which a per-runner CI build never is; without them, it
@@ -169,7 +181,7 @@ What the code does where this draft is silent or turned out to be wrong.
   checks it, and hands the checked file to dist's installer through its
   documented mirror override (`AIMDB_CLI_DOWNLOAD_URL=file://…`). That also
   pins each script to the exact bytes of its release.
-- **Length:** about 190 lines rather than 150; the checksum check and the
+- **Length:** about 200 lines rather than 150; the checksum check and the
   platform detection it needs account for most of the difference.
 - **Rust version** is the full channel in `rust-toolchain.toml` (`1.98.0`),
   not `1.98`.

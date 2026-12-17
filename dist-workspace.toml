@@ -1,12 +1,16 @@
-# dist (https://opensource.axo.dev/cargo-dist/) builds the prebuilt aimdb CLI
-# archives and the installer that scripts/install.sh hands them to.
+# dist (https://opensource.axo.dev/cargo-dist/) generates the installer that
+# scripts/install.sh hands the prebuilt aimdb CLI to. The archives themselves
+# come from scripts/build-cli-archive.sh, in dist's layout, because dist cannot
+# pin the glibc version of Linux builds.
 #
 # Only aimdb-cli is distributed (see [package.metadata.dist] in its
 # Cargo.toml); every other package opts out through `dist = false` below.
 #
 # There is deliberately no `ci = "github"`: dist does not own the release
-# workflow. .github/workflows/release.yml runs `dist build` for each target and
-# attaches the archives to the repo-wide vX.Y.Z release, next to install.sh.
+# workflow. .github/workflows/release.yml builds each target's archive, runs
+# `dist build --artifacts=global` for the installer, and attaches both to the
+# repo-wide vX.Y.Z release, next to install.sh. Every target below needs a
+# matrix entry there.
 # Bump cargo-dist-version together with DIST_VERSION in that workflow and in
 # .github/workflows/install-script.yml.
 [workspace]
@@ -21,6 +25,7 @@ targets = [
     "x86_64-apple-darwin",
     "aarch64-unknown-linux-gnu",
     "x86_64-unknown-linux-gnu",
+    "armv7-unknown-linux-gnueabihf",
 ]
 # gzip unpacks with any tar; .tar.xz needs xz, which minimal images lack.
 unix-archive = ".tar.gz"

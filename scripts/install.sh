@@ -105,10 +105,22 @@ cli_target() {
             if ldd --version 2>&1 | grep -qi musl; then
                 die "musl-based Linux (e.g. Alpine) is not supported yet"
             fi
-            case "$(uname -m)" in
+            _arch="$(uname -m)"
+            # A 64-bit kernel can run a 32-bit userland (Raspberry Pi OS):
+            # go by the userland, which is what has to run the binary.
+            if [ "$_arch" = aarch64 ] || [ "$_arch" = arm64 ]; then
+                [ "$(getconf LONG_BIT 2>/dev/null)" = 32 ] && _arch=armv7l
+            fi
+            case "$_arch" in
                 x86_64 | amd64) echo x86_64-unknown-linux-gnu ;;
                 aarch64 | arm64) echo aarch64-unknown-linux-gnu ;;
-                *) die "no aimdb CLI build for $(uname -m) Linux yet" ;;
+                armv7* | armv8*)
+                    [ -e /lib/ld-linux-armhf.so.3 ] ||
+                        die "32-bit ARM needs a hard-float (armhf) system"
+                    grep -Eq '^Features.*(neon|asimd)' /proc/cpuinfo 2>/dev/null ||
+                        die "32-bit ARM needs a CPU with NEON (Raspberry Pi 2 or later)"
+                    echo armv7-unknown-linux-gnueabihf ;;
+                *) die "no aimdb CLI build for $_arch Linux yet (ARMv6 boards such as the Pi Zero included)" ;;
             esac ;;
     esac
 }
