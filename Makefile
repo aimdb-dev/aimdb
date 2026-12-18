@@ -986,7 +986,15 @@ check-toolchain-pin:
 		fi; \
 		printf "$(BLUE)✓ $$c present in both$(NC)\n"; \
 	done; \
-	printf "$(GREEN)✓ Devcontainer and rust-toolchain.toml agree$(NC)\n"
+	for f in $$(find examples -name rust-toolchain.toml -not -path '*/target/*' | sort); do \
+		ch=$$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' "$$f"); \
+		if [ "$$ch" != "$$pin" ]; then \
+			printf "$(RED)✗ compiler drift: $$f pins '$$ch', rust-toolchain.toml pins $$pin$(NC)\n"; \
+			exit 1; \
+		fi; \
+		printf "$(BLUE)✓ $$f pinned to $$pin$(NC)\n"; \
+	done; \
+	printf "$(GREEN)✓ Devcontainer, examples and rust-toolchain.toml agree$(NC)\n"
 
 ## Convenience commands
 check: check-toolchain-pin fmt-check clippy test test-embedded test-wasm deny readme-check check-no-sim check-no-globals

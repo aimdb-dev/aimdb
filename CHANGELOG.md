@@ -75,6 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   malformed-frame test of the envelope parser accompany it. See
   [the fixture](tools/rolling-upgrade-fixture/README.md).
 
+### Fixed — embedded examples build with the pinned compiler
+
+- The four `examples/embassy-*` crates pinned `channel = "1.98"`, which rustup resolves to the newest 1.98.x patch, so they built with 1.98.1 while the workspace and CI used 1.98.0, and developers needed a second toolchain installed. They now pin `1.98.0`, and `make check-toolchain-pin` fails if any example's `rust-toolchain.toml` names a different channel from the root file.
+
 ### Fixed — examples capture the first reading and shut down cleanly
 
 - The README quickstart subscribes during build, so it logs the first temperature.
