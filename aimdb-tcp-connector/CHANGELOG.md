@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- **`TcpClient` pings a quiet server** (#638): it now runs with `keepalive_interval: Some(TCP_KEEPALIVE_MS)` (2 s), as `SerialClient` does. A receive-only mirror never wrote anything, so it stayed on a half-open connection with its last value after the peer reset; with the engine ending a connection whose pings go unanswered, it now reconnects within a few windows. A caller passing `.with_config(...)` keeps it by setting `keepalive_interval`.
-
 ### Added
 
 - **`TcpServer` reports its writable keys** (`ConnectorBuilder::writable_keys`), so

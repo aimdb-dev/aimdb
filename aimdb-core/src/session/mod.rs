@@ -42,10 +42,7 @@ mod topic_match;
 pub use topic_match::{is_wildcard, pattern_contains, topic_matches};
 
 #[cfg(feature = "connector-session")]
-pub use client::{
-    pump_client, refuse_inline_envelopes, run_client, ClientConfig, ClientHandle,
-    KEEPALIVE_MAX_UNANSWERED,
-};
+pub use client::{pump_client, refuse_inline_envelopes, run_client, ClientConfig, ClientHandle};
 #[cfg(feature = "connector-session")]
 pub use connector::{SessionClientConnector, SessionServerConnector};
 #[cfg(feature = "connector-session")]

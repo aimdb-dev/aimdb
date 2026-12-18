@@ -45,5 +45,4 @@ pub(crate) fn apply_writable(db: &aimdb_core::AimDb, config: &aimdb_core::remote
 pub use connector::{
     framed_dialer, framed_dialer_at, framed_dialer_bounded, framed_listener,
     framed_listener_bounded, split_host_port, EndpointError, TcpClient, TcpServer, DEFAULT_PORT,
-    TCP_KEEPALIVE_MS,
 };
