@@ -4,7 +4,7 @@
 # Release. One job per system and architecture; its log shows each case.
 #
 # "Run workflow" (workflow_dispatch) adds the end-to-end case: install, then
-# `aimdb run` the talk-to-your-fleet demo until its hub shows up. Run it after
+# `aimdb run` the talk-to-your-fleet demo until its hub answers. Run it after
 # changing the script, the CLI or the fleet repo.
 name: Install script
 
@@ -193,7 +193,7 @@ jobs:
       run: scripts/install-test/run-cases.sh no-rust-yes no-rust-no-tty no-rust-flag bad-checksum
 
   # What a visitor does at the end of the demo: install, then run the fleet
-  # until its hub shows up in `aimdb instance list`. Manual runs only.
+  # until its hub answers (scripts/install-test/run-fleet.sh). Manual runs only.
   end-to-end:
     name: End to end (${{ matrix.runner }})
     if: github.event_name == 'workflow_dispatch'
@@ -224,16 +224,4 @@ jobs:
         . "$HOME/.cargo/env"
         aimdb --version
         rustc +"$(sed -n 's/^RUST_VERSION="\(.*\)"$/\1/p' "$GITHUB_WORKSPACE/release-assets/install.sh")" --version
-        aimdb run --git https://github.com/lxsaah/talk-to-your-fleet --yes </dev/null >fleet.log 2>&1 &
-        fleet=$!
-        for _ in $(seq 360); do
-          instances=$(aimdb instance list --format json 2>/dev/null || true)
-          if [ "${instances#*\{}" != "$instances" ]; then
-            aimdb instance list
-            kill "$fleet" 2>/dev/null || true
-            exit 0
-          fi
-          kill -0 "$fleet" 2>/dev/null || { echo "the fleet exited"; cat fleet.log; exit 1; }
-          sleep 5
-        done
-        echo "no hub after 30 minutes"; tail -100 fleet.log; exit 1
+        "$GITHUB_WORKSPACE/scripts/install-test/run-fleet.sh" https://github.com/lxsaah/talk-to-your-fleet 1800
