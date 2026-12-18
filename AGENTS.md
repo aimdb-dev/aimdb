@@ -12,6 +12,9 @@ revision you are building.
   custom infrastructure.
 - For replaceable sensors, select simulation or hardware at compile time.
   Keep simulation dependencies out of the hardware build.
+- For crate choice and core concepts, the [knowledge bundle](docs/knowledge/index.md)
+  (Open Knowledge Format) summarises each crate, concept and playbook with
+  sources. The documents it cites stay authoritative.
 - Follow the [implementation and review checklist](docs/aimdb-agent-checklist.md).
   Run the relevant example and report what you observed, including any
   paths you could not verify.
