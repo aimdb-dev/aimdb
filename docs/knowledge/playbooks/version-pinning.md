@@ -1,0 +1,42 @@
+---
+type: Playbook
+title: "Pin AimDB versions"
+description: "How to pin AimDB crates, which versions match this revision, and when the [patch.crates-io] entries can go."
+tags: [versions, dependencies]
+sources:
+  - id: guide
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/docs/aimdb-usage-guide.md
+    title: "AimDB usage guide"
+  - id: root-readme
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/README.md
+    title: "AimDB README"
+  - id: v3
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/docs/releases/v3.0.0.md
+    title: "AimDB v3.0.0 release notes"
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+---
+
+Use this when you choose AimDB dependency versions.
+
+# Steps
+
+1. **Pick the crate versions.** Each crate page records its manifest
+   version as `x-aimdb-crate-version`. At this revision they are
+   `aimdb-core` 3.0, `aimdb-tokio-adapter` 0.8, `aimdb-mqtt-connector` 0.8
+   and `aimdb-knx-connector` 0.6.[^guide]
+2. **Pin exactly or by semver.** Use `"=3.0.0"` for maximum stability, or
+   `"3.0"` for the latest patch.[^guide]
+3. **Upgrade AimX peers together.** AimDB 3.0 speaks AimX 4.0, which
+   refuses AimX 3.x peers at `hello`. Servers, clients, the CLI, the MCP
+   server and browser bridges move at the same time.[^v3]
+4. **Drop patches when upstream publishes.** Delete a `[patch.crates-io]`
+   entry once its fix is released upstream.[^guide]
+
+# Caveats
+
+The README quick start installs from `main` because its typed-key and
+tap API is newer than crates.io.[^root-readme]
+
+[^guide]: [AimDB usage guide](https://github.com/aimdb-dev/aimdb/blob/main/docs/aimdb-usage-guide.md)
+[^root-readme]: [AimDB README](https://github.com/aimdb-dev/aimdb/blob/main/README.md)
+[^v3]: [AimDB v3.0.0 release notes](https://github.com/aimdb-dev/aimdb/blob/main/docs/releases/v3.0.0.md)

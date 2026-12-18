@@ -1,0 +1,36 @@
+name: Knowledge bundle
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ "docs/knowledge/**", ".github/workflows/knowledge.yml" ]
+  pull_request:
+    branches: [ main ]
+    paths: [ "docs/knowledge/**", ".github/workflows/knowledge.yml" ]
+
+permissions:
+  contents: read
+
+env:
+  # OKF reference validator, pinned to a reviewed commit of
+  # open-knowledge-format/open-knowledge-format (spec v0.3).
+  OKF_REF: dfef2d1572aba0f9a1b7d305f6cf02836b62cce1
+
+jobs:
+  validate:
+    name: Validate OKF bundle
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Fetch the OKF validator
+      run: |
+        git init -q "$RUNNER_TEMP/okf"
+        git -C "$RUNNER_TEMP/okf" fetch -q --depth 1 \
+          https://github.com/open-knowledge-format/open-knowledge-format.git "$OKF_REF"
+        git -C "$RUNNER_TEMP/okf" checkout -q FETCH_HEAD
+
+    - name: Validate docs/knowledge
+      run: |
+        sudo apt-get install -y -qq python3-yaml
+        /usr/bin/python3 -I "$RUNNER_TEMP/okf/skills/okf-generate/scripts/validate.py" --strict docs/knowledge
