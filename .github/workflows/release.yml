@@ -3,7 +3,11 @@ name: Release
 on:
   push:
     tags:
+      # A release of the whole workspace; it carries the CLI too.
       - 'v*'
+      # A release of the aimdb CLI alone, named by its own version
+      # (tools/aimdb-cli/Cargo.toml). Notes come from its CHANGELOG.
+      - 'aimdb-cli-v*'
   # Dry run: "Run workflow" in the Actions tab builds every CLI archive,
   # assembles install.sh and smoke-tests it on each platform, then stops.
   # Nothing is published; the assets are the run's release-assets artifact.
@@ -110,8 +114,9 @@ jobs:
         path: release-assets
         if-no-files-found: error
 
-  # The release candidate, against its real assets, on each kind of machine,
-  # before anything is published.
+  # The release candidate, against its real assets, on each Linux machine,
+  # before anything is published. Not on macOS: hosted macOS runners too often
+  # never pick up the job (the macOS archives are still built above).
   smoke:
     name: Smoke test (${{ matrix.name }})
     needs: assemble
@@ -123,7 +128,6 @@ jobs:
           - { name: x86_64 Linux, runner: ubuntu-22.04, image: 'ubuntu:24.04' }
           - { name: arm64 Linux, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04' }
           - { name: armv7 Linux, runner: ubuntu-22.04, image: 'debian:12', platform: linux/arm/v7 }
-          - { name: macOS, runner: macos-15 }
     steps:
     - uses: actions/checkout@v7
     - uses: actions/download-artifact@v8
@@ -139,18 +143,13 @@ jobs:
       env:
         IMAGE: ${{ matrix.image }}
         PLATFORM: ${{ matrix.platform }}
-      run: |
-        if [ -n "$IMAGE" ]; then
-          scripts/install-test/run-cases.sh --image "$IMAGE" ${PLATFORM:+--platform "$PLATFORM"} no-rust-flag bad-checksum no-rust-yes
-        else
-          scripts/install-test/run-cases.sh no-rust-flag bad-checksum no-rust-yes
-        fi
+      run: scripts/install-test/run-cases.sh --image "$IMAGE" ${PLATFORM:+--platform "$PLATFORM"} no-rust-flag bad-checksum no-rust-yes
 
   release:
     name: Create Release and Publish
     needs: [checks, smoke]
-    # Only a pushed vX.Y.Z tag publishes; a dry run ends after the smoke tests.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    # Only a pushed tag publishes; a dry run ends after the smoke tests.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -162,7 +161,13 @@ jobs:
 
     - name: Get the version
       id: get_version
-      run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+      run: |
+        VERSION=${GITHUB_REF#refs/tags/}
+        echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+        case $VERSION in
+        aimdb-cli-v*) echo "NAME=aimdb CLI ${VERSION#aimdb-cli-v}" >> "$GITHUB_OUTPUT" ;;
+        *) echo "NAME=$VERSION" >> "$GITHUB_OUTPUT" ;;
+        esac
 
     - uses: actions/download-artifact@v8
       with:
@@ -181,16 +186,28 @@ jobs:
       id: release_notes
       run: |
         VERSION="${{ steps.get_version.outputs.VERSION }}"
-        # Try to use detailed release notes from docs/releases/
-        RELEASE_FILE="docs/releases/${VERSION}.md"
-        if [ -f "$RELEASE_FILE" ]; then
-          cp "$RELEASE_FILE" release_notes.md
-        else
-          # Fallback: extract from CHANGELOG.md
-          awk "/^## \[${VERSION#v}\]/{flag=1; next} /^## \[/{flag=0} flag" CHANGELOG.md > release_notes.md
-          if [ ! -s release_notes.md ]; then
-            echo "See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for details." > release_notes.md
+        case $VERSION in
+        aimdb-cli-v*)
+          # The CLI's own changelog; a -rc.N tag uses its version's section.
+          CLI_VERSION=${VERSION#aimdb-cli-v}
+          CLI_VERSION=${CLI_VERSION%%-*}
+          awk "/^## \[${CLI_VERSION}\]/{flag=1; next} /^## \[/{flag=0} flag" tools/aimdb-cli/CHANGELOG.md > release_notes.md
+          CHANGELOG=tools/aimdb-cli/CHANGELOG.md
+          ;;
+        *)
+          CHANGELOG=CHANGELOG.md
+          # Try to use detailed release notes from docs/releases/
+          RELEASE_FILE="docs/releases/${VERSION}.md"
+          if [ -f "$RELEASE_FILE" ]; then
+            cp "$RELEASE_FILE" release_notes.md
+          else
+            # Fallback: extract from CHANGELOG.md
+            awk "/^## \[${VERSION#v}\]/{flag=1; next} /^## \[/{flag=0} flag" CHANGELOG.md > release_notes.md
           fi
+          ;;
+        esac
+        if [ ! -s release_notes.md ]; then
+          echo "See [$CHANGELOG](https://github.com/${{ github.repository }}/blob/main/$CHANGELOG) for details." > release_notes.md
         fi
         cat >> release_notes.md <<EOF
 
@@ -206,9 +223,12 @@ jobs:
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v3
       with:
+        name: ${{ steps.get_version.outputs.NAME }}
         body_path: release_notes.md
         draft: false
-        prerelease: false
+        # v4.0.0-rc.1, aimdb-cli-v0.9.0-rc.1: never the latest release, which
+        # aimdb.dev/install redirects to.
+        prerelease: ${{ contains(steps.get_version.outputs.VERSION, '-') }}
         files: |
           release-assets/install.sh
           release-assets/aimdb-cli-installer.sh
