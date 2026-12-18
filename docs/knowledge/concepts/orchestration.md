@@ -14,6 +14,7 @@ sources:
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/builder.rs
     title: "aimdb-core builder (validate_sampled_read)"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 ---
 
 Orchestration in AimDB uses ordinary records, not a framework. One

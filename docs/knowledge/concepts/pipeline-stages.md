@@ -28,7 +28,8 @@ sources:
   - id: cfg
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/buffer/cfg.rs
     title: "Buffer delivery semantics"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+generated: { by: "human:lxsaah", at: "2026-12-18T21:10:54Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 ---
 
 Records relate to each other in a dependency graph, and the builder

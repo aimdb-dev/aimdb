@@ -1,5 +1,6 @@
 # Directory Update Log
 
 ## 2026-12-18
+* **Verification**: human:lxsaah reviewed and confirmed every page in [crates](crates/), [concepts](concepts/) and [playbooks](playbooks/), after correcting [connectors](concepts/connectors.md), [data contracts](concepts/data-contracts.md), [pipeline stages](concepts/pipeline-stages.md), [runtime adapters](concepts/runtime-adapters.md) and [version pinning](playbooks/version-pinning.md).
 * **Update**: Checked every page against the source code at the same commit and corrected [aimdb-derive](crates/aimdb-derive.md), [aimdb-data-contracts](crates/aimdb-data-contracts.md), [aimdb-mcp](crates/aimdb-mcp.md), [aimdb-bench](crates/aimdb-bench.md), [buffers](concepts/buffers.md), [connectors](concepts/connectors.md) and [links](concepts/links.md); added code sources to others. Still generated content: no page is verified.
 * **Initialization**: Created the bundle with [crates](crates/), [concepts](concepts/) and [playbooks](playbooks/), generated from the README, usage guide, agent checklist, crate READMEs and manifests, selected design docs and the v3.0.0 release notes at commit 3cc731c. No page is verified yet.

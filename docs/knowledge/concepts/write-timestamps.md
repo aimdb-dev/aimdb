@@ -11,6 +11,7 @@ sources:
     resource: https://github.com/aimdb-dev/aimdb/blob/main/docs/releases/v3.0.0.md
     title: "AimDB v3.0.0 release notes"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 ---
 
 Since 3.0, every write is stamped and every read returns the stamp with

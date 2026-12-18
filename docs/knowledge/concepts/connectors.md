@@ -22,7 +22,8 @@ sources:
   - id: uds
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-uds-connector/src/lib.rs
     title: "Unix socket transport"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+generated: { by: "human:lxsaah", at: "2026-12-18T21:10:54Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 ---
 
 A connector serves the [links](links.md) of one URL scheme. Inbound

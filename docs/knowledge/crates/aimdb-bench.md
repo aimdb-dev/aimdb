@@ -18,6 +18,7 @@ sources:
     resource: https://github.com/aimdb-dev/aimdb/tree/main/aimdb-bench/data/baselines
     title: "aimdb-bench committed baselines"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 x-aimdb-crate-version: "0.1.0"
 ---
 

@@ -19,7 +19,8 @@ sources:
   - id: features
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-data-contracts/Cargo.toml
     title: "Contract features"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+generated: { by: "human:lxsaah", at: "2026-12-18T21:10:54Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 ---
 
 In AimDB the Rust type is the contract: there is no IDL and no schema

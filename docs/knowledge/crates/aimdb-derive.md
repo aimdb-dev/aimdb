@@ -24,6 +24,7 @@ sources:
     resource: https://crates.io/crates/aimdb-derive
     title: "aimdb-derive on crates.io"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 x-aimdb-crate-version: "0.3.0"
 ---
 

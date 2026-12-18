@@ -27,8 +27,9 @@ remain authoritative. Start with the concepts, then the crate you need.
 
 # Maintaining this bundle
 
-Pages are generated drafts until a maintainer verifies them; trust tiers
-follow the `verified` field. Validate with the OKF reference validator:
+Pages were generated, then reviewed by a maintainer; trust tiers follow the
+`verified` field. A change in meaning updates `generated.at`, and the page
+needs a new review. Validate with the OKF reference validator:
 
 ```bash
 python3 skills/okf-generate/scripts/validate.py docs/knowledge

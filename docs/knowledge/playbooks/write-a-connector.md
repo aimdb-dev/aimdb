@@ -27,6 +27,7 @@ sources:
     resource: https://github.com/aimdb-dev/aimdb/blob/main/docs/design/054-zero-alloc-connector-boundary.md
     title: "Design 054: Zero-allocation connector boundary"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 ---
 
 Use this to add a protocol AimDB does not support yet. The README

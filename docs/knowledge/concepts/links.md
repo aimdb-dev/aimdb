@@ -17,6 +17,7 @@ sources:
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-data-contracts/src/linkable.rs
     title: "aimdb-data-contracts linkable module"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 ---
 
 A link attaches a record to an address such as `mqtt://sensors/temp`.

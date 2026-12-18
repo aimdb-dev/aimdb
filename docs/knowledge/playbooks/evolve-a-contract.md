@@ -11,6 +11,7 @@ sources:
     resource: https://github.com/aimdb-dev/aimdb/blob/main/README.md
     title: "AimDB README"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 ---
 
 Use this when a deployed contract has to change shape. Background is in

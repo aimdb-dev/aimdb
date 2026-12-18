@@ -14,6 +14,7 @@ sources:
     resource: https://github.com/aimdb-dev/aimdb/blob/main/docs/design/062-value-envelope.md
     title: "Design 062: Value envelope"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 ---
 
 Fleets never update at once, so AimDB lets old and new nodes run side

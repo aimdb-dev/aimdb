@@ -29,6 +29,7 @@ sources:
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/remote/config.rs
     title: "aimdb-core remote config"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 ---
 
 AimX lets tools reach every record through one server per instance.

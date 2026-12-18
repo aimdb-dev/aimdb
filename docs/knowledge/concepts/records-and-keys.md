@@ -17,6 +17,7 @@ sources:
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/typed_api/registrar.rs
     title: "aimdb-core registrar API docs"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 ---
 
 A record is the unit of data in AimDB. Each instance keeps its records in
