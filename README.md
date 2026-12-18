@@ -72,6 +72,8 @@ AimDB is especially useful when devices and services update on different schedul
 
 ## Quick start
 
+**For coding agents** — Start with the [AimDB knowledge bundle](docs/knowledge/index.md) for concepts, crate features and step-by-step playbooks. Check the cited sources against the revision your project uses.
+
 ### Your first typed pipeline
 
 From a checkout of this repository, run `cargo run -p readme-quickstart` to try the [example](examples/readme-quickstart/src/main.rs).
