@@ -5,8 +5,8 @@ One concept per crate in the workspace, with its version at this revision, featu
 ## Core
 
 * [aimdb-core](aimdb-core.md) - The AimDB engine: typed records, buffers, the builder, transforms, connectors' SPI and AimX remote access, on std and no_std.
-* [aimdb-derive](aimdb-derive.md) - Derive macros for AimDB record key types, chiefly #[derive(RecordKey)].
-* [aimdb-data-contracts](aimdb-data-contracts.md) - Trait definitions for AimDB data contracts: SchemaType, Streamable, Observable, Linkable, Simulatable, Migratable, Settable, Shareable.
+* [aimdb-derive](aimdb-derive.md) - Proc macros for AimDB: #[derive(RecordKey)], the Linkable, Shareable and RosMessage derives, and migration_chain!.
+* [aimdb-data-contracts](aimdb-data-contracts.md) - Data-contract traits (SchemaType, Streamable, Linkable, Simulatable, Observable, MigrationStep/MigrationChain, Settable, Shareable), Key<T>, codecs, admission and the aimdb.lock check.
 
 ## Runtime adapters
 
@@ -40,4 +40,4 @@ One concept per crate in the workspace, with its version at this revision, featu
 
 ## Internal
 
-* [aimdb-bench](aimdb-bench.md) - Internal benchmark crate: allocations per message, latency and throughput across Tokio, Embassy and WASM. Not published.
+* [aimdb-bench](aimdb-bench.md) - Internal benchmark crate: allocations per message, latency and throughput on Tokio and Embassy. Not published.

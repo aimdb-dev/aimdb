@@ -16,7 +16,10 @@ sources:
   - id: mqtt-readme
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-mqtt-connector/README.md
     title: "aimdb-mqtt-connector README"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+  - id: baselines
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-bench/data/baselines/b0_alloc_connector.json
+    title: "b0_alloc_connector baseline"
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 ---
 
 A connector serves the [links](links.md) of one URL scheme. Inbound
@@ -41,8 +44,11 @@ The runtime column follows the usage guide and crate docs.[^guide]
 Connectors take an adapter's dialer, listener, binder or clock instead
 of naming a runtime, so a new runtime needs an adapter and no connector
 change.[^mqtt-readme] Since 3.0, each connector drives both directions
-from its own task over a zero-allocation boundary, and core runs no task
-per route.[^v3]
+from its own task, and core runs no task per route.[^v3] In the committed
+connector baseline, inbound dispatch and outbound pulls with a static
+topic and a scratch serializer allocate nothing per message. An owned
+serializer and a wildcard key seen for the first time allocate about
+once per message.[^baselines]
 
 To build one, see [write a connector](../playbooks/write-a-connector.md).
 
@@ -50,3 +56,4 @@ To build one, see [write a connector](../playbooks/write-a-connector.md).
 [^guide]: [AimDB usage guide](https://github.com/aimdb-dev/aimdb/blob/main/docs/aimdb-usage-guide.md)
 [^v3]: [AimDB v3.0.0 release notes](https://github.com/aimdb-dev/aimdb/blob/main/docs/releases/v3.0.0.md)
 [^mqtt-readme]: [aimdb-mqtt-connector README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-mqtt-connector/README.md)
+[^baselines]: [b0_alloc_connector baseline](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-bench/data/baselines/b0_alloc_connector.json)

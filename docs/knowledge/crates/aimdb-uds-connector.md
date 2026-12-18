@@ -14,7 +14,7 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-uds-connector
     title: "aimdb-uds-connector on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 x-aimdb-crate-version: "0.2.0"
 ---
 

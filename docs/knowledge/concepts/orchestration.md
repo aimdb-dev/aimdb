@@ -10,7 +10,10 @@ sources:
   - id: design-064
     resource: https://github.com/aimdb-dev/aimdb/blob/main/docs/design/064-aimdb-orchestration.md
     title: "Design 064: Orchestration with AimDB records"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+  - id: builder
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/builder.rs
+    title: "aimdb-core builder (validate_sampled_read)"
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 ---
 
 Orchestration in AimDB uses ordinary records, not a framework. One
@@ -22,7 +25,9 @@ act per state.[^design-064]
 # Parts
 
 - **State record.** A `Shareable` contract in a `SingleLatest` record with
-  `.single_writer()`.[^root-readme]
+  `.single_writer()`. `build()` reports a `.shared()` read of a missing
+  record, a wrong type, another buffer or a record without a single
+  writer.[^builder]
 - **`.shared(KEY)`.** Inside a transform, reads the state's latest value
   without the state triggering the stage.[^root-readme]
 - **Read-skew check.** `build()` fails when a stage reads two records
@@ -37,3 +42,4 @@ and follow-up questions are in §9 of the design.[^design-064] Run
 
 [^root-readme]: [AimDB README](https://github.com/aimdb-dev/aimdb/blob/main/README.md)
 [^design-064]: [Design 064: Orchestration with AimDB records](https://github.com/aimdb-dev/aimdb/blob/main/docs/design/064-aimdb-orchestration.md)
+[^builder]: [aimdb-core builder (validate_sampled_read)](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/builder.rs)

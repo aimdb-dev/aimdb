@@ -11,6 +11,9 @@ sources:
   - id: readme
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-wasm-adapter/README.md
     title: "aimdb-wasm-adapter README"
+  - id: bindings
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-wasm-adapter/src/bindings.rs
+    title: "aimdb-wasm-adapter JS bindings"
   - id: root-readme
     resource: https://github.com/aimdb-dev/aimdb/blob/main/README.md
     title: "AimDB README"
@@ -20,7 +23,7 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-wasm-adapter
     title: "aimdb-wasm-adapter on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 x-aimdb-crate-version: "0.4.0"
 ---
 
@@ -29,9 +32,10 @@ contract enforcement inside a browser or any `wasm32-unknown-unknown`
 host, so the TypeScript side needs no separate validation layer.[^readme]
 Buffers sit on `Rc<RefCell<…>>` and tasks spawn with `spawn_local`.[^readme]
 
-Its `WasmDb` facade offers `configureRecord`, `get`, `set`, `subscribe` and
-`discover`, and `WsBridge` connects the browser-local instance to a remote
-server over [AimX](../concepts/remote-access-aimx.md).[^readme] The npm
+Its `WasmDb` facade offers `configureRecord`, `get`, `set`, `subscribe`,
+`knownSchemas` and the static `WasmDb.discover(url)`. `connectBridge`
+returns a `WsBridge` to a remote server over
+[AimX](../concepts/remote-access-aimx.md).[^bindings] The npm
 package is `@aimdb/aimdb-wasm-adapter`.[^root-readme]
 
 # Caveats
@@ -49,6 +53,7 @@ Workspace manifest version: 0.4.0.[^manifest] Latest on crates.io as of 2026-12-
 
 [^manifest]: [aimdb-wasm-adapter Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-wasm-adapter/Cargo.toml)
 [^readme]: [aimdb-wasm-adapter README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-wasm-adapter/README.md)
+[^bindings]: [aimdb-wasm-adapter JS bindings](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-wasm-adapter/src/bindings.rs)
 [^root-readme]: [AimDB README](https://github.com/aimdb-dev/aimdb/blob/main/README.md)
 [^v3]: [AimDB v3.0.0 release notes](https://github.com/aimdb-dev/aimdb/blob/main/docs/releases/v3.0.0.md)
 [^crates-io]: [aimdb-wasm-adapter on crates.io](https://crates.io/crates/aimdb-wasm-adapter)

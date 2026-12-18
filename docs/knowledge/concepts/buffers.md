@@ -16,12 +16,18 @@ sources:
   - id: examples
     resource: https://github.com/aimdb-dev/aimdb/blob/main/examples/README.md
     title: "AimDB example index"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+  - id: cfg
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/buffer/cfg.rs
+    title: "aimdb-core BufferCfg"
+  - id: baselines
+    resource: https://github.com/aimdb-dev/aimdb/tree/main/aimdb-bench/data/baselines
+    title: "aimdb-bench committed baselines"
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 ---
 
 Every record has a buffer, and the buffer decides how data moves.
-Messages cost zero allocations each, and baselines are committed to
-the repository.[^root-readme] Choose a buffer by what a slow reader may
+Buffer operations allocate nothing per message in the committed Tokio
+and Embassy baselines.[^baselines] Choose a buffer by what a slow reader may
 miss.[^guide]
 
 | Buffer | Use for | Behaviour |
@@ -30,8 +36,15 @@ miss.[^guide]
 | `SingleLatest` | State and configuration | Keeps only the newest value; intermediate updates collapse |
 | `Mailbox` | Latest-wins work for one of several workers | One slot; each value is taken by exactly one reader; an untaken value is replaced silently |
 
-The table follows the core README.[^core-readme] Commands that must all
-arrive belong on an SPMC ring, not a Mailbox.[^core-readme]
+The table follows the core README and `BufferCfg` docs.[^core-readme][^cfg]
+Commands that must all arrive belong on an SPMC ring, not a Mailbox.[^cfg]
+
+- A reader that subscribes to a `SingleLatest` after a value exists sees
+  that value once, then waits for new ones.[^cfg]
+- With several Mailbox readers, consumption is competitive: a Mailbox
+  does not fan out.[^cfg]
+- The Tokio backend rounds an `SpmcRing` capacity up to the next power
+  of two. Metrics report the configured capacity.[^cfg]
 
 A shared conformance suite runs every buffer on Tokio, Embassy and
 WASM.[^root-readme] Records hold [stamped values](write-timestamps.md).
@@ -45,3 +58,5 @@ Runnable examples: `hello-single-latest-async`, `hello-spmc-ring-async` and
 [^guide]: [AimDB usage guide](https://github.com/aimdb-dev/aimdb/blob/main/docs/aimdb-usage-guide.md)
 [^core-readme]: [aimdb-core README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/README.md)
 [^examples]: [AimDB example index](https://github.com/aimdb-dev/aimdb/blob/main/examples/README.md)
+[^cfg]: [aimdb-core BufferCfg](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/buffer/cfg.rs)
+[^baselines]: [aimdb-bench committed baselines](https://github.com/aimdb-dev/aimdb/tree/main/aimdb-bench/data/baselines)

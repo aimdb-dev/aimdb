@@ -11,6 +11,9 @@ sources:
   - id: readme
     resource: https://github.com/aimdb-dev/aimdb/blob/main/tools/aimdb-cli/README.md
     title: "aimdb CLI README"
+  - id: error
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/tools/aimdb-cli/src/error.rs
+    title: "aimdb CLI error and exit-code source"
   - id: root-readme
     resource: https://github.com/aimdb-dev/aimdb/blob/main/README.md
     title: "AimDB README"
@@ -20,7 +23,7 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-cli
     title: "aimdb-cli on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 x-aimdb-crate-version: "0.8.0"
 ---
 
@@ -37,7 +40,8 @@ on Linux (x86_64, arm64, armv7) and macOS, or build with
 # Caveats
 
 Since 3.0, exit codes are per failure class: 1 refused, 2 usage,
-3 environment or retryable, 4 watch timeout.[^v3]
+3 environment or retryable, 4 watch timeout.[^v3] A connection failure,
+a protocol mismatch or a request timeout exits with 3.[^error]
 
 # Version
 
@@ -45,6 +49,7 @@ Workspace manifest version: 0.8.0.[^manifest] Latest on crates.io as of 2026-12-
 
 [^manifest]: [aimdb-cli Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/tools/aimdb-cli/Cargo.toml)
 [^readme]: [aimdb CLI README](https://github.com/aimdb-dev/aimdb/blob/main/tools/aimdb-cli/README.md)
+[^error]: [aimdb CLI error and exit-code source](https://github.com/aimdb-dev/aimdb/blob/main/tools/aimdb-cli/src/error.rs)
 [^root-readme]: [AimDB README](https://github.com/aimdb-dev/aimdb/blob/main/README.md)
 [^v3]: [AimDB v3.0.0 release notes](https://github.com/aimdb-dev/aimdb/blob/main/docs/releases/v3.0.0.md)
 [^crates-io]: [aimdb-cli on crates.io](https://crates.io/crates/aimdb-cli)

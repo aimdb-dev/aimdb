@@ -28,7 +28,7 @@ sources:
   - id: config
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/remote/config.rs
     title: "aimdb-core remote config"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 ---
 
 AimX lets tools reach every record through one server per instance.
@@ -46,7 +46,7 @@ info.[^client-readme]
 
 `.with_remote_access()` on a record installs its JSON codec for AimX
 `record.get`, `set` and `subscribe`.[^registrar] The server's
-`SecurityPolicy` is read-only by default. `ReadWrite` allows `record.set`
+`SecurityPolicy` is `ReadOnly` by default in `AimxConfig`. `ReadWrite` allows `record.set`
 only for records in an explicit writable set.[^config]
 
 # Caveats

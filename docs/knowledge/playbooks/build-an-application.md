@@ -13,7 +13,7 @@ sources:
   - id: checklist
     resource: https://github.com/aimdb-dev/aimdb/blob/main/docs/aimdb-agent-checklist.md
     title: "AimDB application checklist"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 ---
 
 Use this when you start or review an application. It condenses the

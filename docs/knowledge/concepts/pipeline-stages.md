@@ -25,7 +25,7 @@ sources:
   - id: simulatable
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-data-contracts/src/simulatable.rs
     title: "aimdb-data-contracts simulatable module"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 ---
 
 Records relate to each other in a dependency graph, and the builder

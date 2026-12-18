@@ -1,9 +1,9 @@
 ---
 type: Rust Crate
 title: "aimdb-derive"
-description: "Derive macros for AimDB record key types, chiefly #[derive(RecordKey)]."
+description: "Proc macros for AimDB: #[derive(RecordKey)], the Linkable, Shareable and RosMessage derives, and migration_chain!."
 resource: https://crates.io/crates/aimdb-derive
-tags: [core, macros, no-std]
+tags: [core, macros, derive, no-std]
 sources:
   - id: manifest
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-derive/Cargo.toml
@@ -11,6 +11,9 @@ sources:
   - id: readme
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-derive/README.md
     title: "aimdb-derive README"
+  - id: lib
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-derive/src/lib.rs
+    title: "aimdb-derive source"
   - id: core-manifest
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/Cargo.toml
     title: "aimdb-core Cargo.toml"
@@ -20,21 +23,33 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-derive
     title: "aimdb-derive on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 x-aimdb-crate-version: "0.3.0"
 ---
 
-`aimdb-derive` provides `#[derive(RecordKey)]`, which turns an enum into
-compile-time checked record keys: each variant maps to a string key, and
-the macro generates `RecordKey` with `as_str()` plus `Borrow<str>` for
-O(1) map lookups. It is `no_std` compatible.[^readme]
+`aimdb-derive` holds AimDB's procedural macros.[^lib]
 
-`aimdb-core` re-exports it through its default `derive` feature.[^core-manifest]
+| Macro | What it generates |
+| --- | --- |
+| `#[derive(RecordKey)]` | `RecordKey` with `as_str()` and `link_address()`, plus `Borrow<str>` and `Hash` on the string key |
+| `#[derive(Linkable)]` | A `Linkable` wire encoding for a contract |
+| `#[derive(Shareable)]` | The `Shareable` contract for shared state |
+| `#[derive(RosMessage)]` | ROS 2 message identity |
+| `migration_chain!` | A version chain from migration steps |
+
+The table follows the macro definitions.[^lib] A variant's optional
+`#[link_address = "..."]` gives it a connector address.[^lib] The
+generated code is `no_std` compatible.[^readme] Most users reach these
+macros through re-exports in `aimdb-core` and `aimdb-data-contracts`.
+
+`aimdb-core` re-exports the `RecordKey` derive through its default `derive` feature.[^core-manifest]
 The current attribute form binds a key enum to its payload with
 `#[record_key(contract = T, prefix = "...")]` or
 `#[record_key(payload = T)]`; the older `key_prefix` attribute is
 removed.[^guide] The crate README still documents `#[key_prefix]`, so
-prefer the usage guide. See [records and keys](../concepts/records-and-keys.md).
+prefer the usage guide. The macro rejects `#[key_prefix]` with the error
+"key_prefix was removed; use prefix inside record_key".[^lib] See
+[records and keys](../concepts/records-and-keys.md).
 
 # Version
 
@@ -42,6 +57,7 @@ Workspace manifest version: 0.3.0.[^manifest] Latest on crates.io as of 2026-12-
 
 [^manifest]: [aimdb-derive Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-derive/Cargo.toml)
 [^readme]: [aimdb-derive README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-derive/README.md)
+[^lib]: [aimdb-derive source](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-derive/src/lib.rs)
 [^core-manifest]: [aimdb-core Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/Cargo.toml)
 [^guide]: [AimDB usage guide](https://github.com/aimdb-dev/aimdb/blob/main/docs/aimdb-usage-guide.md)
 [^crates-io]: [aimdb-derive on crates.io](https://crates.io/crates/aimdb-derive)

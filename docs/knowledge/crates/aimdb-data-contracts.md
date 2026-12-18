@@ -1,7 +1,7 @@
 ---
 type: Rust Crate
 title: "aimdb-data-contracts"
-description: "Trait definitions for AimDB data contracts: SchemaType, Streamable, Observable, Linkable, Simulatable, Migratable, Settable, Shareable."
+description: "Data-contract traits (SchemaType, Streamable, Linkable, Simulatable, Observable, MigrationStep/MigrationChain, Settable, Shareable), Key<T>, codecs, admission and the aimdb.lock check."
 resource: https://crates.io/crates/aimdb-data-contracts
 tags: [contracts, no-std]
 sources:
@@ -14,10 +14,13 @@ sources:
   - id: guide
     resource: https://github.com/aimdb-dev/aimdb/blob/main/docs/aimdb-usage-guide.md
     title: "AimDB usage guide"
+  - id: migratable
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-data-contracts/src/migratable.rs
+    title: "aimdb-data-contracts migratable module"
   - id: crates-io
     resource: https://crates.io/crates/aimdb-data-contracts
     title: "aimdb-data-contracts on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 x-aimdb-crate-version: "0.3.0"
 ---
 
@@ -40,9 +43,19 @@ feature, and the migration and lock machinery described in
 | `observable` | `.observe()` signal extraction |
 | `simulatable` | Simulation support; dev-tier, never a default |
 | `settable` | `Settable`, a pure trait |
+| `shareable` | `Shareable` and `.shared()`; enables `aimdb-core` |
+| `lock` | The `aimdb.lock` shape check; dev-dependency only |
 
-Feature descriptions follow the manifest.[^manifest] The `lock` feature,
-which checks `aimdb.lock`, belongs in `[dev-dependencies]` only.[^guide]
+Feature descriptions follow the manifest.[^manifest] The `lock` feature
+belongs in `[dev-dependencies]` only.[^guide] `Key<T>` exists only when
+the optional `aimdb-core` dependency is enabled, which `linkable`,
+`observable`, `simulatable` and `shareable` do.[^lib][^manifest]
+
+# Caveats
+
+The manifest's package description names a `Migratable` trait. The
+crate has no such trait: migrations use `MigrationStep` and
+`MigrationChain` behind the `migratable` feature.[^migratable]
 
 # Version
 
@@ -51,4 +64,5 @@ Workspace manifest version: 0.3.0.[^manifest] Latest on crates.io as of 2026-12-
 [^manifest]: [aimdb-data-contracts Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-data-contracts/Cargo.toml)
 [^lib]: [aimdb-data-contracts crate docs](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-data-contracts/src/lib.rs)
 [^guide]: [AimDB usage guide](https://github.com/aimdb-dev/aimdb/blob/main/docs/aimdb-usage-guide.md)
+[^migratable]: [aimdb-data-contracts migratable module](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-data-contracts/src/migratable.rs)
 [^crates-io]: [aimdb-data-contracts on crates.io](https://crates.io/crates/aimdb-data-contracts)

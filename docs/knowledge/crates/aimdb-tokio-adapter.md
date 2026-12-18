@@ -11,10 +11,13 @@ sources:
   - id: readme
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-tokio-adapter/README.md
     title: "aimdb-tokio-adapter README"
+  - id: runtime
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-tokio-adapter/src/runtime.rs
+    title: "aimdb-tokio-adapter runtime source"
   - id: crates-io
     resource: https://crates.io/crates/aimdb-tokio-adapter
     title: "aimdb-tokio-adapter on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:31:50Z" }
+generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 x-aimdb-crate-version: "0.8.0"
 ---
 
@@ -42,8 +45,11 @@ The table follows the crate README.[^readme] The crate is std-only.[^manifest]
 
 # Logging
 
-`ctx.log()` forwards to the application's `log` backend. Without one, it
-prints info and warn to stdout and errors to stderr, and drops debug.[^readme]
+`ctx.log()` forwards to the application's `log` backend under the
+target `aimdb`. When `log::max_level()` is `Off`, it prints info and warn
+to stdout and errors to stderr, and drops debug.[^runtime] That check
+cannot tell "no backend" from a backend that filters everything, so
+configure a backend for full silence.[^runtime]
 
 # Version
 
@@ -51,4 +57,5 @@ Workspace manifest version: 0.8.0.[^manifest] Latest on crates.io as of 2026-12-
 
 [^manifest]: [aimdb-tokio-adapter Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-tokio-adapter/Cargo.toml)
 [^readme]: [aimdb-tokio-adapter README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-tokio-adapter/README.md)
+[^runtime]: [aimdb-tokio-adapter runtime source](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-tokio-adapter/src/runtime.rs)
 [^crates-io]: [aimdb-tokio-adapter on crates.io](https://crates.io/crates/aimdb-tokio-adapter)
