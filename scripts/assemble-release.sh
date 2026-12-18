@@ -25,6 +25,13 @@ done
 # through its package tag; the installer still downloads from $tag (install.sh
 # points it at the checked archive).
 cli_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' tools/aimdb-cli/Cargo.toml | head -n 1)
+# A CLI release tag must name this version (a -rc.N suffix is allowed).
+case $tag in
+aimdb-cli-v*)
+    tag_version=${tag#aimdb-cli-v}
+    [ "${tag_version%%-*}" = "$cli_version" ] || { echo "tag $tag does not match aimdb-cli $cli_version in tools/aimdb-cli/Cargo.toml" >&2; exit 1; }
+    ;;
+esac
 dist build --tag "aimdb-cli-v$cli_version" --artifacts=global >/dev/null
 cp target/distrib/aimdb-cli-installer.sh "$dir/"
 

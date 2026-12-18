@@ -32,7 +32,7 @@ curl -fsSL https://aimdb.dev/install | sh -s -- --no-rust  # only the CLI
 ```
 
 A specific release's script is at
-`https://github.com/aimdb-dev/aimdb/releases/download/vX.Y.Z/install.sh`.
+`https://github.com/aimdb-dev/aimdb/releases/download/aimdb-cli-vX.Y.Z/install.sh`.
 
 Build from source:
 

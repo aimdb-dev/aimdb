@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-18
+
 ### Added
 
 - **Prebuilt binaries.** Releases ship `aimdb` for Linux (x86_64, arm64, armv7; glibc 2.28 or later) and macOS (x86_64, arm64), with `transport-tcp`. `curl -fsSL https://aimdb.dev/install | sh` installs it into `$CARGO_HOME/bin` and, after asking, Rust through rustup for `aimdb run` (see `scripts/install.sh`).

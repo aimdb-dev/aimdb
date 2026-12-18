@@ -1,6 +1,6 @@
 [package]
 name = "aimdb-cli"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 rust-version.workspace = true
 authors.workspace = true
