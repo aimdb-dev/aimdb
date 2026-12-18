@@ -140,14 +140,11 @@ jobs:
         IMAGE: ${{ matrix.image }}
         PLATFORM: ${{ matrix.platform }}
       run: |
-        for case in no-rust-flag bad-checksum no-rust-yes; do
-          if [ -n "$IMAGE" ]; then
-            scripts/install-test/docker-case.sh "$IMAGE" "$case" "$PLATFORM"
-          else
-            AIMDB_DOWNLOAD_URL=https://localhost:8443 CURL_CA_BUNDLE="$PWD/certs/ca-bundle.pem" \
-              sh scripts/install-test/run-case.sh "$case" release-assets/install.sh </dev/null
-          fi
-        done
+        if [ -n "$IMAGE" ]; then
+          scripts/install-test/run-cases.sh --image "$IMAGE" ${PLATFORM:+--platform "$PLATFORM"} no-rust-flag bad-checksum no-rust-yes
+        else
+          scripts/install-test/run-cases.sh no-rust-flag bad-checksum no-rust-yes
+        fi
 
   release:
     name: Create Release and Publish

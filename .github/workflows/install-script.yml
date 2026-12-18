@@ -1,8 +1,11 @@
-# Tests for scripts/install.sh (https://aimdb.dev/install): one job per row of
-# its behavior table, on x86_64, arm64 and armv7 Linux and on macOS, against a
-# CLI built from this commit and an HTTPS server standing in for the GitHub
-# Release. The nightly run adds the end-to-end case: install, then `aimdb run`
-# the talk-to-your-fleet demo.
+# Tests for scripts/install.sh (https://aimdb.dev/install): the rows of its
+# behavior table on x86_64, arm64 and armv7 Linux and on macOS, against a CLI
+# built from this commit and an HTTPS server standing in for the GitHub
+# Release. One job per system and architecture; its log shows each case.
+#
+# "Run workflow" (workflow_dispatch) adds the end-to-end case: install, then
+# `aimdb run` the talk-to-your-fleet demo until its hub answers. Run it after
+# changing the script, the CLI or the fleet repo.
 name: Install script
 
 on:
@@ -25,8 +28,6 @@ on:
       - 'scripts/install-test/**'
       - 'dist-workspace.toml'
       - '.github/workflows/install-script.yml'
-  schedule:
-    - cron: '17 3 * * *'
   workflow_dispatch:
 
 env:
@@ -50,31 +51,38 @@ jobs:
 
   # A release in miniature: every target's CLI archive...
   build:
-    name: Build CLI (${{ matrix.target }})
+    name: Build CLI (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
         include:
-          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
-          - { runner: ubuntu-22.04, target: aarch64-unknown-linux-gnu }
-          - { runner: ubuntu-22.04, target: armv7-unknown-linux-gnueabihf }
-          - { runner: macos-15, target: aarch64-apple-darwin }
-          - { runner: macos-15, target: x86_64-apple-darwin }
+          - os: Linux
+            runner: ubuntu-22.04
+            targets: x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf
+          - os: macOS
+            runner: macos-15
+            targets: aarch64-apple-darwin x86_64-apple-darwin
     steps:
     - uses: actions/checkout@v7
     - name: Install Rust
       uses: actions-rust-lang/setup-rust-toolchain@v2
       with:
         rustflags: ""
-        target: ${{ matrix.target }}
     - name: Install cargo-zigbuild
       if: runner.os == 'Linux'
       run: pip3 install cargo-zigbuild
-    - name: Build the CLI archive
-      run: scripts/build-cli-archive.sh "${{ matrix.target }}" release-assets
+    - name: Build the CLI archives
+      env:
+        TARGETS: ${{ matrix.targets }}
+      run: |
+        # shellcheck disable=SC2086 # one target per word
+        rustup target add $TARGETS
+        for target in $TARGETS; do
+          scripts/build-cli-archive.sh "$target" release-assets
+        done
     - uses: actions/upload-artifact@v7
       with:
-        name: cli-${{ matrix.target }}
+        name: cli-${{ matrix.os }}
         path: release-assets
         if-no-files-found: error
 
@@ -104,8 +112,9 @@ jobs:
         path: release-assets
         if-no-files-found: error
 
+  # Each case runs in a fresh container; CASE:PACKAGES installs PACKAGES first.
   linux:
-    name: ${{ matrix.case }} (${{ matrix.image }}, ${{ matrix.arch }})
+    name: Linux ${{ matrix.arch }} (${{ matrix.image }})
     needs: assemble
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -113,32 +122,39 @@ jobs:
       matrix:
         include:
           # x86_64: every row of the behavior table.
-          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: no-rust-yes }
-          - { arch: x86_64, runner: ubuntu-22.04, image: 'debian:12', case: no-rust-yes }
-          - { arch: x86_64, runner: ubuntu-22.04, image: 'fedora:latest', case: no-rust-yes }
-          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: no-rust-no-tty }
-          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: rustup-newer-default }
-          - { arch: x86_64, runner: ubuntu-22.04, image: 'debian:12', case: distro-cargo, packages: cargo }
-          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: no-cc }
-          - { arch: x86_64, runner: ubuntu-22.04, image: 'fedora:latest', case: no-cc }
-          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: no-rust-flag }
-          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: bad-checksum }
-          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: template }
-          - { arch: x86_64, runner: ubuntu-22.04, image: 'ubuntu:24.04', case: unsupported-os }
+          - arch: x86_64
+            runner: ubuntu-22.04
+            image: 'ubuntu:24.04'
+            cases: no-rust-yes no-rust-no-tty rustup-newer-default no-cc no-rust-flag bad-checksum template unsupported-os
+          - arch: x86_64
+            runner: ubuntu-22.04
+            image: 'debian:12'
+            cases: no-rust-yes distro-cargo:cargo
+          - arch: x86_64
+            runner: ubuntu-22.04
+            image: 'fedora:latest'
+            cases: no-rust-yes no-cc
           # arm64, natively.
-          - { arch: arm64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04', case: no-rust-yes }
-          - { arch: arm64, runner: ubuntu-24.04-arm, image: 'debian:12', case: no-rust-yes }
-          - { arch: arm64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04', case: no-rust-no-tty }
-          - { arch: arm64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04', case: rustup-newer-default }
-          - { arch: arm64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04', case: no-cc }
-          - { arch: arm64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04', case: bad-checksum }
-          # armv7 (Raspberry Pi OS 32-bit and the like), under QEMU. Ubuntu 20.04
-          # (glibc 2.31, still served) checks the glibc 2.28 floor on an older system.
-          - { arch: armv7, runner: ubuntu-22.04, platform: linux/arm/v7, image: 'debian:12', case: no-rust-yes }
-          - { arch: armv7, runner: ubuntu-22.04, platform: linux/arm/v7, image: 'ubuntu:20.04', case: no-rust-flag }
-          - { arch: armv7, runner: ubuntu-22.04, platform: linux/arm/v7, image: 'debian:12', case: no-rust-no-tty }
-          - { arch: armv7, runner: ubuntu-22.04, platform: linux/arm/v7, image: 'debian:12', case: bad-checksum }
-          - { arch: armv7, runner: ubuntu-22.04, platform: linux/arm/v7, image: 'debian:12', case: arm64-kernel-32bit-userland }
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            image: 'ubuntu:24.04'
+            cases: no-rust-yes no-rust-no-tty rustup-newer-default no-cc bad-checksum
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            image: 'debian:12'
+            cases: no-rust-yes
+          # armv7 (Raspberry Pi OS 32-bit and the like), under QEMU. Ubuntu
+          # 20.04 (glibc 2.31) checks the glibc 2.28 floor on an older system.
+          - arch: armv7
+            runner: ubuntu-22.04
+            platform: linux/arm/v7
+            image: 'debian:12'
+            cases: no-rust-yes no-rust-no-tty bad-checksum arm64-kernel-32bit-userland
+          - arch: armv7
+            runner: ubuntu-22.04
+            platform: linux/arm/v7
+            image: 'ubuntu:20.04'
+            cases: no-rust-flag
     steps:
     - uses: actions/checkout@v7
     - uses: actions/download-artifact@v8
@@ -150,22 +166,21 @@ jobs:
       uses: docker/setup-qemu-action@v3
     - name: Serve the test release over HTTPS
       run: scripts/install-test/start-server.sh release-assets
-    - name: Run the case
+    - name: Run the cases
       env:
         IMAGE: ${{ matrix.image }}
-        CASE: ${{ matrix.case }}
         PLATFORM: ${{ matrix.platform }}
-        PACKAGES: ${{ matrix.packages }}
-      run: scripts/install-test/docker-case.sh "$IMAGE" "$CASE" "$PLATFORM" "$PACKAGES"
+        CASES: ${{ matrix.cases }}
+      run: |
+        # shellcheck disable=SC2086 # one case per word
+        scripts/install-test/run-cases.sh --image "$IMAGE" ${PLATFORM:+--platform "$PLATFORM"} $CASES
 
+  # run-case.sh gives each case a fresh $HOME and a system-only PATH, which
+  # hides the runner's preinstalled rustup.
   macos:
-    name: ${{ matrix.case }} (macOS)
+    name: macOS
     needs: assemble
     runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        case: [no-rust-yes, no-rust-no-tty, no-rust-flag, bad-checksum]
     steps:
     - uses: actions/checkout@v7
     - uses: actions/download-artifact@v8
@@ -174,18 +189,14 @@ jobs:
         path: release-assets
     - name: Serve the test release over HTTPS
       run: scripts/install-test/start-server.sh release-assets
-    # run-case.sh gives the case a fresh $HOME and a system-only PATH, which
-    # hides the runner's preinstalled rustup.
-    - name: Run the case
-      run: |
-        AIMDB_DOWNLOAD_URL=https://localhost:8443 CURL_CA_BUNDLE="$PWD/certs/ca-bundle.pem" \
-          sh scripts/install-test/run-case.sh "${{ matrix.case }}" release-assets/install.sh </dev/null
+    - name: Run the cases
+      run: scripts/install-test/run-cases.sh no-rust-yes no-rust-no-tty no-rust-flag bad-checksum
 
   # What a visitor does at the end of the demo: install, then run the fleet
-  # until its hub shows up in `aimdb instance list`.
+  # until its hub answers (scripts/install-test/run-fleet.sh). Manual runs only.
   end-to-end:
     name: End to end (${{ matrix.runner }})
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     needs: assemble
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -213,16 +224,4 @@ jobs:
         . "$HOME/.cargo/env"
         aimdb --version
         rustc +"$(sed -n 's/^RUST_VERSION="\(.*\)"$/\1/p' "$GITHUB_WORKSPACE/release-assets/install.sh")" --version
-        aimdb run --git https://github.com/lxsaah/talk-to-your-fleet --yes </dev/null >fleet.log 2>&1 &
-        fleet=$!
-        for _ in $(seq 360); do
-          instances=$(aimdb instance list --format json 2>/dev/null || true)
-          if [ "${instances#*\{}" != "$instances" ]; then
-            aimdb instance list
-            kill "$fleet" 2>/dev/null || true
-            exit 0
-          fi
-          kill -0 "$fleet" 2>/dev/null || { echo "the fleet exited"; cat fleet.log; exit 1; }
-          sleep 5
-        done
-        echo "no hub after 30 minutes"; tail -100 fleet.log; exit 1
+        "$GITHUB_WORKSPACE/scripts/install-test/run-fleet.sh" https://github.com/lxsaah/talk-to-your-fleet 1800
