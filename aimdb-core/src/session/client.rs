@@ -73,6 +73,15 @@ pub struct ClientConfig {
     /// this many ms. Only received frames reset the window, so a client that
     /// writes steadily still pings a silent server. `None` (default) disables it.
     ///
+    /// A server that answers nothing for [`KEEPALIVE_MAX_UNANSWERED`] pings,
+    /// and stays silent for the window after the last one, is taken as gone:
+    /// the engine ends the connection and reconnects (when
+    /// [`reconnect`](Self::reconnect) is on), replaying durable subscriptions
+    /// as after any other reconnect. So a peer that vanished without closing
+    /// the socket (a board that reset, a pulled cable) is noticed within about
+    /// `(KEEPALIVE_MAX_UNANSWERED + 1) × keepalive_interval`, not when the OS
+    /// gives up retransmitting.
+    ///
     /// The keepalive is also how a client with
     /// [`sends_hello`](Self::sends_hello) notices that a server restarted on a
     /// connection that stayed open (a serial line): a server that reports its
@@ -119,6 +128,11 @@ impl Default for ClientConfig {
         }
     }
 }
+
+/// Keepalive pings a server may leave unanswered, with nothing else received
+/// either, before the engine ends the connection (see
+/// [`ClientConfig::keepalive_interval`]).
+pub const KEEPALIVE_MAX_UNANSWERED: u32 = 2;
 
 /// Correlation id of the handshake `hello` (see [`ClientConfig::sends_hello`]).
 /// [`ClientHandle`] ids start at 1, so its reply never matches a caller's
@@ -1002,7 +1016,20 @@ where
                 if idle_ms >= interval_ms {
                     // Nothing received for a full window: ping and re-arm.
                     // The idle clock stays put, so a server that never
-                    // answers is pinged once per window.
+                    // answers is pinged once per window, until it has left
+                    // KEEPALIVE_MAX_UNANSWERED pings unanswered and stayed
+                    // silent a window more: then it is gone, half-open from
+                    // our side (#638). End the connection so the redial
+                    // finds it, rather than waiting on the OS's TCP timers.
+                    if pings_out >= KEEPALIVE_MAX_UNANSWERED
+                        && idle_ms
+                            >= interval_ms.saturating_mul(u64::from(KEEPALIVE_MAX_UNANSWERED) + 1)
+                    {
+                        report(SessionEvent::KeepaliveTimedOut {
+                            unanswered: pings_out,
+                        });
+                        return Ended::Disconnected;
+                    }
                     out.clear();
                     if codec.encode_inbound(Inbound::Ping, &mut out).is_ok() {
                         if conn.send(&out).await.is_err() {
