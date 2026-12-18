@@ -25,6 +25,9 @@ sources:
   - id: simulatable
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-data-contracts/src/simulatable.rs
     title: "aimdb-data-contracts simulatable module"
+  - id: cfg
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/buffer/cfg.rs
+    title: "Buffer delivery semantics"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 ---
 
@@ -42,8 +45,12 @@ these tasks, so application code does not spawn its own readers.[^guide]
 | `.observe()` | Extracts a signal from an `Observable` contract |
 
 The roles follow the core README and usage guide.[^core-readme][^guide][^simulatable] A
-tap's reader is subscribed during `build()`, so it sees every value
-written after that.[^core-readme] Callbacks receive a `RuntimeContext` with
+tap subscribes during `build()`.[^registrar] Delivery depends on the
+[buffer](buffers.md). `SingleLatest` collapses updates, `Mailbox` can
+overwrite unread values, and a full `SpmcRing` drops the oldest value
+and reports lag to affected readers.[^cfg]
+
+Callbacks receive a `RuntimeContext` with
 `ctx.time()` and `ctx.log()`, so portable code needs no platform
 imports.[^core-readme]
 
@@ -71,3 +78,4 @@ See [links](links.md) for connector inputs and outputs, and
 [^agents]: [AimDB AGENTS.md](https://github.com/aimdb-dev/aimdb/blob/main/AGENTS.md)
 [^tokio-readme]: [aimdb-tokio-adapter README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-tokio-adapter/README.md)
 [^simulatable]: [aimdb-data-contracts simulatable module](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-data-contracts/src/simulatable.rs)
+[^cfg]: [Buffer delivery semantics](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/buffer/cfg.rs)

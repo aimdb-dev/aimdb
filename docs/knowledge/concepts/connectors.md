@@ -19,6 +19,9 @@ sources:
   - id: baselines
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-bench/data/baselines/b0_alloc_connector.json
     title: "b0_alloc_connector baseline"
+  - id: uds
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-uds-connector/src/lib.rs
+    title: "Unix socket transport"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 ---
 
@@ -39,11 +42,14 @@ WebSocket, TCP, serial and Unix sockets. Kafka and Modbus are planned.[^root-rea
 
 The runtime column follows the usage guide and crate docs.[^guide]
 
-# Runtime-neutral design
+# Runtime dependencies
 
-Connectors take an adapter's dialer, listener, binder or clock instead
-of naming a runtime, so a new runtime needs an adapter and no connector
-change.[^mqtt-readme] Since 3.0, each connector drives both directions
+Connectors can accept an adapter's dialer, listener, binder or clock
+through core's I/O traits.[^mqtt-readme] Check each transport before
+porting it to a new runtime. For example, the Unix socket connector
+uses Tokio directly.[^uds]
+
+Since 3.0, each connector drives both directions
 from its own task, and core runs no task per route.[^v3] In the committed
 connector baseline, inbound dispatch and outbound pulls with a static
 topic and a scratch serializer allocate nothing per message. An owned
@@ -57,3 +63,4 @@ To build one, see [write a connector](../playbooks/write-a-connector.md).
 [^v3]: [AimDB v3.0.0 release notes](https://github.com/aimdb-dev/aimdb/blob/main/docs/releases/v3.0.0.md)
 [^mqtt-readme]: [aimdb-mqtt-connector README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-mqtt-connector/README.md)
 [^baselines]: [b0_alloc_connector baseline](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-bench/data/baselines/b0_alloc_connector.json)
+[^uds]: [Unix socket transport](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-uds-connector/src/lib.rs)

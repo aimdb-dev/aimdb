@@ -22,6 +22,15 @@ sources:
   - id: tokio-manifest
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-tokio-adapter/Cargo.toml
     title: "aimdb-tokio-adapter Cargo.toml"
+  - id: runner
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/builder.rs
+    title: "AimDbRunner implementation"
+  - id: bindings
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-wasm-adapter/src/bindings.rs
+    title: "Browser bindings"
+  - id: uds
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-uds-connector/src/lib.rs
+    title: "Unix socket transport"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 ---
 
@@ -35,13 +44,15 @@ runtime adapter passed to the builder.[^core-readme] Adapters implement
 | Edge gateways, containers | [aimdb-tokio-adapter](../crates/aimdb-tokio-adapter.md) | ~10 MB+ |
 | Browser | [aimdb-wasm-adapter](../crates/aimdb-wasm-adapter.md) | ~2 MB+ |
 
-Footprints are the README's figures.[^root-readme] Tasks spawn with
-`tokio::spawn` on Tokio, a static task pool on Embassy, and `spawn_local`
-in the browser.[^wasm-readme]
+Footprints are the README's figures.[^root-readme]
+`AimDbRunner::run()` polls the collected futures together using
+`FuturesUnordered`.[^runner] The application can await the runner directly.
+The browser bindings use `spawn_local` to drive it.[^bindings][^wasm-readme]
 
-Adapters also provide network transports (`net` features) behind core's
-runtime-neutral I/O traits, so connector crates need no runtime
-dependency.[^tokio-manifest]
+Adapters can provide network transports through core’s I/O traits,
+as the Tokio adapter does with its `net` feature.[^tokio-manifest]
+Some connectors also use runtime APIs directly. The Unix socket
+connector binds a Tokio `UnixListener`.[^uds]
 
 # Choosing
 
@@ -54,3 +65,6 @@ for MCUs, `no_std` targets and minimal footprint.[^guide]
 [^tokio-readme]: [aimdb-tokio-adapter README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-tokio-adapter/README.md)
 [^wasm-readme]: [aimdb-wasm-adapter README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-wasm-adapter/README.md)
 [^tokio-manifest]: [aimdb-tokio-adapter Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-tokio-adapter/Cargo.toml)
+[^runner]: [AimDbRunner implementation](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/src/builder.rs)
+[^bindings]: [Browser bindings](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-wasm-adapter/src/bindings.rs)
+[^uds]: [Unix socket transport](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-uds-connector/src/lib.rs)

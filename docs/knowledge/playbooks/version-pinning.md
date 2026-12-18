@@ -13,6 +13,9 @@ sources:
   - id: v3
     resource: https://github.com/aimdb-dev/aimdb/blob/main/docs/releases/v3.0.0.md
     title: "AimDB v3.0.0 release notes"
+  - id: cargo
+    resource: https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html
+    title: "Cargo version requirements"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 ---
 
@@ -24,8 +27,10 @@ Use this when you choose AimDB dependency versions.
    version as `x-aimdb-crate-version`. At this revision they are
    `aimdb-core` 3.0, `aimdb-tokio-adapter` 0.8, `aimdb-mqtt-connector` 0.8
    and `aimdb-knx-connector` 0.6.[^guide]
-2. **Pin exactly or by semver.** Use `"=3.0.0"` for maximum stability, or
-   `"3.0"` for the latest patch.[^guide]
+2. **Choose a version range.** Use `"=3.0.0"` for exactly 3.0.0 or
+   `"~3.0.0"` for patch updates within 3.0.x. Cargo treats `"3.0"` as
+   `^3.0`, allowing compatible releases from 3.0.0 up to, but excluding,
+   4.0.0.[^cargo]
 3. **Upgrade AimX peers together.** AimDB 3.0 speaks AimX 4.0, which
    refuses AimX 3.x peers at `hello`. Servers, clients, the CLI, the MCP
    server and browser bridges move at the same time.[^v3]
@@ -40,3 +45,4 @@ tap API is newer than crates.io.[^root-readme]
 [^guide]: [AimDB usage guide](https://github.com/aimdb-dev/aimdb/blob/main/docs/aimdb-usage-guide.md)
 [^root-readme]: [AimDB README](https://github.com/aimdb-dev/aimdb/blob/main/README.md)
 [^v3]: [AimDB v3.0.0 release notes](https://github.com/aimdb-dev/aimdb/blob/main/docs/releases/v3.0.0.md)
+[^cargo]: [Cargo version requirements](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html)

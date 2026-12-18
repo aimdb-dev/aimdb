@@ -16,6 +16,9 @@ sources:
   - id: checklist
     resource: https://github.com/aimdb-dev/aimdb/blob/main/docs/aimdb-agent-checklist.md
     title: "AimDB application checklist"
+  - id: features
+    resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-data-contracts/Cargo.toml
+    title: "Contract features"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
 ---
 
@@ -43,8 +46,9 @@ file.
 | `Shareable` | Read current state from another stage without being triggered |
 
 The table follows the usage guide.[^guide] The traits live in
-[aimdb-data-contracts](../crates/aimdb-data-contracts.md), each behind a
-feature.
+[aimdb-data-contracts](../crates/aimdb-data-contracts.md), where
+`SchemaType` is always available. Enable the corresponding Cargo
+features for the other capabilities.[^lib][^features]
 
 # Caveats
 
@@ -57,3 +61,4 @@ feature.
 [^guide]: [AimDB usage guide](https://github.com/aimdb-dev/aimdb/blob/main/docs/aimdb-usage-guide.md)
 [^lib]: [aimdb-data-contracts crate docs](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-data-contracts/src/lib.rs)
 [^checklist]: [AimDB application checklist](https://github.com/aimdb-dev/aimdb/blob/main/docs/aimdb-agent-checklist.md)
+[^features]: [Contract features](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-data-contracts/Cargo.toml)
