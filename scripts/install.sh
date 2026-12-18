@@ -64,7 +64,7 @@ ensure_rust() {
     fi
     if has rustup; then
         say "adding Rust $RUST_VERSION (your default toolchain stays as it is)"
-        rustup toolchain install "$RUST_VERSION" --profile minimal </dev/null ||
+        rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update </dev/null ||
             warn "rustup could not install Rust $RUST_VERSION; run: rustup toolchain install $RUST_VERSION"
     elif has cargo; then
         warn "found $(cargo --version 2>/dev/null || echo cargo) without rustup."
