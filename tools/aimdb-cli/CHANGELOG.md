@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The install script no longer updates rustup itself when it adds the pinned toolchain to an existing rustup (`--no-self-update`).
+
 ## [0.9.0] - 2026-12-18
 
 ### Added
