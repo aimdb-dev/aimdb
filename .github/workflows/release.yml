@@ -168,6 +168,12 @@ jobs:
         aimdb-cli-v*) echo "NAME=aimdb CLI ${VERSION#aimdb-cli-v}" >> "$GITHUB_OUTPUT" ;;
         *) echo "NAME=$VERSION" >> "$GITHUB_OUTPUT" ;;
         esac
+        # A "-" after the version number marks a release candidate; the ones in
+        # "aimdb-cli-v" do not count.
+        case ${VERSION#aimdb-cli-v} in
+        *-*) echo "PRERELEASE=true" >> "$GITHUB_OUTPUT" ;;
+        *) echo "PRERELEASE=false" >> "$GITHUB_OUTPUT" ;;
+        esac
 
     - uses: actions/download-artifact@v8
       with:
@@ -228,7 +234,7 @@ jobs:
         draft: false
         # v4.0.0-rc.1, aimdb-cli-v0.9.0-rc.1: never the latest release, which
         # aimdb.dev/install redirects to.
-        prerelease: ${{ contains(steps.get_version.outputs.VERSION, '-') }}
+        prerelease: ${{ steps.get_version.outputs.PRERELEASE }}
         files: |
           release-assets/install.sh
           release-assets/aimdb-cli-installer.sh
