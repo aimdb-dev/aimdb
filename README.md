@@ -136,6 +136,28 @@ Run the pipeline with `cargo run`. With the default logger, look for three readi
 
 Press Ctrl+C to stop the pipeline.
 
+### Build with a coding agent
+
+The [AimDB skill](skills/aimdb/SKILL.md) helps a coding agent choose a
+buffer, wire a typed record and verify a migration in your own Rust project.
+It works without an MCP server.
+
+From the root of your application, copy the skill from an AimDB checkout.
+Choose the destination for your client.
+
+```sh
+aimdb=/path/to/aimdb
+dest=.agents/skills/aimdb  # Codex
+# dest=.claude/skills/aimdb  # Claude Code
+mkdir -p "$dest" && cp -i "$aimdb/skills/aimdb/SKILL.md" "$dest/"
+```
+
+Start a new session and invoke `$aimdb` in Codex or `/aimdb` in Claude Code.
+Try this request with an existing temperature sensor.
+
+> Add an AimDB record for the latest temperature. Show how a slow dashboard
+> catches up after two readings and run a test that verifies the final value.
+
 ### Build a weather station
 
 [`aimdb-weather-mesh`](https://github.com/aimdb-dev/aimdb-weather-mesh) provides station templates for publishing weather readings over MQTT. The hub calculates the dew point for each station and serves it over AimX.
