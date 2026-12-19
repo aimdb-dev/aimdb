@@ -142,7 +142,14 @@ The [AimDB skill](skills/aimdb/SKILL.md) helps a coding agent choose a
 buffer, wire a typed record and verify a migration in your own Rust project.
 It works without an MCP server.
 
-From the root of your application, copy the skill from an AimDB checkout.
+From your project root, install the [AimDB skill from Skills.sh](https://www.skills.sh/aimdb-dev/aimdb/aimdb)
+and select your coding agent.
+
+```sh
+npx skills add aimdb-dev/aimdb --skill aimdb
+```
+
+Alternatively, copy the skill from a local AimDB checkout.
 Choose the destination for your client.
 
 ```sh
