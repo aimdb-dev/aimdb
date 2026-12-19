@@ -249,7 +249,9 @@ The compiler checks that the migration steps form a chain. CI builds a [similar 
 
 ### 3. Watch your fleet
 
-In the [demo](https://aimdb.dev/demo), select **Watch teaser** to see a read-only agent monitor four native AimDB instances on one host. An operator restarts Alpha with v2. The agent detects the outage, recovery and schema change, then checks that the same sample reached the hub. The interactive browser demo exposes one hub and reports changes in the versions its stations send.
+[Watch the 60-second teaser](https://aimdb.dev/film/AimDB-launch.mp4). An operator upgrades Alpha to v2 while a read-only agent monitors four local AimDB instances. The agent detects the restart and schema change, then verifies that Alpha and the hub report the same sample ID and value.
+
+In the [interactive browser demo](https://aimdb.dev/demo), one hub tracks which schema version each station sends.
 
 To try the [CLI](tools/aimdb-cli/) locally, run these commands from the repository root on Linux or macOS.
 
