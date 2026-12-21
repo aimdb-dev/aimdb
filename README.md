@@ -259,10 +259,9 @@ The compiler checks that the migration steps form a chain. CI builds a [similar 
 In the [interactive browser demo](https://aimdb.dev/demo), one hub tracks which schema version each station sends.
 
 To try the [CLI](tools/aimdb-cli/) locally, run these commands from the repository root on Linux or macOS.
-The `transport-tcp` feature enables the `tcp://` endpoints used below.
 
 ```bash
-cargo install --locked --path tools/aimdb-cli --features transport-tcp
+cargo install --locked --path tools/aimdb-cli
 cargo run -p remote-access-demo --bin server
 ```
 

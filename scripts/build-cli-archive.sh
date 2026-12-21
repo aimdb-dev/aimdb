@@ -24,15 +24,13 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 GLIBC_FLOOR=2.28
-# transport-tcp so fleets on TCP are reachable out of the box.
-features=transport-tcp
 
 case "$target" in
     *-linux-gnu*)
-        cargo zigbuild --locked --profile dist -p aimdb-cli --features "$features" \
+        cargo zigbuild --locked --profile dist -p aimdb-cli \
             --target "$target.$GLIBC_FLOOR" ;;
     *-apple-darwin)
-        cargo build --locked --profile dist -p aimdb-cli --features "$features" --target "$target" ;;
+        cargo build --locked --profile dist -p aimdb-cli --target "$target" ;;
     *) echo "no CLI archive for $target" >&2; exit 1 ;;
 esac
 

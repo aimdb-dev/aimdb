@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `transport-tcp` is a default feature (#637). `--public` mode still ignores or rejects endpoints supplied by a client.
 - `get_record` reports `no_value` for a record with no current value, and `not_found` for an unknown name or a record without remote access (#596).
 - `transport-serial` is a default feature (#583). `discover_instances` also lists USB serial ports, each with an endpoint, status (`running`, `not_probed`, `no_answer`, `unavailable` + reason), USB identity and saved targets; `probe_serial: true` probes them, reusing a session the server already holds. Socket entries gain `transport`, `endpoint` and `status`. `--public` lists sockets only. Endpoints accept `@NAME` saved targets. The pool keys a serial port by device and baud, so `?baud=115200` and its omission share one session.
 - Version 0.11.0: the new `serve` and `install` modules are used by `aimdb-cli`, so it needs this version from crates.io; `make publish` now publishes `aimdb-mcp` before `aimdb-cli`.

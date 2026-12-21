@@ -395,18 +395,14 @@ clippy: clippy-operational-events
 	cargo clippy --package aimdb-client --no-default-features --features "transport-tcp" --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on CLI tools$(NC)\n"
 	cargo clippy --package aimdb-cli --all-targets -- -D warnings
-	@printf "$(YELLOW)  → Clippy on CLI tools (without the default serial transport)$(NC)\n"
+	@printf "$(YELLOW)  → Clippy on CLI tools (without the default transports)$(NC)\n"
 	cargo clippy --package aimdb-cli --no-default-features --all-targets -- -D warnings
-	@printf "$(YELLOW)  → Clippy on CLI tools (TCP transport)$(NC)\n"
-	cargo clippy --package aimdb-cli --features "transport-tcp" --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on CLI tools (YAML output)$(NC)\n"
 	cargo clippy --package aimdb-cli --features yaml --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on MCP server$(NC)\n"
 	cargo clippy --package aimdb-mcp --all-targets -- -D warnings
-	@printf "$(YELLOW)  → Clippy on MCP server (without the default serial transport)$(NC)\n"
+	@printf "$(YELLOW)  → Clippy on MCP server (without the default transports)$(NC)\n"
 	cargo clippy --package aimdb-mcp --no-default-features --all-targets -- -D warnings
-	@printf "$(YELLOW)  → Clippy on MCP server (TCP transport)$(NC)\n"
-	cargo clippy --package aimdb-mcp --features "transport-tcp" --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on persistence backend$(NC)\n"
 	cargo clippy --package aimdb-persistence --all-targets -- -D warnings
 	@printf "$(YELLOW)  → Clippy on persistence SQLite backend$(NC)\n"
