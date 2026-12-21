@@ -26,13 +26,12 @@ name = "aimdb_mcp"
 path = "src/lib.rs"
 
 [features]
-default = ["transport-serial"]
+default = ["transport-serial", "transport-tcp"]
 # The serial transport: an `endpoint` of `serial://…`, and serial ports in
 # `discover_instances`. On by default; it links no system library (ports are
 # listed from sysfs on Linux, not libudev).
 transport-serial = ["aimdb-client/transport-serial"]
-# Add the TCP transport to the endpoint resolver, so an `endpoint` of
-# `tcp://HOST:PORT` works.
+# The TCP transport: an `endpoint` of `tcp://HOST:PORT`. On by default.
 transport-tcp = ["aimdb-client/transport-tcp"]
 
 [dependencies]

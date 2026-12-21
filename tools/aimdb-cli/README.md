@@ -546,7 +546,7 @@ records pick one for links:
 | `unix:///tmp/aimdb.sock` / `uds:///tmp/aimdb.sock` | Unix domain socket |
 | `/tmp/aimdb.sock` (bare path) | Unix domain socket (the `unix://` shorthand) |
 | `serial:///dev/ttyACM0?baud=115200` | Serial/UART (`?baud=` defaults to 115200) |
-| `tcp://127.0.0.1:7001` | TCP (requires the `transport-tcp` build feature) |
+| `tcp://127.0.0.1:7001` | TCP |
 | `@board` | A target saved with `aimdb target add` |
 
 ```bash
@@ -562,7 +562,7 @@ aimdb --connect serial:///dev/ttyACM0?baud=115200 record list
 # A saved target
 aimdb --connect @board record list
 
-# TCP endpoint (CLI built with --features transport-tcp)
+# TCP endpoint
 aimdb --connect tcp://127.0.0.1:7001 record list
 ```
 
@@ -624,12 +624,12 @@ Targets live in `targets.json` in `$AIMDB_CONFIG_DIR`, else
 
 ### Transport features
 
-The Unix-socket and serial transports are built in by default. TCP is off by
-default:
+The Unix-socket, serial and TCP transports are built in by default. To leave
+some out, turn off the default features and add back the ones you need:
 
 ```bash
-cargo build --release -p aimdb-cli --features transport-tcp
-cargo build --release -p aimdb-cli --no-default-features   # no serial transport
+cargo build --release -p aimdb-cli --no-default-features   # Unix sockets only
+cargo build --release -p aimdb-cli --no-default-features --features transport-tcp
 ```
 
 ## Error Handling

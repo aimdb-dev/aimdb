@@ -29,7 +29,7 @@ Define typed records, react to changes, and evolve data contracts without updati
   <a href="https://aimdb.dev/demo">Live demo</a> ·
   <a href="#3-watch-your-fleet">CLI &amp; MCP</a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="docs/aimdb-usage-guide.md">Documentation</a> ·
+  <a href="docs/README.md">Documentation</a> ·
   <a href="#use-it-from-your-language">Python, C++, TypeScript</a> ·
   <a href="https://github.com/aimdb-dev/aimdb/discussions">Discussions</a>
 </p>
@@ -74,6 +74,8 @@ AimDB is especially useful when devices and services update on different schedul
 
 ### Your first typed pipeline
 
+You need [Rust 1.98 or newer](https://rustup.rs/) with Cargo.
+
 From a checkout of this repository, run `cargo run -p readme-quickstart` to try the [example](examples/readme-quickstart/src/main.rs).
 
 To build it in a new project, use both AimDB crates from `main`. The typed keys and tap API below are newer than the crates.io release.
@@ -87,35 +89,37 @@ cargo add tokio --features full
 Replace `src/main.rs` with the following code.
 
 ```rust
-use aimdb_core::{buffer::BufferCfg, AimDbBuilder};
+use aimdb_core::{buffer::BufferCfg, AimDbBuilder, Name};
 use aimdb_tokio_adapter::{TokioAdapter, TokioRecordRegistrarExt};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
-pub struct Temperature {
-    pub celsius: f32,
+pub struct PowerReading {
+    pub power_mw: u32,
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let key_temp_indoor_1 = aimdb_core::Name::<Temperature>::new("temp.indoor");
+    let power = Name::<PowerReading>::new("hub.power");
     let runtime = Arc::new(TokioAdapter::new()?);
     let mut builder = AimDbBuilder::new().runtime(runtime);
 
-    builder.configure(key_temp_indoor_1, |reg| {
-        reg.buffer(BufferCfg::SpmcRing { capacity: 16 })
+    builder.configure(power, |record| {
+        record
+            .buffer(BufferCfg::SpmcRing { capacity: 8 })
             .source(|ctx, producer| async move {
                 let time = ctx.time();
-                for celsius in [21.0, 22.5, 24.1] {
-                    producer.produce(Temperature { celsius });
+                for power_mw in [326_000, 327_000, 325_000] {
+                    producer.produce(PowerReading { power_mw });
                     time.sleep_secs(1).await;
                 }
             })
             // The tap's reader is subscribed during build, so the ring
             // captures the first reading.
             .tap(|ctx, mut reader| async move {
-                while let Ok(t) = reader.recv().await {
-                    ctx.log().info(&format!("temp: {:.1}°C", t.value.celsius));
+                while let Ok(sample) = reader.recv().await {
+                    ctx.log()
+                        .info(&format!("hub.power: {} mW", sample.value.power_mw));
                 }
             });
     });
@@ -129,12 +133,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 Run the pipeline with `cargo run`. With the default logger, look for three readings about a second apart.
 
 ```text
-[info] temp: 21.0°C
-[info] temp: 22.5°C
-[info] temp: 24.1°C
+[info] hub.power: 326000 mW
+[info] hub.power: 327000 mW
+[info] hub.power: 325000 mW
 ```
 
-Press Ctrl+C to stop the pipeline.
+Press Ctrl+C to stop the pipeline. The [Rust quickstart](https://aimdb.dev/quickstart)
+extends this hub to accept readings in both watts and milliwatts.
 
 ### Build with a coding agent
 
@@ -363,7 +368,7 @@ Good first issues are sized for a few hours and come with file pointers and acce
 
 Using AimDB somewhere? [Tell us about it](https://github.com/aimdb-dev/aimdb/discussions). We'd love to feature your project.
 
-Questions and ideas: [Discussions](https://github.com/aimdb-dev/aimdb/discussions) · Build and style rules: [CONTRIBUTING.md](CONTRIBUTING.md) · Release notes: [newsletter](https://buttondown.com/aimdb)
+Questions and ideas: [Discussions](https://github.com/aimdb-dev/aimdb/discussions) · Build and style rules: [CONTRIBUTING.md](CONTRIBUTING.md) · Release notes: [GitHub releases](https://github.com/aimdb-dev/aimdb/releases)
 
 ## License
 

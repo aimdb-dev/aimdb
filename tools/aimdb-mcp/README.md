@@ -114,7 +114,7 @@ Every tool that talks to an instance takes an optional `endpoint` argument — a
 | `unix:///tmp/aimdb.sock` / `uds:///tmp/aimdb.sock` | Unix domain socket |
 | `/tmp/aimdb.sock` (bare path) | Unix domain socket (the `unix://` shorthand) |
 | `serial:///dev/ttyACM0?baud=115200` | Serial/UART (`?baud=` defaults to 115200) |
-| `tcp://127.0.0.1:7001` | TCP (requires the `transport-tcp` build feature) |
+| `tcp://127.0.0.1:7001` | TCP |
 | `@board` | A target saved with `aimdb target add` (read on each call) |
 
 When a tool's `endpoint` is omitted, the server resolves it in this order:
@@ -181,9 +181,9 @@ an agent should be able to change a live system:
 The instance's own AimX security policy still applies: an instance running
 `SecurityPolicy::read_only()` refuses writes even with `--allow-writes`.
 
-The serial transport is **on by default**; build with `--no-default-features` to
-leave it out. TCP is off by default: build with `--features transport-tcp` to
-dial `tcp://` endpoints. `aimdb mcp` gets both transports from the `aimdb-cli`
+The serial and TCP transports are **on by default**; build with
+`--no-default-features` to leave both out, and add `--features transport-serial`
+or `--features transport-tcp` to keep one. `aimdb mcp` gets both transports from the `aimdb-cli`
 features of the same names.
 
 ### Test Server

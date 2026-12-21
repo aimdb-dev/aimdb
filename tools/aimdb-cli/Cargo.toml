@@ -62,14 +62,13 @@ chrono = "0.4"
 serde_yaml = { version = "0.9", optional = true }
 
 [features]
-default = ["transport-serial"]
+default = ["transport-serial", "transport-tcp"]
 yaml = ["serde_yaml"]
 # The serial transport: `--connect serial://…` and `aimdb serial list`. On by
 # default; it links no system library (ports are listed from sysfs on Linux,
 # not libudev).
 transport-serial = ["aimdb-client/transport-serial", "aimdb-mcp/transport-serial"]
-# Add the TCP transport to the endpoint resolver, so `--connect tcp://HOST:PORT`
-# works.
+# The TCP transport: `--connect tcp://HOST:PORT`. On by default.
 transport-tcp = ["aimdb-client/transport-tcp", "aimdb-mcp/transport-tcp"]
 
 [dev-dependencies]
@@ -77,6 +76,6 @@ tokio-test = "0.4"
 tempfile = "3"
 
 # The prebuilt CLI that https://aimdb.dev/install installs (dist-workspace.toml).
-# scripts/build-cli-archive.sh builds it, with transport-tcp.
+# scripts/build-cli-archive.sh builds it, with the default features.
 [package.metadata.dist]
 dist = true

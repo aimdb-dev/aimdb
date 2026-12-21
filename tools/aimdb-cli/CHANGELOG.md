@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `transport-tcp` is a default feature (#637), so `--connect tcp://HOST:PORT` and `aimdb mcp` reach TCP endpoints in a plain `cargo install`. `--no-default-features` now leaves out both serial and TCP.
+
 ### Fixed
 
 - The install script no longer updates rustup itself when it adds the pinned toolchain to an existing rustup (`--no-self-update`).
