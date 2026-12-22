@@ -14,8 +14,8 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-embassy-adapter
     title: "aimdb-embassy-adapter on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
-verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:19:41Z" }
+verified: { by: "human:lxsaah", at: "2026-12-22T20:32:27Z" }
 x-aimdb-crate-version: "0.8.0"
 ---
 
@@ -25,7 +25,7 @@ routed to `defmt`.[^readme] The firmware selects its Embassy HAL, executor
 and time driver, initialises the allocator before building AimDB, and
 passes `Arc::new(EmbassyAdapter::new())` to `AimDbBuilder::runtime()`.[^readme]
 
-Embassy projects need patched dependencies; see
+For a full setup, see
 [Embassy setup](../playbooks/embassy-setup.md) and
 [runtime adapters](../concepts/runtime-adapters.md).
 

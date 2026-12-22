@@ -20,8 +20,8 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-knx-connector
     title: "aimdb-knx-connector on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
-verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:19:41Z" }
+verified: { by: "human:lxsaah", at: "2026-12-22T20:32:27Z" }
 x-aimdb-crate-version: "0.6.0"
 ---
 
@@ -39,8 +39,7 @@ channels argument.[^v3]
 
 # Caveats
 
-It needs the patched `knx-pico` fork; see
-[Embassy setup](../playbooks/embassy-setup.md).[^guide]
+For Embassy builds, see [Embassy setup](../playbooks/embassy-setup.md).[^guide]
 
 # Version
 

@@ -359,10 +359,9 @@ later.
   one high-water mark for the main stack could be added later.
 - It does not judge. There is no verdict of `ok` or `degraded` in the first
   release; a reader, or a later join, decides from the records.
-- It does not make the adapter installable from crates.io. The workspace
-  patches `embassy-sync` from git (#386), and a patch is not published, so
-  an Embassy user depends on AimDB by git revision until that is resolved.
-  For the audience of this feature that is the larger obstacle.
+- It does not make the adapter installable from crates.io. That was blocked
+  on a git patch of `embassy-sync` (#386), since dropped for the 0.9.0
+  release; it takes the next release of the adapter.
 
 ### 7.1 What has to be fixed first
 
