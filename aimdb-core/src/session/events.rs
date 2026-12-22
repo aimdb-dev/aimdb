@@ -51,6 +51,9 @@ pub(crate) enum SessionEvent<'a> {
     ConnectionLimitReached {
         limit: usize,
     },
+    SessionOutOfMemory {
+        event_queue: usize,
+    },
     ListenerClosed {
         open_connections: usize,
     },
@@ -153,6 +156,12 @@ pub(crate) fn report(event: SessionEvent<'_>) {
         SessionEvent::ConnectionLimitReached { limit } => {
             log_warn!(target: target::SERVER, "max_connections={} reached, refusing client", limit)
         }
+        SessionEvent::SessionOutOfMemory { event_queue } => log_error!(
+            target: target::SERVER,
+            "not enough memory for a connection's event queue ({} updates), closing it; \
+             lower event_queue or max_connections, or enlarge the heap",
+            event_queue
+        ),
         SessionEvent::ListenerClosed { open_connections } => log_info!(
             target: target::SERVER,
             "listener closed; serving {} open connection(s) to their end",

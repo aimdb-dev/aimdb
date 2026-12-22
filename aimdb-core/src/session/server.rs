@@ -23,9 +23,10 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
+use core::sync::atomic::AtomicUsize;
 use core::task::{Context, Poll};
 
-use async_channel::Sender;
+use async_channel::{Receiver, Sender};
 use futures_channel::oneshot;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use futures_util::{select_biased, FutureExt};
@@ -59,9 +60,9 @@ pub struct SessionConfig {
     pub reports_session: bool,
 }
 
-/// Bound for the per-connection event funnel: pending outbound updates a
-/// connection may buffer before pumps start dropping.
-const EVENT_BUFFER: usize = 256;
+/// Heap that must stay free beside a new event funnel, for the small
+/// allocations a session makes next (channel header, session, reply buffers).
+const SESSION_HEADROOM: usize = 1024;
 
 /// One subscription update on its way back to the connection's send half.
 struct SubEvent {
@@ -72,6 +73,23 @@ struct SubEvent {
     topic: Option<Arc<str>>,
     ts: crate::clock::Stamp,
     data: Payload,
+}
+
+/// Build a connection's event funnel, or `None` when the heap cannot hold it.
+///
+/// `async_channel` allocates its ring infallibly, and a failed allocation halts
+/// a `no_std` device. So reserve the same memory fallibly first and release it
+/// right before the channel takes it. Nothing awaits in between; only an
+/// allocation from another thread or an interrupt could still get there first.
+fn event_funnel(capacity: usize) -> Option<(Sender<SubEvent>, Receiver<SubEvent>)> {
+    let capacity = capacity.max(1);
+    // A slot of the channel's ring: its state word and the event.
+    let mut ring: Vec<(AtomicUsize, SubEvent)> = Vec::new();
+    ring.try_reserve_exact(capacity).ok()?;
+    let mut headroom: Vec<u8> = Vec::new();
+    headroom.try_reserve_exact(SESSION_HEADROOM).ok()?;
+    drop((ring, headroom));
+    Some(async_channel::bounded(capacity))
 }
 
 /// What [`run_session`]'s `select_biased!` decided this iteration — extracted so
@@ -103,6 +121,9 @@ struct PumpEnd {
 /// subscription cannot starve the RPC path) incoming requests, outgoing
 /// subscription events, and reaping of finished subscription pumps. Dropping the
 /// engine cancels every live subscription.
+///
+/// Returns at once, closing the connection, when the heap cannot hold its event
+/// queue (see [`SessionLimits::event_queue`]).
 pub async fn run_session<C, D>(
     mut conn: Box<dyn Connection>,
     codec: &C,
@@ -130,13 +151,17 @@ pub async fn run_session<C, D>(
         }
     };
 
-    // Open the per-connection session once; the loop threads `&mut` into it.
-    let mut session = dispatch.open(&ctx);
-
     // Event funnel: every per-subscription pump sends updates here; the main loop
     // is the sole writer to the connection. Bounded, so a slow client cannot grow
     // it without limit — pumps drop on overflow (events carry a monotonic `seq`).
-    let (event_tx, event_rx) = async_channel::bounded::<SubEvent>(EVENT_BUFFER);
+    let Some((event_tx, event_rx)) = event_funnel(config.limits.event_queue) else {
+        report(SessionEvent::SessionOutOfMemory {
+            event_queue: config.limits.event_queue,
+        });
+        return;
+    };
+    // Open the per-connection session once; the loop threads `&mut` into it.
+    let mut session = dispatch.open(&ctx);
     // Per-connection subscription pumps; the engine future is their sole owner.
     // Each resolves to its own sub id and generation, so the loop can prune the
     // matching `cancels` entry (a no-op if Unsubscribe already removed it).

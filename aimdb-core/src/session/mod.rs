@@ -220,6 +220,15 @@ pub struct SessionLimits {
     pub max_connections: usize,
     /// Maximum live subscriptions per connection.
     pub max_subs_per_connection: usize,
+    /// Subscription updates a connection may hold while its client is slow to
+    /// take them; updates beyond that are dropped and reported as skipped.
+    /// `0` counts as `1`.
+    ///
+    /// Every connection allocates all slots when it opens (about 56 bytes each
+    /// on a 32-bit target), so size this together with
+    /// [`max_connections`](Self::max_connections) for the device's heap. A
+    /// connection whose queue does not fit is closed; the others keep running.
+    pub event_queue: usize,
 }
 
 impl Default for SessionLimits {
@@ -227,6 +236,7 @@ impl Default for SessionLimits {
         Self {
             max_connections: 16,
             max_subs_per_connection: 32,
+            event_queue: 256,
         }
     }
 }

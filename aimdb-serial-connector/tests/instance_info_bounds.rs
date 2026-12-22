@@ -105,6 +105,7 @@ async fn worst_case_identity_fits_serial_frames() {
             limits: SessionLimits {
                 max_connections: 1,
                 max_subs_per_connection: 8,
+                ..Default::default()
             },
             reads_hello: false,
             acks_subscribe: false,
