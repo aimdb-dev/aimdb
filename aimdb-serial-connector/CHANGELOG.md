@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`SerialClient` keeps the port open while its peer is silent.** It opts out of
+  the client engine's new redial after unanswered pings (#638): the line
+  outlives a reboot, and the pong already tells the client to start over.
 - **Mirrors resume after the peer restarts (#612).** A UART never closes, so
   when the board reset (or the host server restarted) a `SerialClient` saw no
   disconnect, kept subscriptions the new boot never had, and its mirrored

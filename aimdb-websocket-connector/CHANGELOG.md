@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The client reconnects when the server stops answering keepalive pings, after
+  three intervals (90 s by default) (#638).
 - **Builds with neither `server` nor `client`.** The `QueryRecord` re-export
   needs `aimdb-core/std`, which only those features turn on; it is now gated
   on them, so `--no-default-features` (alone or with `log`/`tracing`) compiles.

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The client reconnects when the server stops answering keepalive pings, after
+  three intervals (90 s by default) (#638).
+
 ### Changed
 
 - The bridge's error text covers `no_value`: `record.get` on a record with no current value (#596).

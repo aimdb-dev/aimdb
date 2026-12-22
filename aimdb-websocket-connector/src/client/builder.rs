@@ -85,7 +85,8 @@ impl WsClientConnectorBuilder {
 
     /// Set the keepalive ping interval in milliseconds (default: 30 000).
     ///
-    /// Set to 0 to disable keepalive pings.
+    /// After two unanswered pings and one more interval, the client reconnects.
+    /// Set to 0 to disable keepalive pings, and with them that detection.
     pub fn with_keepalive_ms(mut self, ms: u64) -> Self {
         self.keepalive_ms = ms;
         self
@@ -158,6 +159,7 @@ impl ConnectorBuilder for WsClientConnectorBuilder {
                 },
                 max_offline_queue: self.max_offline_queue,
                 sends_hello: false,
+                ..ClientConfig::default()
             };
 
             // ── Drive the shared client engine + record-mirroring pumps ──

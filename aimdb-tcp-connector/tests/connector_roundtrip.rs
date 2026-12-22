@@ -213,3 +213,33 @@ async fn a_policy_allowed_write_lands_through_the_built_server() {
         "the policy's writable marking must reach record metadata"
     );
 }
+
+/// A peer that went away without closing the socket: the connection opens and
+/// nothing ever comes back. The default client, which only mirrors, must notice
+/// and dial again (#638).
+#[tokio::test]
+async fn default_client_redials_a_silent_peer() {
+    let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = peer.local_addr().unwrap().port();
+
+    let mut builder = AimDbBuilder::new()
+        .runtime(Arc::new(TokioAdapter))
+        .with_connector(TcpClient::new(TokioNet::tcp(), "127.0.0.1", port));
+    builder.configure(aimdb_core::Name::<Setting>::new("setting"), |reg| {
+        reg.buffer(BufferCfg::SingleLatest)
+            .link_from("tcp://setting")
+            .with_deserializer(|_ctx, bytes: &[u8]| {
+                serde_json::from_slice(bytes)
+                    .map_err(|e| aimdb_core::IngestError::from(e.to_string()))
+            })
+            .finish();
+    });
+    let (_db, runner) = builder.build().await.expect("build db");
+    let running = tokio::spawn(runner.run());
+
+    let accept = |secs| tokio::time::timeout(Duration::from_secs(secs), peer.accept());
+    let _silent = accept(5).await.expect("the first dial").unwrap();
+    // Three windows of TCP_KEEPALIVE_MS, then the first redial delay.
+    accept(15).await.expect("no redial").unwrap();
+    running.abort();
+}

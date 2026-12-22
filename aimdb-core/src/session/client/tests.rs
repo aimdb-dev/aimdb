@@ -1466,3 +1466,91 @@ async fn steady_writes_do_not_suppress_the_keepalive() {
     let frames = drain(&mut server);
     assert!(frames.iter().any(|f| f == "P"), "no ping among {frames:?}");
 }
+
+// ---------------------------------------------------------------------------
+// #638: a peer that vanished without closing the connection.
+// ---------------------------------------------------------------------------
+
+/// A client that pings after 100 ms of silence and may redial.
+#[cfg(target_has_atomic = "64")]
+fn redialing_client(
+    max_unanswered_pings: u32,
+) -> (
+    ClientHandle,
+    BoxFut<'static, ()>,
+    UnboundedReceiver<Pipe>,
+    Arc<crate::executor::test_support::ManualClock>,
+) {
+    let runtime = SleepLog {
+        yield_on_sleep: true,
+        ..Default::default()
+    };
+    let clock = runtime.clock.clone();
+    let (tx, rx) = unbounded_channel();
+    let config = ClientConfig {
+        keepalive_interval: Some(100),
+        max_unanswered_pings,
+        ..ClientConfig::default()
+    };
+    let (handle, engine) = run_client(
+        PipeDialer(tx),
+        WireCodec,
+        config,
+        crate::RuntimeContext::new(Arc::new(runtime)),
+    );
+    (handle, engine, rx, clock)
+}
+
+/// The connection never closes, but nothing comes back: the client redials
+/// one window after the last allowed ping and replays its subscription.
+#[cfg(target_has_atomic = "64")]
+#[tokio::test]
+async fn a_silent_peer_is_redialed_after_its_unanswered_pings() {
+    let (handle, mut engine, mut servers, clock) = redialing_client(2);
+    let _stream = handle.subscribe_durable("tele").unwrap();
+    settle(&mut engine).await;
+    let mut silent = servers.try_recv().unwrap();
+    silent.subscribe_id("tele");
+    for _ in 0..2 {
+        ping_window(&mut engine, &clock, &mut silent).await;
+        assert!(servers.try_recv().is_err(), "redialed too early");
+    }
+    clock.advance(core::time::Duration::from_millis(100));
+    settle(&mut engine).await;
+    let mut next = servers.try_recv().expect("a redial");
+    next.subscribe_id("tele");
+}
+
+/// Any frame proves the peer alive, not only a pong: the count starts over.
+#[cfg(target_has_atomic = "64")]
+#[tokio::test]
+async fn any_frame_resets_the_unanswered_pings() {
+    let (handle, mut engine, mut servers, clock) = redialing_client(2);
+    let _stream = handle.subscribe_durable("tele").unwrap();
+    settle(&mut engine).await;
+    let mut server = servers.try_recv().unwrap();
+    let id = server.subscribe_id("tele");
+    for seq in 1..=4 {
+        for _ in 0..2 {
+            ping_window(&mut engine, &clock, &mut server).await;
+        }
+        server.reply(alloc::format!("E {id} {seq} v"));
+        settle(&mut engine).await;
+    }
+    assert!(servers.try_recv().is_err(), "no redial");
+}
+
+/// `0` never gives up, and neither does a client that could not redial.
+#[cfg(target_has_atomic = "64")]
+#[tokio::test]
+async fn a_line_that_cannot_be_redialed_keeps_pinging() {
+    for (handle, mut engine, mut servers, clock) in [redialing_client(0), greeting_client(true)] {
+        settle(&mut engine).await;
+        let mut silent = servers.try_recv().unwrap();
+        for _ in 0..6 {
+            ping_window(&mut engine, &clock, &mut silent).await;
+        }
+        assert!(servers.try_recv().is_err(), "no redial");
+        drop(handle);
+    }
+}

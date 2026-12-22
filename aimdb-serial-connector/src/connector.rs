@@ -157,6 +157,9 @@ impl SerialClient {
             .with_config(ClientConfig {
                 sends_hello: true,
                 keepalive_interval: Some(SERIAL_KEEPALIVE_MS),
+                // The port stays open through a reboot, and the pong tells the
+                // client to start over; reopening it could reset the board.
+                max_unanswered_pings: 0,
                 ..ClientConfig::default()
             })
     }

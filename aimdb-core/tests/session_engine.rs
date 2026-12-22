@@ -495,6 +495,7 @@ async fn echo_roundtrip_rpc_streaming_and_write() {
             keepalive_interval: None,
             max_offline_queue: 1024,
             sends_hello: true,
+            ..Default::default()
         },
         ctx,
     );
@@ -566,6 +567,7 @@ async fn failed_subscribe_ends_stream_via_ack() {
             keepalive_interval: None,
             max_offline_queue: 1024,
             sends_hello: false,
+            ..Default::default()
         },
         ctx,
     );
@@ -638,6 +640,7 @@ async fn oversized_snapshot_burst_completes_without_a_live_event() {
             keepalive_interval: None,
             max_offline_queue: 1024,
             sends_hello: false,
+            ..Default::default()
         },
         ctx,
     );
@@ -795,6 +798,7 @@ async fn ended_subscription_frees_its_cap_slot() {
             keepalive_interval: None,
             max_offline_queue: 1024,
             sends_hello: false,
+            ..Default::default()
         },
         ctx,
     );
@@ -1428,6 +1432,7 @@ async fn a_subscription_that_ends_on_its_own_is_reported() {
             keepalive_interval: None,
             max_offline_queue: 1024,
             sends_hello: false,
+            ..Default::default()
         },
         ctx,
     );

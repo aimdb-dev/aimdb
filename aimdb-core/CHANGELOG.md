@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking — client keepalive
+
+- `ClientConfig` gains `max_unanswered_pings` (#638), default 2: a silent peer is dropped after three keepalive intervals. `0` pings forever, as before; it has no effect without `reconnect` or a keepalive. Struct literals need the new field or `..Default::default()`.
+
 ### Breaking — session limits
 
 - `SessionLimits` and `AimxConfig` gain `event_queue`, the number of subscription updates a connection may hold for a slow client (#643). It was fixed at 256, which stays the default. Add `event_queue: 256` to existing full struct literals to preserve the previous behavior.
@@ -32,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A client with a keepalive ends the connection and redials when its peer stops answering (#638). Unanswered pings used to be counted but never acted on, so a reset board or a pulled cable was noticed only when the OS gave up on the socket.
 - A connection whose event queue does not fit the heap is closed and reported, and the other sessions keep running (#643). Before, one more client could halt a `no_std` board, because the queue was allocated infallibly.
 - **Breaking:** a session client notices a server that restarted behind a connection that stayed open, such as a serial line (#612). `Outbound::Pong` becomes `Pong { session: Option<bool> }`, and a server with the new `SessionConfig::reports_session` says in it whether a client `hello` opened a session on the connection; AimX writes it as `"session"` on the `pong` frame, only when set. A client that sent `hello` and hears `Some(false)` fails its pending calls, ends one-shot subscriptions, greets again and replays its durable subscriptions on the same connection. `ClientConfig::keepalive_interval` now counts only frames received from the server, so a client that writes steadily still pings a server that went quiet. Add `reports_session: false` to `SessionConfig` literals.
 - Inbound session mirrors (UDS, AimX and WebSocket clients) now recover after reconnects (#548). The engine replays subscriptions after queued outage commands, so registration cannot evict writes. Late-join snapshots refresh current values where available.
