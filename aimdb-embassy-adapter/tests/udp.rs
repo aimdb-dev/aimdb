@@ -90,10 +90,10 @@ async fn cable(mut tx: ch::TxRunner<'static, MTU>, mut rx: ch::RxRunner<'static,
     loop {
         let tx_slot = tx.tx_buf().await;
         let len = tx_slot.len();
-        let mut rx_slot = rx.rx_buf().await;
+        let rx_slot = rx.rx_buf().await;
         rx_slot[..len].copy_from_slice(&tx_slot[..len]);
-        tx_slot.tx_done();
-        rx_slot.rx_done(len);
+        tx.tx_done();
+        rx.rx_done(len);
     }
 }
 
