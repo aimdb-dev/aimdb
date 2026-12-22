@@ -83,6 +83,22 @@ pub struct ClientConfig {
     /// If the caller performs its own successful `hello` RPC instead, loss
     /// ends the connection so the caller can renegotiate its Welcome.
     pub keepalive_interval: Option<u64>,
+    /// End the connection and redial after this many keepalive pings in a row
+    /// went out without a single frame coming back. The connection ends one
+    /// window after the last of them: with the default of 2, a silent peer is
+    /// dropped after three [`keepalive_interval`](Self::keepalive_interval)s.
+    ///
+    /// Without this, a peer that vanished without closing the connection (a
+    /// reset board, a pulled cable) is noticed only when the transport gives
+    /// up, which can take minutes, or never for a client that only listens.
+    ///
+    /// `0` keeps pinging forever, for a line that outlives its peers and cannot
+    /// be redialed usefully, such as a UART. Ignored without
+    /// [`reconnect`](Self::reconnect) or a keepalive.
+    ///
+    /// A server answers pings between requests, so a call that takes longer
+    /// than the whole period also ends the connection.
+    pub max_unanswered_pings: u32,
     /// Capacity of the command channel, which buffers callers while the engine
     /// isn't draining it (a pending dial, the backoff between redials). A full
     /// channel evicts its oldest, visibly: a dropped `call` resolves
@@ -114,6 +130,7 @@ impl Default for ClientConfig {
             reconnect_jitter: true,
             max_reconnect_attempts: 0,
             keepalive_interval: None,
+            max_unanswered_pings: 2,
             max_offline_queue: 256,
             sends_hello: false,
         }
@@ -754,6 +771,9 @@ where
     // answering a ping from before a session restart would describe the old
     // session, so only pongs this connection asked for count.
     let mut pings_out: u32 = 0;
+    // Pings sent since the last received frame of any kind. Not `pings_out`:
+    // an event proves the peer alive as well as a pong does.
+    let mut pings_unheard: u32 = 0;
 
     // Handshake-as-caller, before serving commands: the codec's hello, which
     // also starts a fresh session on the server, or else a Ping/Pong.
@@ -854,6 +874,7 @@ where
                     Ok(None) | Err(_) => return Ended::Disconnected,
                 };
                 last_received = ctx.time().now().as_nanos();
+                pings_unheard = 0;
                 match codec.decode_outbound(&frame) {
                     // The reply to the handshake hello, which nobody awaits.
                     // Only a refusal is worth a word: the server keeps
@@ -1000,6 +1021,19 @@ where
                 let interval_ms = keepalive_ms.unwrap_or(0);
                 let idle_ms = ctx.time().now().as_nanos().saturating_sub(last_received) / 1_000_000;
                 if idle_ms >= interval_ms {
+                    let limit = config.max_unanswered_pings;
+                    // Both: enough pings, so a clock that jumped (a suspended
+                    // host) still gives the peer its chance to answer, and
+                    // enough time, so a timer that fires early does not cut it.
+                    let silence_ms = interval_ms.saturating_mul(u64::from(limit) + 1);
+                    if config.reconnect
+                        && limit != 0
+                        && pings_unheard >= limit
+                        && idle_ms >= silence_ms
+                    {
+                        report(SessionEvent::PeerSilent { pings: limit });
+                        return Ended::Disconnected;
+                    }
                     // Nothing received for a full window: ping and re-arm.
                     // The idle clock stays put, so a server that never
                     // answers is pinged once per window.
@@ -1009,6 +1043,7 @@ where
                             return Ended::Disconnected;
                         }
                         pings_out = pings_out.saturating_add(1);
+                        pings_unheard = pings_unheard.saturating_add(1);
                     }
                     keepalive_timer = Some(
                         ctx.time()

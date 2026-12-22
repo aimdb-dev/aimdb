@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — TCP mirrors notice a peer that restarted (#638)
+
+- `TcpClient` pings a silent peer every 2 s and redials after 6 s without an answer. The client engine does the same for any transport with a keepalive; `ClientConfig::max_unanswered_pings` sets the limit (**breaking** for struct literals). Serial clients keep their port open.
+
 ### Added — one-command CLI install (aimdb.dev/install)
 
 - `scripts/install.sh` installs the prebuilt `aimdb` CLI on Linux (x86_64, arm64, armv7) and macOS (x86_64, arm64) and, after asking, Rust through rustup at the version in `rust-toolchain.toml`, so `aimdb run --git` can build fleets. On ARM it picks the build by the userland, so 32-bit Raspberry Pi OS on a 64-bit kernel gets armv7. `--yes` answers for CI and containers; `--no-rust` installs only the CLI. It never needs sudo: a missing C linker only gets a hint. The script verifies the archive against SHA-256 checksums written into it at release time, and nothing runs if the download is cut off.

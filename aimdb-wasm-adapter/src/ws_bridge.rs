@@ -759,6 +759,7 @@ impl WsBridge {
             keepalive_interval: (config.keepalive_ms > 0).then_some(config.keepalive_ms as u64),
             max_offline_queue: config.max_offline_queue,
             sends_hello: false,
+            ..ClientConfig::default()
         };
         let dialer = WasmWsDialer {
             url: url.to_string(),

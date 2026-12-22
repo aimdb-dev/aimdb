@@ -16,8 +16,8 @@ use aimdb_core::connector::ConnectorBuilder;
 use aimdb_core::remote::{AimxConfig, SecurityPolicy};
 use aimdb_core::session::aimx::{AimxCodec, AimxDispatch};
 use aimdb_core::session::{
-    Dispatch, FramingDialer, FramingListener, OneShot, SessionClientConnector, SessionConfig,
-    SessionLimits, SessionServerConnector, StreamDialer, StreamListener,
+    ClientConfig, Dispatch, FramingDialer, FramingListener, OneShot, SessionClientConnector,
+    SessionConfig, SessionLimits, SessionServerConnector, StreamDialer, StreamListener,
 };
 use aimdb_core::{AimDb, DbError, DbResult};
 
@@ -91,6 +91,12 @@ pub fn framed_listener_bounded<L: StreamListener>(
     FramingListener::new(listener, LengthFramers::new(max_frame))
 }
 
+/// How long a [`TcpClient`] waits without hearing from the server before it
+/// pings it, in ms. After two unanswered pings and one more window it redials,
+/// so a peer that vanished without closing the socket (a reset board, a pulled
+/// cable) is noticed after about 6 s.
+pub const TCP_KEEPALIVE_MS: u64 = 2_000;
+
 /// Constructs a TCP session client connector over an adapter's dialer.
 pub struct TcpClient;
 
@@ -99,6 +105,12 @@ impl TcpClient {
     ///
     /// `dialer` comes from an adapter (`TokioNet::tcp()`, `EmbassyNet::tcp(..)`),
     /// which also resolves the host.
+    ///
+    /// The client pings a silent peer every [`TCP_KEEPALIVE_MS`] and redials when
+    /// it stops answering. `.with_config(...)` replaces the whole config: set
+    /// `keepalive_interval` there to keep this, because `ClientConfig::default()`
+    /// leaves it off and a mirror that only listens then never notices that its
+    /// peer restarted.
     #[allow(clippy::new_ret_no_self)]
     pub fn new<D: StreamDialer>(
         dialer: D,
@@ -121,6 +133,10 @@ impl TcpClient {
             AimxCodec,
         )
         .scheme(DEFAULT_SCHEME)
+        .with_config(ClientConfig {
+            keepalive_interval: Some(TCP_KEEPALIVE_MS),
+            ..ClientConfig::default()
+        })
     }
 }
 

@@ -81,6 +81,9 @@ pub(crate) enum SessionEvent<'a> {
     },
     HelloRefused,
     PeerSessionLost,
+    PeerSilent {
+        pings: u32,
+    },
     ReceiveFramingFailed,
     SendFrameRejected {
         bytes: usize,
@@ -202,6 +205,11 @@ pub(crate) fn report(event: SessionEvent<'_>) {
         SessionEvent::PeerSessionLost => log_warn!(
             target: target::CLIENT,
             "server holds no session for this client (it restarted?)"
+        ),
+        SessionEvent::PeerSilent { pings } => log_warn!(
+            target: target::CLIENT,
+            "peer answered none of {} keepalive ping(s): dropping the connection to redial",
+            pings
         ),
         SessionEvent::HelloRefused => log_error!(
             target: target::CLIENT,

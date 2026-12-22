@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Mirrors notice a peer that restarted (#638).** `TcpClient` now pings a silent
+  peer every `TCP_KEEPALIVE_MS` (2 s) and redials after 6 s without an answer.
+  Before, it had no keepalive, so a mirror that only listens could stay silent
+  forever after the peer was reset. A config passed through `.with_config(...)`
+  replaces this one; set `keepalive_interval` there.
+
 ### Added
 
 - **`TcpServer` reports its writable keys** (`ConnectorBuilder::writable_keys`), so

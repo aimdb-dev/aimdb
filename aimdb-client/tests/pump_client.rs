@@ -96,6 +96,7 @@ async fn pump_client_mirrors_record_both_directions() {
             keepalive_interval: None,
             max_offline_queue: 1024,
             sends_hello: false,
+            ..Default::default()
         }));
     cb.configure(key_cfg_1, |reg| {
         reg.buffer(BufferCfg::SingleLatest)
@@ -185,6 +186,7 @@ async fn three_outbound_routes_mirror_from_one_task() {
             keepalive_interval: None,
             max_offline_queue: 1024,
             sends_hello: false,
+            ..Default::default()
         })
     };
     let mut cb = AimDbBuilder::new()
