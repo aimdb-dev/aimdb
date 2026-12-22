@@ -21,7 +21,7 @@ sources:
     resource: https://crates.io/crates/aimdb-mqtt-connector
     title: "aimdb-mqtt-connector on crates.io"
 generated: { by: "process:claude-code", at: "2026-12-22T20:19:41Z" }
-verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
+verified: { by: "human:lxsaah", at: "2026-12-22T20:32:27Z" }
 x-aimdb-crate-version: "0.8.0"
 ---
 

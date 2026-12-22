@@ -17,7 +17,7 @@ sources:
     resource: https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html
     title: "Cargo version requirements"
 generated: { by: "process:claude-code", at: "2026-12-22T20:19:41Z" }
-verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
+verified: { by: "human:lxsaah", at: "2026-12-22T20:32:27Z" }
 ---
 
 Use this when you choose AimDB dependency versions.
