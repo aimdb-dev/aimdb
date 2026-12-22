@@ -10,7 +10,8 @@ sources:
   - id: adapter
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-embassy-adapter/README.md
     title: "aimdb-embassy-adapter README"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:19:41Z" }
+verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 ---
 
 Use this when you add AimDB to an Embassy firmware project. Start from
