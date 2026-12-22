@@ -23,9 +23,9 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-derive
     title: "aimdb-derive on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:50:41Z" }
 verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
-x-aimdb-crate-version: "0.3.0"
+x-aimdb-crate-version: "0.4.0"
 ---
 
 `aimdb-derive` holds AimDB's procedural macros.[^lib]
@@ -54,7 +54,7 @@ prefer the usage guide. The macro rejects `#[key_prefix]` with the error
 
 # Version
 
-Workspace manifest version: 0.3.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.3.0.[^crates-io]
+Workspace manifest version: 0.4.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.3.0.[^crates-io]
 
 [^manifest]: [aimdb-derive Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-derive/Cargo.toml)
 [^readme]: [aimdb-derive README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-derive/README.md)

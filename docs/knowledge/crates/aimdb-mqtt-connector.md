@@ -20,9 +20,9 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-mqtt-connector
     title: "aimdb-mqtt-connector on crates.io"
-generated: { by: "process:claude-code", at: "2026-12-22T20:19:41Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:50:41Z" }
 verified: { by: "human:lxsaah", at: "2026-12-22T20:32:27Z" }
-x-aimdb-crate-version: "0.8.0"
+x-aimdb-crate-version: "0.9.0"
 ---
 
 `aimdb-mqtt-connector` links records to MQTT topics in both directions.
@@ -54,7 +54,7 @@ For Embassy builds, see [Embassy setup](../playbooks/embassy-setup.md).[^guide]
 
 # Version
 
-Workspace manifest version: 0.8.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.8.0.[^crates-io]
+Workspace manifest version: 0.9.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.8.0.[^crates-io]
 
 [^manifest]: [aimdb-mqtt-connector Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-mqtt-connector/Cargo.toml)
 [^readme]: [aimdb-mqtt-connector README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-mqtt-connector/README.md)

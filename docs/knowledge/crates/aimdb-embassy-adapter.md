@@ -14,9 +14,9 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-embassy-adapter
     title: "aimdb-embassy-adapter on crates.io"
-generated: { by: "process:claude-code", at: "2026-12-22T20:19:41Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:50:41Z" }
 verified: { by: "human:lxsaah", at: "2026-12-22T20:32:27Z" }
-x-aimdb-crate-version: "0.8.0"
+x-aimdb-crate-version: "0.9.0"
 ---
 
 `aimdb-embassy-adapter` implements `RuntimeOps` on Embassy: a monotonic
@@ -50,7 +50,7 @@ executor tasks on the target board.[^readme]
 
 # Version
 
-Workspace manifest version: 0.8.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.8.0.[^crates-io]
+Workspace manifest version: 0.9.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.8.0.[^crates-io]
 
 [^manifest]: [aimdb-embassy-adapter Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-embassy-adapter/Cargo.toml)
 [^readme]: [aimdb-embassy-adapter README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-embassy-adapter/README.md)

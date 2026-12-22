@@ -44,9 +44,9 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-aimdb-sync = "0.7"
-aimdb-core = "3.0"
-aimdb-tokio-adapter = "0.8"
+aimdb-sync = "0.8"
+aimdb-core = "4.0"
+aimdb-tokio-adapter = "0.9"
 ```
 
 ### Basic Example

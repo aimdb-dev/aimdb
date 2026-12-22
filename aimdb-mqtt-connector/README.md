@@ -9,13 +9,13 @@ Add to your `Cargo.toml`:
 ```toml
 [dependencies]
 # The rumqttc backend (std): QoS 0-2, platform trust roots
-aimdb-mqtt-connector = { version = "0.8", features = ["std"] }
+aimdb-mqtt-connector = { version = "0.9", features = ["std"] }
 
 # The mountain-mqtt backend: any target that can supply a transport
-aimdb-mqtt-connector = { version = "0.8", default-features = false, features = ["embedded"] }
+aimdb-mqtt-connector = { version = "0.9", default-features = false, features = ["embedded"] }
 
 # ... or the Embassy convenience bundle, which adds the transport and clock
-aimdb-mqtt-connector = { version = "0.8", default-features = false, features = ["embassy-runtime"] }
+aimdb-mqtt-connector = { version = "0.9", default-features = false, features = ["embassy-runtime"] }
 ```
 
 The split is **std vs `no_std`**, not Tokio vs Embassy: the embedded backend
@@ -82,9 +82,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 Add to your `Cargo.toml`:
 ```toml
 [dependencies]
-aimdb-core = { version = "3.0", default-features = false }
-aimdb-embassy-adapter = { version = "0.8", default-features = false }
-aimdb-mqtt-connector = { version = "0.8", default-features = false, features = ["embassy-runtime"] }
+aimdb-core = { version = "4.0", default-features = false }
+aimdb-embassy-adapter = { version = "0.9", default-features = false }
+aimdb-mqtt-connector = { version = "0.9", default-features = false, features = ["embassy-runtime"] }
 ```
 
 Example:

@@ -1,6 +1,6 @@
 [package]
 name = "aimdb-data-contracts"
-version = "0.3.0"
+version = "0.4.0"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -52,21 +52,21 @@ serde_json = { workspace = true, optional = true }
 postcard = { version = "1.0", default-features = false, features = [
     "alloc",
 ], optional = true }
-aimdb-cdr = { version = "0.1.0", path = "../aimdb-cdr", optional = true, default-features = false, features = [
+aimdb-cdr = { version = "0.1.1", path = "../aimdb-cdr", optional = true, default-features = false, features = [
     "alloc",
 ] }
 
 # migration_chain! + #[derive(Linkable)] proc-macros (build-time only; no
 # target/runtime/no_std impact — see aimdb-derive). No cycle: aimdb-derive
 # emits token paths to this crate but does not depend on it.
-aimdb-derive = { version = "0.3.0", path = "../aimdb-derive", optional = true }
+aimdb-derive = { version = "0.4.0", path = "../aimdb-derive", optional = true }
 
 # Optional: shared by the `linkable`, `observable`, and `simulatable` registrar
 # ext traits (RecordRegistrar/RuntimeContext). 1.2.0 is the true minimum: the
 # `observable` feature's `.observe()` calls `RecordRegistrar::signal_gauge`,
 # added in 1.2.0. Note: aimdb-core requires the alloc feature for core
 # functionality.
-aimdb-core = { version = "3.0.0", path = "../aimdb-core", optional = true, default-features = false, features = [
+aimdb-core = { version = "4.0.0", path = "../aimdb-core", optional = true, default-features = false, features = [
     "alloc",
 ] }
 # `lock` only: tracing the wire shape, its hash, and reading `aimdb.lock`.

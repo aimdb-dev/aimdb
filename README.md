@@ -78,11 +78,11 @@ You need [Rust 1.98 or newer](https://rustup.rs/) with Cargo.
 
 From a checkout of this repository, run `cargo run -p readme-quickstart` to try the [example](examples/readme-quickstart/src/main.rs).
 
-To build it in a new project, use both AimDB crates from `main`. The typed keys and tap API below are newer than the crates.io release.
+To build it in a new project, add AimDB from crates.io.
 
 ```bash
 cargo new my-aimdb-app && cd my-aimdb-app
-cargo add --git https://github.com/aimdb-dev/aimdb --branch main aimdb-core aimdb-tokio-adapter
+cargo add aimdb-core@4 aimdb-tokio-adapter@0.9
 cargo add tokio --features full
 ```
 

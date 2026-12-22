@@ -23,9 +23,9 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-cli
     title: "aimdb-cli on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:50:41Z" }
 verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
-x-aimdb-crate-version: "0.8.0"
+x-aimdb-crate-version: "0.10.0"
 ---
 
 The `aimdb` CLI is a thin client over [AimX](../concepts/remote-access-aimx.md)
@@ -46,7 +46,7 @@ a protocol mismatch or a request timeout exits with 3.[^error]
 
 # Version
 
-Workspace manifest version: 0.8.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.8.0.[^crates-io]
+Workspace manifest version: 0.10.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.8.0.[^crates-io]
 
 [^manifest]: [aimdb-cli Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/tools/aimdb-cli/Cargo.toml)
 [^readme]: [aimdb CLI README](https://github.com/aimdb-dev/aimdb/blob/main/tools/aimdb-cli/README.md)

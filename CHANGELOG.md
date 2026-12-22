@@ -31,17 +31,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed — TCP mirrors notice a peer that restarted (#638)
+## [4.0.0] - 2026-12-22
 
-- `TcpClient` pings a silent peer every 2 s and redials after 6 s without an answer. The client engine does the same for any transport with a keepalive; `ClientConfig::max_unanswered_pings` sets the limit (**breaking** for struct literals). Serial clients keep their port open.
+### Fixed — the Embassy adapter builds from crates.io (#386)
+
+- `embassy-sync` 0.9.0 carries the poll methods the adapter needs, so the workspace no longer patches Embassy from git, and firmware that depends on `aimdb-embassy-adapter` needs no `[patch.crates-io]` entries.
 
 ### Fixed — one more client no longer halts a board (#643)
 
 - An AimX connection whose event queue does not fit the heap is closed instead of halting the device. `event_queue` on the TCP, serial and UDS servers sizes that queue; `SessionLimits` and `AimxConfig` gain the field (**breaking** for struct literals).
 
-### Fixed — the Embassy adapter builds from crates.io (#386)
+### Fixed — TCP mirrors notice a peer that restarted (#638)
 
-- `embassy-sync` 0.9.0 carries the poll methods the adapter needs, so the workspace no longer patches Embassy from git, and firmware that depends on `aimdb-embassy-adapter` needs no `[patch.crates-io]` entries.
+- `TcpClient` pings a silent peer every 2 s and redials after 6 s without an answer. The client engine does the same for any transport with a keepalive; `ClientConfig::max_unanswered_pings` sets the limit (**breaking** for struct literals). Serial clients keep their port open.
 
 ### Added — one-command CLI install (aimdb.dev/install)
 
@@ -1271,7 +1273,8 @@ This is an early release. Please report issues, suggest features, or contribute 
 
 ---
 
-[Unreleased]: https://github.com/aimdb-dev/aimdb/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/aimdb-dev/aimdb/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/aimdb-dev/aimdb/compare/v3.0.0...v4.0.0
 [3.0.0]: https://github.com/aimdb-dev/aimdb/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/aimdb-dev/aimdb/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/aimdb-dev/aimdb/compare/v1.0.0...v1.1.0

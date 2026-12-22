@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
 ### Added
 
 - **`history` (#580):** `AimxConnection::history(&HistoryQuery)` returns typed `QueryRecord` rows from `record.query`; a server without `with_persistence` fails with `not_found` and the message `history::NOT_ENABLED`; an `internal` error carries `history::TOO_LARGE_HINT`. A limit above `i64::MAX` is sent as `i64::MAX`. `HistoryQuery::from_args` parses `24h`-style durations and RFC 3339 (`history::parse_time`) and applies `history::DEFAULT_LIMIT` (50). `QueryRecord` is re-exported. New dependency: `chrono` (no default features).
@@ -204,7 +206,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[Unreleased]: https://github.com/aimdb-dev/aimdb/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/aimdb-dev/aimdb/compare/v4.0.0...HEAD
+[0.9.0]: https://github.com/aimdb-dev/aimdb/compare/v3.0.0...v4.0.0
 [0.8.0]: https://github.com/aimdb-dev/aimdb/compare/v2.0.0...v3.0.0
 [0.7.0]: https://github.com/aimdb-dev/aimdb/compare/v1.1.0...v2.0.0
 [0.6.0]: https://github.com/aimdb-dev/aimdb/compare/v0.5.0...v0.6.0

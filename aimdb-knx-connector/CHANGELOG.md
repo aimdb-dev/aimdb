@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
 ### Added
 
 - Inbound KNX links support three-level group-address patterns, named captures, and keyed routing on both runtimes (#579).
@@ -250,7 +252,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial beta release for production evaluation.
 
-[Unreleased]: https://github.com/aimdb-dev/aimdb/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/aimdb-dev/aimdb/compare/v4.0.0...HEAD
+[0.7.0]: https://github.com/aimdb-dev/aimdb/compare/v3.0.0...v4.0.0
 [0.6.0]: https://github.com/aimdb-dev/aimdb/compare/v2.0.0...v3.0.0
 [0.5.0]: https://github.com/aimdb-dev/aimdb/compare/v1.1.0...v2.0.0
 [0.4.0]: https://github.com/aimdb-dev/aimdb/compare/v0.3.1...v0.4.0

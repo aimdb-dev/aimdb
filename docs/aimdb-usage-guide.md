@@ -137,8 +137,9 @@ cd power-demo
 mkdir -p src/bin
 ```
 
-Replace `Cargo.toml` with the following manifest. All AimDB crates use
-one revision so the adapters, contracts and connectors agree on core types.
+Replace `Cargo.toml` with the following manifest. The versions are
+from one AimDB release, so the adapters, contracts and connectors agree on
+core types. They need Rust 1.98 or newer.
 
 ```toml
 [package]
@@ -151,10 +152,10 @@ default = ["sim"]
 sim = ["aimdb-data-contracts/simulatable", "dep:rand"]
 
 [dependencies]
-aimdb-core = { git = "https://github.com/aimdb-dev/aimdb", rev = "3e801ef08f8b36547c981f667030d4ea97406332", features = ["std"] }
-aimdb-data-contracts = { git = "https://github.com/aimdb-dev/aimdb", rev = "3e801ef08f8b36547c981f667030d4ea97406332", features = ["linkable-json"] }
-aimdb-tokio-adapter = { git = "https://github.com/aimdb-dev/aimdb", rev = "3e801ef08f8b36547c981f667030d4ea97406332", features = ["net"] }
-aimdb-tcp-connector = { git = "https://github.com/aimdb-dev/aimdb", rev = "3e801ef08f8b36547c981f667030d4ea97406332", features = ["std"] }
+aimdb-core = { version = "4.0", features = ["std"] }
+aimdb-data-contracts = { version = "0.4", features = ["linkable-json"] }
+aimdb-tokio-adapter = { version = "0.9", features = ["net"] }
+aimdb-tcp-connector = { version = "0.3", features = ["std"] }
 rand = { version = "0.10.1", default-features = false, optional = true }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt", "fs"] }
@@ -347,14 +348,14 @@ Once you have an Embassy project set up, add AimDB:
 ```toml
 [dependencies]
 # AimDB core and Embassy runtime adapter
-aimdb-core = { version = "3.0", default-features = false }
-aimdb-embassy-adapter = { version = "0.8", features = ["embassy-runtime"] }
+aimdb-core = { version = "4.0", default-features = false }
+aimdb-embassy-adapter = { version = "0.9", features = ["embassy-runtime"] }
 
 # Optional: KNX connector
-# aimdb-knx-connector = { version = "0.6", features = ["connector"], default-features = false }
+# aimdb-knx-connector = { version = "0.7", features = ["connector"], default-features = false }
 
 # Optional: MQTT connector
-# aimdb-mqtt-connector = { version = "0.8", features = ["embassy-runtime"], default-features = false }
+# aimdb-mqtt-connector = { version = "0.9", features = ["embassy-runtime"], default-features = false }
 
 # Embassy runtime (example for RP2040)
 embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread"] }
@@ -470,12 +471,12 @@ The KNX connector provides KNX/IP tunneling support for building automation syst
 **Add to Cargo.toml:**
 ```toml
 # Host. `std` is the runtime-neutral connector plus core's `std`.
-aimdb-knx-connector = { version = "0.6", features = ["std"] }
-aimdb-tokio-adapter = { version = "0.8", features = ["tokio-runtime", "net"] }
+aimdb-knx-connector = { version = "0.7", features = ["std"] }
+aimdb-tokio-adapter = { version = "0.9", features = ["tokio-runtime", "net"] }
 
 # Embedded. `connector` is the same code on `no_std + alloc`; the HAL already
 # provides a `critical-section` impl.
-aimdb-knx-connector = { version = "0.6", features = ["connector"], default-features = false }
+aimdb-knx-connector = { version = "0.7", features = ["connector"], default-features = false }
 ```
 
 **Example (Tokio):**
@@ -541,10 +542,10 @@ The MQTT connector enables pub/sub messaging with MQTT brokers.
 **Add to Cargo.toml:**
 ```toml
 # For Tokio
-aimdb-mqtt-connector = { version = "0.8", features = ["std"] }
+aimdb-mqtt-connector = { version = "0.9", features = ["std"] }
 
 # For Embassy
-aimdb-mqtt-connector = { version = "0.8", features = ["embassy-runtime"], default-features = false }
+aimdb-mqtt-connector = { version = "0.9", features = ["embassy-runtime"], default-features = false }
 ```
 
 **Example (Tokio):** a record linked to MQTT through a connector handle. The
@@ -552,7 +553,7 @@ record type is a contract (`Linkable`), so `subscribe` / `publish` use its own
 wire format and nothing restates it:
 
 ```toml
-aimdb-data-contracts = { version = "0.3", features = ["linkable-json"] }
+aimdb-data-contracts = { version = "0.4", features = ["linkable-json"] }
 serde = { version = "1", features = ["derive"] }
 ```
 
@@ -617,8 +618,8 @@ side.
 
 **Add to Cargo.toml:**
 ```toml
-aimdb-zenoh-connector = { version = "0.1", features = ["std"] }
-aimdb-data-contracts = { version = "0.3", features = ["ros2"] }   # #[derive(RosMessage)]
+aimdb-zenoh-connector = { version = "0.2", features = ["std"] }
+aimdb-data-contracts = { version = "0.4", features = ["ros2"] }   # #[derive(RosMessage)]
 ```
 
 ```rust
@@ -1023,7 +1024,7 @@ ButtonPress }` is enough.
 
 ```toml
 [dev-dependencies]
-aimdb-data-contracts = { version = "0.3", features = ["lock"] }
+aimdb-data-contracts = { version = "0.4", features = ["lock"] }
 ```
 
 It generates `pub const CATALOG: &[ContractId]` (contracts only, `no_std`)
@@ -1168,7 +1169,7 @@ join's `JoinTrigger::stamp()`.
 ### 🔧 Embassy Runtime
 The Embassy adapter uses `embassy-sync` 0.9 from crates.io. No `[patch.crates-io]` entries are needed.
 
-**Note:** `aimdb-embassy-adapter` 0.8.0 on crates.io predates this and cannot build its Embassy buffers without a patched `embassy-sync`. Use a later release or a git revision of AimDB.
+**Note:** `aimdb-embassy-adapter` 0.8.0 on crates.io predates this and cannot build its Embassy buffers without a patched `embassy-sync`. Use 0.9 or later.
 
 ## Issue Reporting
 
@@ -1216,7 +1217,7 @@ We're actively developing AimDB. Current priorities:
 2. ✅ MQTT connector (done)
 3. 🚧 Kafka connector (in progress)
 4. 📋 DDS connector (planned)
-5. 📋 Publish to crates.io (planned)
+5. ✅ Published on crates.io (done)
 
 Want something else? Open an issue with the `enhancement` label!
 
@@ -1226,15 +1227,15 @@ For maximum stability, you can pin to specific versions on crates.io:
 
 ```toml
 [dependencies]
-aimdb-core = "=3.0.0"
-aimdb-tokio-adapter = "=0.8.0"
-aimdb-mqtt-connector = "=0.8.0"
-aimdb-knx-connector = "=0.6.0"
+aimdb-core = "=4.0.0"
+aimdb-tokio-adapter = "=0.9.0"
+aimdb-mqtt-connector = "=0.9.0"
+aimdb-knx-connector = "=0.7.0"
 ```
 
 Or use standard semver:
 ```toml
 [dependencies]
-aimdb-core = "3.0"  # Will use latest 3.0.x
-aimdb-knx-connector = "0.6"  # Will use latest 0.6.x
+aimdb-core = "4.0"  # Any 4.x release
+aimdb-knx-connector = "0.7"  # Will use latest 0.7.x
 ```

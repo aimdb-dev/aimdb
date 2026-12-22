@@ -20,9 +20,9 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-sync
     title: "aimdb-sync on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:50:41Z" }
 verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
-x-aimdb-crate-version: "0.7.0"
+x-aimdb-crate-version: "0.8.0"
 ---
 
 `aimdb-sync` lets plain `fn main()` code produce and consume records. A
@@ -41,7 +41,7 @@ values.[^v3]
 
 # Version
 
-Workspace manifest version: 0.7.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.7.0.[^crates-io]
+Workspace manifest version: 0.8.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.7.0.[^crates-io]
 
 [^manifest]: [aimdb-sync Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-sync/Cargo.toml)
 [^readme]: [aimdb-sync README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-sync/README.md)
