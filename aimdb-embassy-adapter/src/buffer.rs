@@ -224,22 +224,32 @@ impl<
     /// after it starts listening). Registering here closes that window.
     ///
     /// Slot exhaustion (all `SUBS`/`WATCH_N` registration slots taken) is
-    /// recorded as `None` rather than panicking or failing `subscribe()`
+    /// recorded as `Exhausted` rather than panicking or failing `subscribe()`
     /// itself; it surfaces as `DbError::BufferClosed` on the first
     /// `poll_recv`/`try_recv` call (see [`EmbassyBufferReader`]).
     fn subscribe(&self) -> Self::Reader {
         match &*self.inner {
-            EmbassyBufferInner::SpmcRing(channel) => EmbassyBufferReader::SpmcRing {
-                subscriber: make_spmc_sub(channel).ok().map(Dangling::new),
-                buffer: Arc::clone(&self.inner),
-                #[cfg(feature = "observability")]
-                metrics: Arc::clone(&self.metrics),
+            EmbassyBufferInner::SpmcRing(channel) => match make_spmc_sub(channel) {
+                Ok(subscriber) => EmbassyBufferReader::SpmcRing {
+                    subscriber: Dangling::new(subscriber),
+                    buffer: Arc::clone(&self.inner),
+                    #[cfg(feature = "observability")]
+                    metrics: Arc::clone(&self.metrics),
+                },
+                Err(_) => EmbassyBufferReader::Exhausted {
+                    buffer_name: SPMC_BUFFER_NAME,
+                },
             },
-            EmbassyBufferInner::Watch(watch) => EmbassyBufferReader::Watch {
-                receiver: make_watch_rx(watch).ok().map(Dangling::new),
-                buffer: Arc::clone(&self.inner),
-                #[cfg(feature = "observability")]
-                metrics: Arc::clone(&self.metrics),
+            EmbassyBufferInner::Watch(watch) => match make_watch_rx(watch) {
+                Ok(receiver) => EmbassyBufferReader::Watch {
+                    receiver: Dangling::new(receiver),
+                    buffer: Arc::clone(&self.inner),
+                    #[cfg(feature = "observability")]
+                    metrics: Arc::clone(&self.metrics),
+                },
+                Err(_) => EmbassyBufferReader::Exhausted {
+                    buffer_name: WATCH_BUFFER_NAME,
+                },
             },
             EmbassyBufferInner::Mailbox(_) => EmbassyBufferReader::Mailbox {
                 buffer: Arc::clone(&self.inner),
@@ -379,7 +389,7 @@ type WatchRx<T, const WATCH_N: usize> = WatchReceiver<'static, CriticalSectionRa
 /// into it, so `drop(reader)` frees the buffer while that borrow still counts
 /// as live: undefined behavior, even though nothing reads through it.
 /// `MaybeUninit` contents carry no such promise. It also hides the reference's
-/// niche, so an `Option<Dangling<_>>` needs its own discriminant.
+/// niche, so avoid `Option<Dangling<_>>`: it needs its own discriminant.
 struct Dangling<S>(MaybeUninit<S>);
 
 impl<S> Dangling<S> {
@@ -454,12 +464,9 @@ fn make_watch_rx<T: Clone + Send + 'static, const WATCH_N: usize>(
 /// The persistent Subscriber/Receiver is registered **eagerly, at
 /// `subscribe()` time** — not lazily on first poll — closing the
 /// subscribe→first-poll window where a message produced before that first
-/// poll was silently missed. Slot exhaustion is recorded as `None` and
-/// surfaces as `DbError::BufferClosed` on first use (see `poll_recv`/
-/// `try_recv`) — reconstructed fresh from `SPMC_BUFFER_NAME`/
-/// `WATCH_BUFFER_NAME` rather than stored, since `DbError` is not `Clone`
-/// (it wraps non-`Clone` types like `std::io::Error` in some `std`-only
-/// variants) and the message is always the same fixed text per buffer kind.
+/// poll was silently missed. Slot exhaustion is recorded as
+/// [`Exhausted`](Self::Exhausted) and surfaces as `DbError::BufferClosed` on
+/// first use.
 // `EmbassyBufferInner` is deliberately private (implementation detail, not
 // supported API), but enum variant fields can't carry a visibility narrower
 // than their enum — unlike struct fields, which default private. Silencing
@@ -481,7 +488,7 @@ pub enum EmbassyBufferReader<
         // declaration order, so `subscriber` MUST be declared — and
         // therefore dropped — before `buffer`. Reordering these fields
         // reopens a use-after-free; see the SAFETY comment on make_spmc_sub.
-        subscriber: Option<Dangling<SpmcSub<T, CAP, SUBS, PUBS>>>,
+        subscriber: Dangling<SpmcSub<T, CAP, SUBS, PUBS>>,
         buffer: Arc<EmbassyBufferInner<T, CAP, SUBS, PUBS, WATCH_N>>,
         /// Shared counter state (cloned from the parent buffer at subscribe time).
         #[cfg(feature = "observability")]
@@ -490,7 +497,7 @@ pub enum EmbassyBufferReader<
     Watch {
         // Same drop-order requirement as `SpmcRing::subscriber`; see
         // make_watch_rx's SAFETY comment.
-        receiver: Option<Dangling<WatchRx<T, WATCH_N>>>,
+        receiver: Dangling<WatchRx<T, WATCH_N>>,
         buffer: Arc<EmbassyBufferInner<T, CAP, SUBS, PUBS, WATCH_N>>,
         #[cfg(feature = "observability")]
         metrics: Arc<BufferCounters>,
@@ -500,6 +507,10 @@ pub enum EmbassyBufferReader<
         #[cfg(feature = "observability")]
         metrics: Arc<BufferCounters>,
     },
+    /// Every subscriber slot was taken at `subscribe()` time; each receive
+    /// returns `DbError::BufferClosed`. A variant rather than an `Option` around
+    /// the subscriber, which would grow every reader by 8 bytes.
+    Exhausted { buffer_name: &'static str },
 }
 
 impl<
@@ -518,14 +529,9 @@ impl<
                 metrics,
                 ..
             } => {
-                let Some(sub) = subscriber else {
-                    return Poll::Ready(Err(DbError::BufferClosed {
-                        buffer_name: String::from(SPMC_BUFFER_NAME),
-                    }));
-                };
                 // Poll directly via embassy-sync's public `poll_next_message`
                 // (no future box, no allocation per message; lag preserved).
-                match sub.get_mut().poll_next_message(cx) {
+                match subscriber.get_mut().poll_next_message(cx) {
                     Poll::Ready(WaitResult::Message(value)) => {
                         #[cfg(feature = "observability")]
                         metrics.increment_consumed();
@@ -547,21 +553,14 @@ impl<
                 #[cfg(feature = "observability")]
                 metrics,
                 ..
-            } => {
-                let Some(rx) = receiver else {
-                    return Poll::Ready(Err(DbError::BufferClosed {
-                        buffer_name: String::from(WATCH_BUFFER_NAME),
-                    }));
-                };
-                match rx.get_mut().poll_changed(cx) {
-                    Poll::Ready(value) => {
-                        #[cfg(feature = "observability")]
-                        metrics.increment_consumed();
-                        Poll::Ready(Ok(value))
-                    }
-                    Poll::Pending => Poll::Pending,
+            } => match receiver.get_mut().poll_changed(cx) {
+                Poll::Ready(value) => {
+                    #[cfg(feature = "observability")]
+                    metrics.increment_consumed();
+                    Poll::Ready(Ok(value))
                 }
-            }
+                Poll::Pending => Poll::Pending,
+            },
             EmbassyBufferReader::Mailbox {
                 buffer,
                 #[cfg(feature = "observability")]
@@ -579,6 +578,11 @@ impl<
                     Poll::Pending => Poll::Pending,
                 }
             }
+            EmbassyBufferReader::Exhausted { buffer_name } => {
+                Poll::Ready(Err(DbError::BufferClosed {
+                    buffer_name: String::from(*buffer_name),
+                }))
+            }
         }
     }
 
@@ -590,15 +594,10 @@ impl<
                 metrics,
                 ..
             } => {
-                let Some(sub) = subscriber else {
-                    return Err(DbError::BufferClosed {
-                        buffer_name: String::from(SPMC_BUFFER_NAME),
-                    });
-                };
                 // Lag-honest: `try_next_message` (not the
                 // `_pure` variant) surfaces `WaitResult::Lagged` instead of
                 // silently discarding it, mirroring `poll_recv` above.
-                match sub.get_mut().try_next_message() {
+                match subscriber.get_mut().try_next_message() {
                     Some(WaitResult::Message(value)) => {
                         #[cfg(feature = "observability")]
                         metrics.increment_consumed();
@@ -620,21 +619,14 @@ impl<
                 #[cfg(feature = "observability")]
                 metrics,
                 ..
-            } => {
-                let Some(rx) = receiver else {
-                    return Err(DbError::BufferClosed {
-                        buffer_name: String::from(WATCH_BUFFER_NAME),
-                    });
-                };
-                match rx.get_mut().try_changed() {
-                    Some(value) => {
-                        #[cfg(feature = "observability")]
-                        metrics.increment_consumed();
-                        Ok(value)
-                    }
-                    None => Err(DbError::BufferEmpty),
+            } => match receiver.get_mut().try_changed() {
+                Some(value) => {
+                    #[cfg(feature = "observability")]
+                    metrics.increment_consumed();
+                    Ok(value)
                 }
-            }
+                None => Err(DbError::BufferEmpty),
+            },
             EmbassyBufferReader::Mailbox {
                 buffer,
                 #[cfg(feature = "observability")]
@@ -652,6 +644,9 @@ impl<
                     Err(_) => Err(DbError::BufferEmpty),
                 }
             }
+            EmbassyBufferReader::Exhausted { buffer_name } => Err(DbError::BufferClosed {
+                buffer_name: String::from(*buffer_name),
+            }),
         }
     }
 }
@@ -762,6 +757,16 @@ mod tests {
     //       --no-default-features --features "alloc,embassy-sync,embassy-time" \
     //       test_reader_outlives_buffer_no_uaf
     // ========================================================================
+
+    /// A reader is its subscriber, its `Arc`s and one word for the variant tag.
+    #[test]
+    fn reader_size_budget() {
+        let mut budget = size_of::<SpmcSub<u32, 4, 2, 1>>() + 2 * size_of::<usize>();
+        if cfg!(feature = "observability") {
+            budget += size_of::<usize>();
+        }
+        assert!(size_of::<EmbassyBufferReader<u32, 4, 2, 1, 2>>() <= budget);
+    }
 
     #[test]
     fn test_reader_outlives_buffer_no_uaf() {
