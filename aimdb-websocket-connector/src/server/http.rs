@@ -257,6 +257,7 @@ async fn ws_upgrade_handler(
             // loop, and the cap is enforced above by `try_connection_guard`.
             max_connections: usize::MAX,
             max_subs_per_connection: state.max_subs_per_connection,
+            ..SessionLimits::default()
         },
         reads_hello: false,
         acks_subscribe: true,

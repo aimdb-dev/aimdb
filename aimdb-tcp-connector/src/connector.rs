@@ -183,6 +183,14 @@ impl<L> TcpServer<L> {
         self
     }
 
+    /// Subscription updates a connection may hold for a slow client (default
+    /// 256). Each connection allocates all of them when it opens, about 14 KB on
+    /// a 32-bit target by default, so lower it on a device with a small heap.
+    pub fn event_queue(mut self, updates: usize) -> Self {
+        self.config = self.config.event_queue(updates);
+        self
+    }
+
     /// Override the scheme this connector registers.
     pub fn scheme(mut self, scheme: impl Into<String>) -> Self {
         self.scheme = scheme.into();
@@ -214,6 +222,7 @@ where
                 limits: SessionLimits {
                     max_connections: config.max_connections,
                     max_subs_per_connection: config.max_subs_per_connection,
+                    event_queue: config.event_queue,
                 },
                 reads_hello: false,
                 acks_subscribe: false,

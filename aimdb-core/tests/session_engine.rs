@@ -775,6 +775,7 @@ async fn ended_subscription_frees_its_cap_slot() {
             limits: SessionLimits {
                 max_connections: 16,
                 max_subs_per_connection: 2,
+                ..Default::default()
             },
             reads_hello: false,
             acks_subscribe: false,
@@ -843,6 +844,46 @@ async fn ended_subscription_frees_its_cap_slot() {
     drop(c);
     let _ = client.await;
     server.abort();
+}
+
+/// `event_queue` bounds what a connection holds for its client: the echo's three
+/// updates are ready at once, so a queue of one keeps the first and drops the
+/// rest. `0` counts as one instead of panicking.
+#[tokio::test]
+async fn event_queue_bounds_the_updates_a_connection_holds() {
+    for event_queue in [0, 1] {
+        let (listener, dialer) = transport_pair();
+        let server = tokio::spawn(serve(
+            listener,
+            Arc::new(LineCodec),
+            Arc::new(EchoDispatch {
+                writes: Arc::new(Mutex::new(Vec::new())),
+            }),
+            SessionConfig {
+                limits: SessionLimits {
+                    event_queue,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ));
+        let ctx = aimdb_core::RuntimeContext::new(Arc::new(TestClock));
+        let (handle, client_fut) = run_client(dialer, LineCodec, silent_peer_config(), ctx);
+        let client = tokio::spawn(client_fut);
+
+        let mut updates = handle.subscribe("a").unwrap();
+        let mut seen = Vec::new();
+        while let Ok(Some(Ok(update))) =
+            tokio::time::timeout(Duration::from_secs(2), updates.next()).await
+        {
+            seen.push(update.data.to_vec());
+        }
+        assert_eq!(seen, [b"a#1".to_vec()], "event_queue={event_queue}");
+
+        drop((handle, updates));
+        let _ = client.await;
+        server.abort();
+    }
 }
 
 // ===========================================================================
@@ -1217,6 +1258,7 @@ async fn feed_session() -> (
             limits: SessionLimits {
                 max_connections: 1,
                 max_subs_per_connection: 8,
+                ..Default::default()
             },
             reads_hello: false,
             acks_subscribe: false,

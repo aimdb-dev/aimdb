@@ -30,6 +30,11 @@ pub struct AimxConfig {
     /// until one is released via `record.unsubscribe`.
     pub max_subs_per_connection: usize,
 
+    /// Subscription updates a connection may hold while its client is slow to
+    /// take them, allocated in full when it opens. Lower it on a device with a
+    /// small heap; see `SessionLimits::event_queue`.
+    pub event_queue: usize,
+
     /// Optional authentication token
     pub auth_token: Option<String>,
 
@@ -46,6 +51,7 @@ impl AimxConfig {
     /// - Security policy: Read-only
     /// - Max connections: 16
     /// - Max subscriptions per connection: 32
+    /// - Event queue per connection: 256 updates
     /// - No auth token
     /// - Socket permissions: 0o600 (owner-only)
     pub fn uds_default() -> Self {
@@ -54,6 +60,7 @@ impl AimxConfig {
             security_policy: SecurityPolicy::ReadOnly,
             max_connections: 16,
             max_subs_per_connection: 32,
+            event_queue: 256,
             auth_token: None,
             socket_permissions: Some(0o600),
         }
@@ -80,6 +87,12 @@ impl AimxConfig {
     /// Sets the maximum number of concurrent subscriptions per connection
     pub fn max_subs_per_connection(mut self, max: usize) -> Self {
         self.max_subs_per_connection = max;
+        self
+    }
+
+    /// Sets how many subscription updates a connection may hold for a slow client
+    pub fn event_queue(mut self, updates: usize) -> Self {
+        self.event_queue = updates;
         self
     }
 
@@ -224,6 +237,7 @@ mod tests {
         assert_eq!(config.socket_path, "/tmp/aimdb.sock");
         assert_eq!(config.max_connections, 16);
         assert_eq!(config.max_subs_per_connection, 32);
+        assert_eq!(config.event_queue, 256);
         assert!(matches!(config.security_policy, SecurityPolicy::ReadOnly));
         assert!(config.auth_token.is_none());
     }
@@ -235,12 +249,14 @@ mod tests {
             .socket_path("/var/run/aimdb.sock")
             .max_connections(32)
             .max_subs_per_connection(8)
+            .event_queue(16)
             .auth_token("secret-token")
             .socket_permissions(0o660);
 
         assert_eq!(config.socket_path, "/var/run/aimdb.sock");
         assert_eq!(config.max_connections, 32);
         assert_eq!(config.max_subs_per_connection, 8);
+        assert_eq!(config.event_queue, 16);
         assert_eq!(config.auth_token, Some("secret-token".to_string()));
         assert_eq!(config.socket_permissions, Some(0o660));
     }

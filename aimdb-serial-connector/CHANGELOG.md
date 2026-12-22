@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`SerialServer::event_queue(updates)`** sizes the queue each connection allocates for
+  a slow client (#643). Lower it on a device with a small heap: the default
+  of 256 takes about 14 KB per connection on a 32-bit target.
+
 ### Fixed
 
 - **Mirrors resume after the peer restarts (#612).** A UART never closes, so

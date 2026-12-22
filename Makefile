@@ -202,6 +202,7 @@ test: test-operational-events test-build-info-link
 	cargo test --package aimdb-core --lib --features "std,connector-session" session::
 	@printf "$(YELLOW)  → Testing aimdb-core connector-session engines (session_engine)$(NC)\n"
 	cargo test --package aimdb-core --features "std,connector-session" --test session_engine
+	cargo test --package aimdb-core --features "std,connector-session" --test session_out_of_memory
 	@printf "$(YELLOW)  → Testing aimdb-client (engine-based AimX client + UDS round-trip)$(NC)\n"
 	cargo test --package aimdb-client
 	@printf "$(YELLOW)  → Testing aimdb-client (endpoint resolver, serial transport arm)$(NC)\n"

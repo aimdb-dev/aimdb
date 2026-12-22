@@ -149,6 +149,13 @@ impl UdsServer {
         self
     }
 
+    /// Subscription updates a connection may hold for a slow client (default
+    /// 256). Each connection allocates all of them when it opens.
+    pub fn event_queue(mut self, updates: usize) -> Self {
+        self.config = self.config.event_queue(updates);
+        self
+    }
+
     /// Socket file permissions (octal mode, e.g. `0o600`).
     pub fn socket_permissions(mut self, mode: u32) -> Self {
         self.config = self.config.socket_permissions(mode);
@@ -179,6 +186,7 @@ impl ConnectorBuilder for UdsServer {
                 limits: SessionLimits {
                     max_connections: config.max_connections,
                     max_subs_per_connection: config.max_subs_per_connection,
+                    event_queue: config.event_queue,
                 },
                 reads_hello: false,
                 // AimX's subscribe ack stays implicit (events flow); no ack frame.
