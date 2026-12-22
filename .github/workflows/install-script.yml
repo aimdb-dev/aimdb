@@ -167,7 +167,7 @@ jobs:
         path: release-assets
     - name: Set up QEMU
       if: matrix.platform
-      uses: docker/setup-qemu-action@v3
+      uses: docker/setup-qemu-action@v4
     - name: Serve the test release over HTTPS
       run: scripts/install-test/start-server.sh release-assets
     - name: Run the cases
