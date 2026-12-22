@@ -108,6 +108,20 @@ async fn reaches(db: &AimDb, want: u64, within: Duration) -> bool {
 
 #[tokio::test]
 async fn a_mirror_resumes_after_the_board_resets() {
+    resumes_after(Duration::from_millis(150)).await;
+}
+
+/// A slow reboot, down for eight keepalive windows. The client cannot redial a
+/// line it was handed, so it must keep pinging instead of giving up on the
+/// silent board (#638), or nobody is there to greet the next boot.
+#[tokio::test]
+async fn a_mirror_resumes_after_a_slow_reboot() {
+    resumes_after(Duration::from_millis(800)).await;
+}
+
+/// Reset the board twice, `down` for that long each time, and expect the mirror
+/// to carry on over the same line.
+async fn resumes_after(down: Duration) {
     let key = aimdb_core::Name::<Temp>::new("temp");
     // The line: the client holds one end for its whole life.
     let (client_end, line_end) = tokio::io::duplex(64 * 1024);
@@ -168,7 +182,7 @@ async fn a_mirror_resumes_after_the_board_resets() {
 
     for generation in 2..=3u64 {
         board.reset(&sink).await;
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::sleep(down).await;
         // The new boot already has a value: the client catches up from the
         // snapshot of its new subscription, without a further write.
         let base = generation * 100;
