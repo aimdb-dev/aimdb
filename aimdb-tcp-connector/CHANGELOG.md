@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
 ### Fixed
 
 - **Mirrors notice a peer that restarted (#638).** `TcpClient` now pings a silent

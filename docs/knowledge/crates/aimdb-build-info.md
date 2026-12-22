@@ -17,9 +17,9 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-build-info
     title: "aimdb-build-info on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:50:41Z" }
 verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
-x-aimdb-crate-version: "0.1.0"
+x-aimdb-crate-version: "0.1.1"
 ---
 
 `aimdb-build-info` writes a section that identifies a build: name,
@@ -33,7 +33,7 @@ image once per binary.[^readme] `aimdb instance info` and MCP
 
 # Version
 
-Workspace manifest version: 0.1.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.1.0.[^crates-io]
+Workspace manifest version: 0.1.1.[^manifest] Latest on crates.io as of 2026-12-18: 0.1.0.[^crates-io]
 
 [^manifest]: [aimdb-build-info Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-build-info/Cargo.toml)
 [^readme]: [aimdb-build-info README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-build-info/README.md)

@@ -9,9 +9,9 @@ router such as `rmw_zenohd`.
 
 ```toml
 [dependencies]
-aimdb-zenoh-connector = { version = "0.1", features = ["std"] }
+aimdb-zenoh-connector = { version = "0.2", features = ["std"] }
 # ROS 2 message types: #[derive(RosMessage)]
-aimdb-data-contracts = { version = "0.3", features = ["ros2"] }
+aimdb-data-contracts = { version = "0.4", features = ["ros2"] }
 ```
 
 | Feature | What it adds |

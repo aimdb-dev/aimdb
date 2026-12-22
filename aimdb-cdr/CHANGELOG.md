@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-22
+
 ### Added
 
 - `from_bytes_with_consumed` returns the consumed byte count, including the

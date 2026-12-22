@@ -9,9 +9,9 @@ Add to your `Cargo.toml`:
 ```toml
 [dependencies]
 # `std` is the host leg.
-aimdb-knx-connector = { version = "0.6", features = ["std"] }
+aimdb-knx-connector = { version = "0.7", features = ["std"] }
 # The host also needs the adapter's UDP socket and clock.
-aimdb-tokio-adapter = { version = "0.8", features = ["tokio-runtime", "net"] }
+aimdb-tokio-adapter = { version = "0.9", features = ["tokio-runtime", "net"] }
 ```
 
 ## Features

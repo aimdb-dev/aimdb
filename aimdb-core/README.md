@@ -20,8 +20,8 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-aimdb-core = "3.0"
-aimdb-tokio-adapter = "0.8"  # or aimdb-embassy-adapter / aimdb-wasm-adapter
+aimdb-core = "4.0"
+aimdb-tokio-adapter = "0.9"  # or aimdb-embassy-adapter / aimdb-wasm-adapter
 ```
 
 ### Define Records

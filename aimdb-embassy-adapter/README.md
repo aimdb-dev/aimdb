@@ -8,8 +8,8 @@ Add the adapter to your firmware's dependencies:
 
 ```toml
 [dependencies]
-aimdb-core = { version = "3.0", default-features = false, features = ["alloc"] }
-aimdb-embassy-adapter = { version = "0.8", features = ["embassy-runtime"] }
+aimdb-core = { version = "4.0", default-features = false, features = ["alloc"] }
+aimdb-embassy-adapter = { version = "0.9", features = ["embassy-runtime"] }
 ```
 
 Select your board's Embassy HAL, executor, and time driver in the application.

@@ -20,9 +20,9 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-core
     title: "aimdb-core on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:50:41Z" }
 verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
-x-aimdb-crate-version: "3.0.0"
+x-aimdb-crate-version: "4.0.0"
 ---
 
 `aimdb-core` is the crate every AimDB application depends on. It provides a
@@ -59,7 +59,7 @@ newer than the crates.io release, and installs the crates from `main`.[^root-rea
 
 # Version
 
-Workspace manifest version: 3.0.0.[^manifest] Latest on crates.io as of 2026-12-18: 3.0.0.[^crates-io]
+Workspace manifest version: 4.0.0.[^manifest] Latest on crates.io as of 2026-12-18: 3.0.0.[^crates-io]
 
 [^manifest]: [aimdb-core Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/Cargo.toml)
 [^readme]: [aimdb-core README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-core/README.md)

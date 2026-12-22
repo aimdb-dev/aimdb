@@ -1,6 +1,6 @@
 [package]
 name = "aimdb-cli"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2021"
 rust-version.workspace = true
 authors.workspace = true
@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 # AimDB client library
-aimdb-client = { version = "0.8.0", path = "../../aimdb-client" }
+aimdb-client = { version = "0.9.0", path = "../../aimdb-client" }
 
 # `aimdb mcp`: the MCP server, as a subcommand.
 # No default features, so this crate's `transport-*` features decide.
@@ -27,7 +27,7 @@ aimdb-mcp = { version = "0.11.0", path = "../aimdb-mcp", default-features = fals
 # `observability` keeps the optional RecordMetadata fields (signal_stats,
 # stage_profiling, buffer metrics) in the client-side struct — without it
 # serde silently drops them from `record list --format json` output.
-aimdb-core = { version = "3.0.0", path = "../../aimdb-core", features = [
+aimdb-core = { version = "4.0.0", path = "../../aimdb-core", features = [
     "std",
     "observability",
 ] }

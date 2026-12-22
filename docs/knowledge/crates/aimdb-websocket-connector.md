@@ -17,9 +17,9 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-websocket-connector
     title: "aimdb-websocket-connector on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:50:41Z" }
 verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
-x-aimdb-crate-version: "0.4.0"
+x-aimdb-crate-version: "0.5.0"
 ---
 
 `aimdb-websocket-connector` has two modes. The default `server` accepts
@@ -37,7 +37,7 @@ read.[^v3]
 
 # Version
 
-Workspace manifest version: 0.4.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.4.0.[^crates-io]
+Workspace manifest version: 0.5.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.4.0.[^crates-io]
 
 [^manifest]: [aimdb-websocket-connector Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-websocket-connector/Cargo.toml)
 [^lib]: [aimdb-websocket-connector crate docs](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-websocket-connector/src/lib.rs)

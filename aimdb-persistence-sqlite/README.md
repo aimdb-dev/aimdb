@@ -12,8 +12,8 @@ executor is never blocked.
 
 ```toml
 [dependencies]
-aimdb-persistence        = "0.3"
-aimdb-persistence-sqlite = "0.3"
+aimdb-persistence        = "0.4"
+aimdb-persistence-sqlite = "0.4"
 ```
 
 SQLite is **bundled** (via `rusqlite`'s `bundled` feature) — no system SQLite
@@ -22,7 +22,7 @@ is needed.
 Optional features:
 
 ```toml
-aimdb-persistence-sqlite = { version = "0.3", features = ["tracing"] }
+aimdb-persistence-sqlite = { version = "0.4", features = ["tracing"] }
 ```
 
 ## Quick Start

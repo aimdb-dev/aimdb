@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-22
+
 ### Added
 
 - **`query_record` tool (#580):** a record's or pattern's stored history (`record.query`), with `since` / `until` (`24h` or RFC 3339) and `limit` (the newest rows per record, default 50). Rows carry `topic`, `time` (RFC 3339 UTC), `ts_ms` and `value`. Offered by default, not in `--public` mode. An instance without `with_persistence` is reported as such; a TCP `internal` error or a timeout names the transport's frame limit as the likely cause.
@@ -235,7 +237,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[Unreleased]: https://github.com/aimdb-dev/aimdb/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/aimdb-dev/aimdb/compare/v4.0.0...HEAD
+[0.11.0]: https://github.com/aimdb-dev/aimdb/compare/v3.0.0...v4.0.0
 [0.10.0]: https://github.com/aimdb-dev/aimdb/compare/v2.0.0...v3.0.0
 [0.9.0]: https://github.com/aimdb-dev/aimdb/compare/v1.1.0...v2.0.0
 [0.8.0]: https://github.com/aimdb-dev/aimdb/compare/aimdb-mcp-v0.7.0...aimdb-mcp-v0.8.0

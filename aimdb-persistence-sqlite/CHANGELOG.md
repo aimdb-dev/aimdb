@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
 ### Fixed
 
 - **Retention cleanup keeps each record's newest row (#588).** `cleanup`
@@ -16,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **Upgrade `rusqlite` 0.32 → 0.41 (bundled SQLite 3.54.1)** to fix
+- **Upgrade `rusqlite` 0.32 → 0.44 (bundled SQLite 3.55.0)** to fix
   RUSTSEC-2026-0459 / CVE-2026-119375: SQLite before 3.54.0 could return
   uninitialized page-cache memory when opening a database alongside a crafted
   `-wal` file with a mismatched page size.
@@ -94,7 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[Unreleased]: https://github.com/aimdb-dev/aimdb/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/aimdb-dev/aimdb/compare/v4.0.0...HEAD
+[0.4.0]: https://github.com/aimdb-dev/aimdb/compare/v3.0.0...v4.0.0
 [0.3.0]: https://github.com/aimdb-dev/aimdb/compare/v2.0.0...v3.0.0
 [0.2.0]: https://github.com/aimdb-dev/aimdb/compare/v1.1.0...v2.0.0
 [0.1.1]: https://github.com/aimdb-dev/aimdb/compare/aimdb-persistence-sqlite-v0.1.0...aimdb-persistence-sqlite-v0.1.1

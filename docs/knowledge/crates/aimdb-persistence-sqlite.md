@@ -14,9 +14,9 @@ sources:
   - id: crates-io
     resource: https://crates.io/crates/aimdb-persistence-sqlite
     title: "aimdb-persistence-sqlite on crates.io"
-generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:50:41Z" }
 verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
-x-aimdb-crate-version: "0.3.0"
+x-aimdb-crate-version: "0.4.0"
 ---
 
 `aimdb-persistence-sqlite` stores record history in a local SQLite file.
@@ -32,7 +32,7 @@ adapter.[^readme]
 
 # Version
 
-Workspace manifest version: 0.3.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.3.0.[^crates-io]
+Workspace manifest version: 0.4.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.3.0.[^crates-io]
 
 [^manifest]: [aimdb-persistence-sqlite Cargo.toml](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-persistence-sqlite/Cargo.toml)
 [^readme]: [aimdb-persistence-sqlite README](https://github.com/aimdb-dev/aimdb/blob/main/aimdb-persistence-sqlite/README.md)

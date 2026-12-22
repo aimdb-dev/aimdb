@@ -10,7 +10,7 @@ sources:
   - id: adapter
     resource: https://github.com/aimdb-dev/aimdb/blob/main/aimdb-embassy-adapter/README.md
     title: "aimdb-embassy-adapter README"
-generated: { by: "process:claude-code", at: "2026-12-22T20:19:41Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:50:41Z" }
 verified: { by: "human:lxsaah", at: "2026-12-22T20:32:27Z" }
 ---
 
@@ -36,7 +36,7 @@ an Embassy project created with Embassy's own guide.[^guide]
 - Size buffer capacities for the device heap, and watch executor task
   sizes on the board.[^adapter]
 - `aimdb-embassy-adapter` 0.8.0 on crates.io still needs a patched
-  `embassy-sync`; use a later release or a git revision of AimDB.[^guide]
+  `embassy-sync`; use 0.9 or later.[^guide]
 
 # Examples
 
