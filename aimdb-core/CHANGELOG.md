@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking — session limits
 
-- `SessionLimits` and `AimxConfig` gain `event_queue`, the number of subscription updates a connection may hold for a slow client (#643). It was fixed at 256, which stays the default. Struct literals need the new field or `..Default::default()`.
+- `SessionLimits` and `AimxConfig` gain `event_queue`, the number of subscription updates a connection may hold for a slow client (#643). It was fixed at 256, which stays the default. Add `event_queue: 256` to existing full struct literals to preserve the previous behavior.
 
 ### Added
 
