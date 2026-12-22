@@ -76,6 +76,7 @@ async fn every_client_on_one_serial_line_gets_its_events() {
             limits: SessionLimits {
                 max_connections: 1,
                 max_subs_per_connection: 8,
+                ..Default::default()
             },
             reads_hello: false,
             acks_subscribe: false,

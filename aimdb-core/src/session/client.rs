@@ -37,7 +37,7 @@ use crate::AimDb;
 
 /// Capacity of a subscription's client-side event sink. Bounded (was
 /// `unbounded`) so a slow consumer can't grow memory without limit under a fast
-/// wildcard set; matches the server's per-connection `EVENT_BUFFER`. On overflow
+/// wildcard set; matches the server's default [`event_queue`](super::SessionLimits::event_queue). On overflow
 /// the run loop drops the update and lets the loss surface as a `seq` gap
 /// (`SubUpdate::skipped`) on the next delivered update — for late-join snapshots
 /// too, which a wildcard subscription can burst well past this cap.

@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`TcpServer::event_queue(updates)`** sizes the queue each connection allocates for
+  a slow client (#643). Lower it on a device with a small heap: the default
+  of 256 takes about 14 KB per connection on a 32-bit target.
 - **`TcpServer` reports its writable keys** (`ConnectorBuilder::writable_keys`), so
   `build()` counts remote write access on `.single_writer()` records (#550).
 
