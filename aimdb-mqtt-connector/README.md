@@ -4,8 +4,6 @@ MQTT connector for AimDB - supports both std (Tokio) and no_std (Embassy) enviro
 
 ## Installation
 
-⚠️ **Important**: For Embassy runtime support, this connector requires a patched version of `mountain-mqtt` with updated Embassy dependencies.
-
 Add to your `Cargo.toml`:
 
 ```toml

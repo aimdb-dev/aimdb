@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `embassy-sync` 0.9.0 from crates.io replaces the patched 0.8.0 (#386). The
+  `embassy-sync` feature, and so `embassy-runtime`, now builds from crates.io
+  without a `[patch.crates-io]` entry.
+- Buffer readers no longer hold a plain `'static` borrow into the buffer they
+  own, which Miri reports as undefined behavior on drop with `embassy-sync`
+  0.9 (#386).
+- **Breaking:** `EmbassyBufferReader` has a new `Exhausted` variant for a
+  subscribe that found no free slot; `subscriber` and `receiver` are no longer
+  `Option`s (#386).
 - Taps, transforms and join inputs take their ring (`SUBS`) or SingleLatest
   (`WATCH_N`) subscriber slot during `build()`, not on their first poll
   (#564). A tap's `Reader<T>` holds its slot from then on.

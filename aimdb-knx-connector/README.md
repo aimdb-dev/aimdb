@@ -4,8 +4,6 @@ KNX/IP connector for AimDB - enables bidirectional communication with KNX buildi
 
 ## Installation
 
-⚠️ **Important**: This connector currently requires a patched version of `knx-pico` with critical bug fixes that are not yet published to crates.io.
-
 Add to your `Cargo.toml`:
 
 ```toml
@@ -14,18 +12,7 @@ Add to your `Cargo.toml`:
 aimdb-knx-connector = { version = "0.6", features = ["std"] }
 # The host also needs the adapter's UDP socket and clock.
 aimdb-tokio-adapter = { version = "0.8", features = ["tokio-runtime", "net"] }
-
-# REQUIRED: Patch knx-pico to use fork with bug fixes
-[patch.crates-io]
-knx-pico = { git = "https://github.com/aimdb-dev/knx-pico.git", branch = "master" }
 ```
-
-**Why the patch?**
-- Fixes DPT 9 (float) encoding/decoding bug
-- Prevents panic on malformed telegrams
-- Embassy dependency compatibility
-
-We're working with upstream to get these changes merged. Once published, the patch won't be needed.
 
 ## Features
 

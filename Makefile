@@ -806,24 +806,11 @@ PUBLISH_ORDER := \
 # host verification build can never succeed. Nothing in the workspace depends on
 # it, so phase 1 still packages it — manifest, metadata and version resolution
 # stay covered — and only the build is skipped.
-#
-# Narrower than PUBLISH_NO_VERIFY below on purpose: `aimdb-embassy-adapter` does
-# verify on the host, and skips verification at publish time for an unrelated
-# reason (see there).
 PUBLISH_HOST_UNBUILDABLE := aimdb-wasm-adapter
 PUBLISH_VERIFIABLE := $(filter-out $(PUBLISH_HOST_UNBUILDABLE),$(PUBLISH_ORDER))
 
 # Crates published without a verification build.
-#
-# `aimdb-embassy-adapter` needs embassy-sync's `poll_next_message` /
-# `poll_changed`. Those are merged upstream but absent from the released 0.8.0,
-# so the workspace supplies them through `[patch.crates-io]` (Cargo.toml).
-# Patches are never published, and the vendored copy carries the same `0.8.0`
-# version number as the registry release, so no version mismatch flags it: the
-# packaged crate's `embassy-sync` feature cannot build for a downstream user
-# until a release carries those APIs. Drop this entry — and the patch — once
-# one does (issue #242).
-PUBLISH_NO_VERIFY := aimdb-embassy-adapter aimdb-wasm-adapter
+PUBLISH_NO_VERIFY := $(PUBLISH_HOST_UNBUILDABLE)
 
 publish:
 	@printf "$(GREEN)Publishing AimDB crates to crates.io...$(NC)\n"

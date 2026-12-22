@@ -1,7 +1,7 @@
 ---
 type: Playbook
 title: "Pin AimDB versions"
-description: "How to pin AimDB crates, which versions match this revision, and when the [patch.crates-io] entries can go."
+description: "How to pin AimDB crates, which versions match this revision, and which old [patch.crates-io] entries to remove."
 tags: [versions, dependencies]
 sources:
   - id: guide
@@ -16,8 +16,8 @@ sources:
   - id: cargo
     resource: https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html
     title: "Cargo version requirements"
-generated: { by: "human:lxsaah", at: "2026-12-18T21:10:54Z" }
-verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
+generated: { by: "process:claude-code", at: "2026-12-22T20:19:41Z" }
+verified: { by: "human:lxsaah", at: "2026-12-22T20:32:27Z" }
 ---
 
 Use this when you choose AimDB dependency versions.
@@ -35,8 +35,10 @@ Use this when you choose AimDB dependency versions.
 3. **Upgrade AimX peers together.** AimDB 3.0 speaks AimX 4.0, which
    refuses AimX 3.x peers at `hello`. Servers, clients, the CLI, the MCP
    server and browser bridges move at the same time.[^v3]
-4. **Drop patches when upstream publishes.** Delete a `[patch.crates-io]`
-   entry once its fix is released upstream.[^guide]
+4. **Remove old patches.** Delete `[patch.crates-io]` entries that earlier
+   AimDB guides asked for. This revision needs none, but the published
+   `aimdb-embassy-adapter` 0.8.0 still needs a patched
+   `embassy-sync`.[^guide]
 
 # Caveats
 

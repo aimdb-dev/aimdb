@@ -360,22 +360,6 @@ aimdb-embassy-adapter = { version = "0.8", features = ["embassy-runtime"] }
 embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread"] }
 embassy-time = { version = "0.5", features = ["generic-queue-16"] } # REQUIRED — see note below
 embassy-rp = { version = "0.2", features = ["time-driver"] }
-
-# CRITICAL: Patch dependencies for compatibility
-[patch.crates-io]
-# Required: Embassy fork with latest upstream main
-embassy-executor = { git = "https://github.com/aimdb-dev/embassy.git", branch = "main" }
-embassy-time = { git = "https://github.com/aimdb-dev/embassy.git", branch = "main" }
-embassy-sync = { git = "https://github.com/aimdb-dev/embassy.git", branch = "main" }
-embassy-futures = { git = "https://github.com/aimdb-dev/embassy.git", branch = "main" }
-# Add other embassy-* crates as needed (embassy-rp, embassy-stm32, etc.)
-
-# Required: KNX connector dependencies
-knx-pico = { git = "https://github.com/aimdb-dev/knx-pico.git", branch = "master" }
-
-# Required: MQTT connector dependencies
-mountain-mqtt = { git = "https://github.com/aimdb-dev/mountain-mqtt.git", branch = "main" }
-mountain-mqtt-embassy = { git = "https://github.com/aimdb-dev/mountain-mqtt.git", branch = "main" }
 ```
 
 > **Required: `embassy-time` generic timer queue.** AimDB drives every
@@ -492,10 +476,6 @@ aimdb-tokio-adapter = { version = "0.8", features = ["tokio-runtime", "net"] }
 # Embedded. `connector` is the same code on `no_std + alloc`; the HAL already
 # provides a `critical-section` impl.
 aimdb-knx-connector = { version = "0.6", features = ["connector"], default-features = false }
-
-# REQUIRED PATCH (bug fixes not yet on crates.io)
-[patch.crates-io]
-knx-pico = { git = "https://github.com/aimdb-dev/knx-pico.git", branch = "master" }
 ```
 
 **Example (Tokio):**
@@ -565,11 +545,6 @@ aimdb-mqtt-connector = { version = "0.8", features = ["std"] }
 
 # For Embassy
 aimdb-mqtt-connector = { version = "0.8", features = ["embassy-runtime"], default-features = false }
-
-# REQUIRED PATCH for Embassy (version compatibility)
-[patch.crates-io]
-mountain-mqtt = { git = "https://github.com/aimdb-dev/mountain-mqtt.git", branch = "main" }
-mountain-mqtt-embassy = { git = "https://github.com/aimdb-dev/mountain-mqtt.git", branch = "main" }
 ```
 
 **Example (Tokio):** a record linked to MQTT through a connector handle. The
@@ -1190,57 +1165,10 @@ join's `JoinTrigger::stamp()`.
 - **aimdb-sync**: Synchronous API wrapper
 - **aimdb-client**: Remote database access (AimX protocol)
 
-### 🔧 Embassy Runtime Requires Patch
-The Embassy adapter depends on a forked version of Embassy tracking the latest upstream main. You **must** include these patches for Embassy projects:
+### 🔧 Embassy Runtime
+The Embassy adapter uses `embassy-sync` 0.9 from crates.io. No `[patch.crates-io]` entries are needed.
 
-```toml
-[patch.crates-io]
-embassy-executor = { git = "https://github.com/aimdb-dev/embassy.git", branch = "main" }
-embassy-time = { git = "https://github.com/aimdb-dev/embassy.git", branch = "main" }
-embassy-sync = { git = "https://github.com/aimdb-dev/embassy.git", branch = "main" }
-embassy-futures = { git = "https://github.com/aimdb-dev/embassy.git", branch = "main" }
-# Add other embassy-* crates as needed (embassy-rp, embassy-stm32, etc.)
-```
-
-**Why this is needed:**
-- Tracks latest Embassy upstream main branch
-- Ensures compatibility with AimDB's Embassy adapter
-- Includes latest bug fixes and improvements from Embassy project
-
-**Note:** Tokio-only projects do not need Embassy patches.
-
-### 🔧 KNX Connector Requires Patch
-The KNX connector depends on a forked version of `knx-pico` with critical bug fixes. You **must** include this patch:
-
-```toml
-[patch.crates-io]
-knx-pico = { git = "https://github.com/aimdb-dev/knx-pico.git", branch = "master" }
-```
-
-**Carried patches in the fork (on top of upstream 0.3.0):**
-1. **NPDU length off-by-one** (not yet upstreamed, see [cc90202/knx-pico#4](https://github.com/cc90202/knx-pico/issues/4)):
-   the length octet counts the APCI octet plus the data octets, so the data
-   slice is `[9 .. 8 + npdu_length)`. Upstream uses `7 + npdu_length`, which
-   panics on 6-bit telegrams (`npdu_length = 1`) and silently drops the value
-   of single-octet ones (`npdu_length = 2`, e.g. DPT 5.001).
-2. **`LDataFrame::six_bit_value`**: reads the 6-bit datapoint out of the APCI
-   octet, so callers need no raw-byte indexing.
-3. **Embassy compatibility**: Uses workspace-local embassy checkout
-
-The DPT 9 (float) encoding/decoding fix landed upstream in knx-pico 0.3.0.
-
-### 🔧 MQTT Connector Requires Patch (Embassy Only)
-For Embassy runtime support, the MQTT connector requires patched `mountain-mqtt` dependencies:
-
-```toml
-[patch.crates-io]
-mountain-mqtt = { git = "https://github.com/aimdb-dev/mountain-mqtt.git", branch = "main" }
-mountain-mqtt-embassy = { git = "https://github.com/aimdb-dev/mountain-mqtt.git", branch = "main" }
-```
-
-**Why?**
-- Embassy dependency version compatibility with our workspace
-- Optional for Tokio-only usage, but recommended for consistency
+**Note:** `aimdb-embassy-adapter` 0.8.0 on crates.io predates this and cannot build its Embassy buffers without a patched `embassy-sync`. Use a later release or a git revision of AimDB.
 
 ## Issue Reporting
 
@@ -1273,7 +1201,6 @@ We encourage you to test AimDB and report issues!
 - Solution: Reduce telegram sending rate or upgrade network
 
 **"Panic on malformed telegram"**
-- Make sure you're using the patched knx-pico (see Cargo.toml above)
 - Enable debug logs to see raw telegram bytes
 - Report the specific telegram that causes panic
 
@@ -1311,29 +1238,3 @@ Or use standard semver:
 aimdb-core = "3.0"  # Will use latest 3.0.x
 aimdb-knx-connector = "0.6"  # Will use latest 0.6.x
 ```
-
-## Migration Path
-
-As bug fixes are upstreamed and published, the patches can be removed:
-
-```toml
-# Current (with patches)
-[dependencies]
-aimdb-knx-connector = "0.6"
-
-[patch.crates-io]
-knx-pico = { git = "https://github.com/aimdb-dev/knx-pico.git", branch = "master" }
-
-# After upstream fixes are published
-[dependencies]
-aimdb-knx-connector = "0.6"  # or newer version
-
-# [patch.crates-io]  <-- Just delete this section!
-```
-
-We'll announce when patches are no longer needed:
-- GitHub releases
-- README updates
-- Discussions forum
-
-Stay tuned! 🚀
