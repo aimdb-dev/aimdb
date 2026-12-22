@@ -21,7 +21,6 @@ sources:
     resource: https://crates.io/crates/aimdb-mqtt-connector
     title: "aimdb-mqtt-connector on crates.io"
 generated: { by: "claude/claude-opus-5-5", at: "2026-12-18T20:42:57Z" }
-verified: { by: "human:lxsaah", at: "2026-12-18T21:15:35Z" }
 x-aimdb-crate-version: "0.8.0"
 ---
 
@@ -50,8 +49,7 @@ naming the missing feature.[^manifest]
 
 # Caveats
 
-Embassy builds need the patched `mountain-mqtt`; see
-[Embassy setup](../playbooks/embassy-setup.md).[^guide]
+For Embassy builds, see [Embassy setup](../playbooks/embassy-setup.md).[^guide]
 
 # Version
 

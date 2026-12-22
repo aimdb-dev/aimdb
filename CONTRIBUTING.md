@@ -27,9 +27,7 @@ AimDB is an async, in-memory database designed for data synchronization across *
    git clone https://github.com/aimdb-dev/aimdb.git
    cd aimdb
    ```
-   No submodules are needed. The workspace takes `embassy-sync` and two
-   related crates from a pinned upstream Embassy commit (`[patch.crates-io]`
-   in `Cargo.toml`), which cargo fetches on the first build.
+   No submodules are needed.
 
 2. **Quick development check:**
    ```bash
