@@ -33,12 +33,15 @@ impl TemperatureReading {
         }
     }
 
-    /// Get the whole and fractional parts for embedded display
-    /// Returns (whole_part, fractional_tenths)
-    pub fn display_parts(&self) -> (i32, u32) {
-        let whole = self.celsius as i32;
-        let frac = ((self.celsius.abs() - (whole.abs() as f32)) * 10.0) as u32;
-        (whole, frac)
+    /// Get display string for the temperature, rounded to tenths
+    ///
+    /// Integer formatting only, so it stays cheap on embedded targets.
+    pub fn celsius_display(&self) -> String {
+        let half = if self.celsius < 0.0 { -0.5 } else { 0.5 };
+        let tenths = (self.celsius * 10.0 + half) as i32;
+        let sign = if tenths < 0 { "-" } else { "" };
+        let tenths = tenths.unsigned_abs();
+        alloc::format!("{sign}{}.{}", tenths / 10, tenths % 10)
     }
 }
 
@@ -144,6 +147,21 @@ pub mod addresses {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temperatures_display_rounded_to_tenths_with_their_sign() {
+        for (celsius, expected) in [
+            (22.199999, "22.2"),
+            (21.75, "21.8"),
+            (19.99, "20.0"),
+            (-0.5, "-0.5"),
+            (-19.99, "-20.0"),
+            (-0.01, "0.0"),
+        ] {
+            let reading = TemperatureReading::new("Living Room", celsius);
+            assert_eq!(reading.celsius_display(), expected, "{celsius}");
+        }
+    }
 
     #[test]
     fn button_presses_toggle_the_light() {

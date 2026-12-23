@@ -38,12 +38,10 @@ pub async fn temperature_monitor(ctx: RuntimeContext, mut reader: Reader<Tempera
     log.info("🌡️  Temperature monitor started\n");
 
     while let Ok(temp) = reader.recv().await {
-        let (whole, frac) = temp.value.display_parts();
         log.info(&alloc::format!(
-            "🌡️  {}: {}.{}°C {}",
+            "🌡️  {}: {}°C {}",
             temp.value.location,
-            whole,
-            frac,
+            temp.value.celsius_display(),
             at(temp.stamp())
         ));
     }
