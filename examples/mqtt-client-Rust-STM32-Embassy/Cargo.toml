@@ -16,7 +16,7 @@ tls = ["aimdb-mqtt-connector/embassy-tls"]
 aimdb-core = { version = "4.0", default-features = false, features = ["alloc", "defmt"] }
 aimdb-data-contracts = { version = "0.4", default-features = false, features = ["linkable-json"] }
 aimdb-embassy-adapter = { version = "0.9", default-features = false, features = ["embassy-runtime", "defmt", "net"] }
-aimdb-mqtt-connector = { version = "0.9", default-features = false, features = ["embassy-runtime", "defmt"] }
+aimdb-mqtt-connector = { version = "0.9.1", default-features = false, features = ["embassy-runtime", "defmt"] }
 serde = { version = "1", default-features = false, features = ["derive"] }
 
 # Embassy: async runtime, chip support and network stack
