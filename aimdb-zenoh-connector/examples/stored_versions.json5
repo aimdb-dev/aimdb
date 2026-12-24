@@ -1,0 +1,12 @@
+// A Zenoh router that keeps the last value of every key under `plant/`.
+{
+  mode: "router",
+  listen: { endpoints: ["tcp/127.0.0.1:7447"] },
+  timestamping: { enabled: true },
+  plugins: {
+    storage_manager: {
+      __required__: true,
+      storages: { plant: { key_expr: "plant/**", volume: "memory" } },
+    },
+  },
+}
