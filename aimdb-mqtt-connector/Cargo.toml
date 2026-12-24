@@ -1,6 +1,6 @@
 [package]
 name = "aimdb-mqtt-connector"
-version = "0.9.0"
+version = "0.9.1"
 edition = "2021"
 rust-version.workspace = true
 authors.workspace = true
@@ -66,13 +66,19 @@ embassy-runtime = [
 
 # TLS (`mqtts://`) for the embedded backend — design 044. An `embedded-tls`
 # 1.3 session over the caller's transport, with pure-Rust certificate
-# verification (`rustpki`; `rsa`/`p384` so public CA chains verify out of the
-# box). Runtime-neutral: the dialer resolves the host and the runtime's wall
+# verification (rustls-webpki over `p256`/`p384`/`rsa`, so public CA chains
+# verify out of the box). Runtime-neutral: the dialer resolves the host and the runtime's wall
 # clock dates the certificate.
 embedded-tls = [
     "embedded",
     "dep:embedded-tls",
     "dep:embedded-io-async",
+    "dep:webpki",
+    "dep:pki-types",
+    "dep:p256",
+    "dep:p384",
+    "dep:rsa",
+    "dep:sha2",
 ]
 
 # `embedded-tls` plus the SNTP time source, for a board with no RTC. Needs a
@@ -172,11 +178,22 @@ embassy-net = { version = "0.9.0", optional = true, features = [
 mountain-mqtt = { package = "aimdb-mountain-mqtt", version = "0.6.0", default-features = false, optional = true }
 
 # TLS for the Embassy client (no_std TLS 1.3; design 044)
-embedded-tls = { version = "0.19", default-features = false, optional = true, features = [
-    "rustpki",
-    "rsa",
-    "p384",
+#
+# https://github.com/aimdb-dev/embedded-tls — 0.19.0 plus security fixes. 0.19.0 completes a handshake with a
+# server that never sends a certificate, and panics on an empty record. The fixed
+# upstream depends on the unreleased `embassy-crypto`. Retire the fork when
+# upstream releases it.
+embedded-tls = { package = "aimdb-embedded-tls", version = "0.19.1", default-features = false, optional = true, features = [
+    # Offers RSA signatures to the server.
+    "alloc",
 ] }
+# Certificate verification, with the versions `embedded-tls` 0.19 links.
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, optional = true }
+pki-types = { package = "rustls-pki-types", version = "1", default-features = false, optional = true }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa"], optional = true }
+p384 = { version = "0.13", default-features = false, features = ["ecdsa"], optional = true }
+rsa = { version = "0.9", default-features = false, features = ["sha2"], optional = true }
+sha2 = { version = "0.10", default-features = false, features = ["oid"], optional = true }
 embedded-io-async = { workspace = true, optional = true }
 
 # Optional observability

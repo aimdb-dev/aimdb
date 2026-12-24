@@ -33,8 +33,7 @@ fn defmt_panic() -> ! {
 defmt::timestamp!("{=u64:us}", 0);
 
 /// The name the certificate is issued for, and the name the client verifies.
-/// A hostname rather than an IP literal, which `rustpki` matches only through
-/// the narrower CN fallback.
+/// `tests/tls_verify.rs` covers IP addresses.
 const BROKER_HOST: &str = "localhost";
 
 /// A self-signed certificate for `localhost`, as (server chain, key, root CA in

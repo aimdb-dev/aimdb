@@ -24,6 +24,8 @@ mod reconnect_tests;
 pub mod sntp;
 #[cfg(feature = "embedded-tls")]
 pub mod tls;
+#[cfg(feature = "embedded-tls")]
+mod verifier;
 
 extern crate alloc;
 
@@ -423,12 +425,11 @@ where
     match host_ip_literal(&session.host) {
         Some(core::net::IpAddr::V6(_)) => {
             return Err(build_err(
-                "mqtts:// with an IPv6 literal can never pass certificate verification — use a hostname",
+                "mqtts:// does not support an IPv6 literal — use a hostname",
             ));
         }
         Some(core::net::IpAddr::V4(_)) => {
-            // Verifies only via the certificate's CN — private-CA bench
-            // setups pin the IP there; public CAs won't issue such certs.
+            // Verifies only against an IP SAN, which a private CA can issue.
             report(MqttEvent::TlsIpLiteral);
         }
         None => {}

@@ -2,10 +2,10 @@
 //!
 //! An `embedded-tls` 1.3 session over the caller's transport, split into halves
 //! the session loop reads and writes exactly as it does a plaintext socket.
-//! Certificate verification is `rustpki` against the application-embedded root
-//! CA, dated by the instance clock's wall-clock time; entropy comes from the injected TRNG
-//! ([`TlsOptions::new`]). The dialer resolves the host, so there is no network
-//! stack here.
+//! The client uses rustls-webpki to verify the server certificate against the
+//! application's root CA. The instance clock supplies the verification time.
+//! The caller provides a hardware random number generator via [`TlsOptions::new`].
+//! The dialer resolves the host, so there is no network stack here.
 
 use crate::events::{report, MqttEvent};
 
@@ -17,19 +17,15 @@ use core::net::IpAddr;
 use aimdb_core::session::{ByteRead, ByteStream, ByteWrite, TransportError, TransportResult};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
-use embedded_tls::pki::CertVerifier;
 use embedded_tls::{
-    Aes128GcmSha256, Certificate, CryptoProvider, CryptoRngCore, TlsConfig, TlsConnection,
-    TlsContext, TlsError, TlsReader, TlsVerifier, TlsWriter,
+    Aes128GcmSha256, CryptoProvider, CryptoRngCore, TlsConfig, TlsConnection, TlsContext, TlsError,
+    TlsReader, TlsVerifier, TlsWriter,
 };
 
 use crate::embedded::session::{subscription_filters, BrokerSession};
 use crate::embedded::session_loop::{run_session, SessionContext};
+use crate::embedded::verifier::Verifier;
 use crate::embedded::write_ring::WriteRing;
-
-/// Room for the server's leaf certificate (DER) inside the verifier — 4 KB
-/// covers RSA-4096 leaves with headroom.
-const CERT_BUFFER_SIZE: usize = 4096;
 
 /// Minimum TLS record read buffer. A peer may send full-size records (2^14 +
 /// overhead) whatever `max_fragment_length` we offer, and `embedded-tls` fails
@@ -287,12 +283,12 @@ impl embedded_tls::TlsClock for WallClock {
     }
 }
 
-/// [`CryptoProvider`] pairing the injected TRNG with `rustpki` certificate
+/// [`CryptoProvider`] pairing the injected TRNG with certificate
 /// verification (time from [`WallClock`]). No client-certificate signing: the
 /// mesh authenticates with MQTT credentials.
 struct TrngProvider<'a> {
     rng: &'a mut (dyn CryptoRngCore + Send),
-    verifier: CertVerifier<'static, Aes128GcmSha256, WallClock, CERT_BUFFER_SIZE>,
+    verifier: Verifier<'a, WallClock>,
 }
 
 impl CryptoProvider for TrngProvider<'_> {
@@ -389,11 +385,16 @@ where
         let tx = Mutex::new(tx);
         let handle = DuplexHandle { rx: &rx, tx: &tx };
 
-        let tls_config = TlsConfig::new().with_server_name(&host);
+        // SNI carries names only, never addresses (RFC 6066, section 3). The
+        // verifier checks the host in both cases.
+        let mut tls_config = TlsConfig::new();
+        if host_ip_literal(&host).is_none() {
+            tls_config = tls_config.with_server_name(&host);
+        }
         let mut tls = TlsConnection::new(handle.clone(), &mut *read_buf, &mut *write_buf);
         let provider = TrngProvider {
             rng: &mut *rng,
-            verifier: CertVerifier::new(Certificate::X509(ca_der)),
+            verifier: Verifier::new(ca_der, &host),
         };
         // The handshake reads and writes sequentially through one connection,
         // so it needs no split and takes neither lock twice.
@@ -433,9 +434,9 @@ where
 
 /// Parse the broker host as an IP literal, brackets optional (`[::1]`).
 ///
-/// `build()` vets `mqtts://` hosts with this: an IPv4 literal can still match
-/// through `rustpki`'s CN fallback, so it is allowed with a warning, while an
-/// IPv6 literal never can (the hostname charset has no `:`) and is rejected.
+/// `build()` vets `mqtts://` hosts with this: an IPv4 literal is allowed with a
+/// warning, because the certificate must then carry it as an IP SAN, which
+/// public CAs rarely issue. An IPv6 literal is rejected.
 pub(crate) fn host_ip_literal(host: &str) -> Option<IpAddr> {
     let host = host
         .strip_prefix('[')

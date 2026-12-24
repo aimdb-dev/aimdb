@@ -223,6 +223,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "aimdb-embedded-tls"
+version = "0.19.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "725f328e918471bc5f0b523d3cc84cfe07c636fec599635b74f74abdc7e7e976"
+dependencies = [
+ "aes-gcm",
+ "digest 0.10.7",
+ "ecdsa",
+ "embedded-io 0.7.1",
+ "embedded-io-async 0.7.0",
+ "generic-array",
+ "heapless",
+ "hkdf",
+ "hmac",
+ "p256",
+ "portable-atomic",
+ "rand_core 0.6.4",
+ "sha2 0.10.9",
+ "signature",
+ "typenum",
+]
+
+[[package]]
 name = "aimdb-knx-connector"
 version = "0.7.0"
 dependencies = [
@@ -283,11 +306,12 @@ dependencies = [
 
 [[package]]
 name = "aimdb-mqtt-connector"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aimdb-core",
  "aimdb-data-contracts",
  "aimdb-embassy-adapter",
+ "aimdb-embedded-tls",
  "aimdb-mountain-mqtt",
  "aimdb-tokio-adapter",
  "bbqueue",
@@ -300,17 +324,22 @@ dependencies = [
  "embassy-time",
  "embassy-time-driver",
  "embedded-io-async 0.7.0",
- "embedded-tls",
  "futures",
  "heapless",
+ "p256",
+ "p384",
  "rand 0.8.8",
  "rcgen",
  "rolling-contracts-changed",
  "rolling-contracts-n",
  "rolling-contracts-n1",
+ "rsa",
  "rumqttc",
  "rustls-native-certs",
+ "rustls-pki-types",
+ "rustls-webpki 0.103.16",
  "serde",
+ "sha2 0.10.9",
  "tokio",
  "tokio-rustls",
  "tokio-test",
@@ -1560,18 +1589,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "der"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a69dedd701da44b0536442edf09c81a64b0ab97a7a4a5e3d1971f00027cbc63d"
-dependencies = [
- "const-oid 0.10.2",
- "der_derive",
- "heapless",
- "time",
-]
-
-[[package]]
 name = "der-parser"
 version = "10.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1583,17 +1600,6 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "rusticata-macros",
-]
-
-[[package]]
-name = "der_derive"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59600e2c2d636fde9b65e99cc6445ac770c63d3628195ff39932b8d6d7409903"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -1687,7 +1693,7 @@ version = "0.16.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee27f32b5c5292967d2d4a9d7f1e0b0aed2c15daded5a60300e4abb9d8020bca"
 dependencies = [
- "der 0.7.10",
+ "der",
  "digest 0.10.7",
  "elliptic-curve",
  "rfc6979",
@@ -2236,33 +2242,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1763775e2323b7d5f0aa6090657f5e21cfa02ede71f5dc40eead06d64dcd15cc"
 dependencies = [
  "embedded-storage",
-]
-
-[[package]]
-name = "embedded-tls"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ff3c16c9cedcab3ef5c79fd46349152adbb98f997b937cb1ead7655f5c07e43"
-dependencies = [
- "aes-gcm",
- "const-oid 0.10.2",
- "der 0.8.1",
- "digest 0.10.7",
- "ecdsa",
- "embedded-io 0.7.1",
- "embedded-io-async 0.7.0",
- "generic-array",
- "heapless",
- "hkdf",
- "hmac",
- "p256",
- "p384",
- "portable-atomic",
- "rand_core 0.6.4",
- "rsa",
- "sha2 0.10.9",
- "signature",
- "typenum",
 ]
 
 [[package]]
@@ -4062,7 +4041,7 @@ version = "0.7.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8ffb9f10fa047879315e6625af03c164b16962a5368d724ed16323b68ace47f"
 dependencies = [
- "der 0.7.10",
+ "der",
  "pkcs8",
  "spki",
 ]
@@ -4073,7 +4052,7 @@ version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f950b2377845cebe5cf8b5165cb3cc1a5e0fa5cfa3e1f7f55707d8fd82e0a7b7"
 dependencies = [
- "der 0.7.10",
+ "der",
  "spki",
 ]
 
@@ -4881,7 +4860,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3e97a565f76233a6003f9f5c54be1d9c5bdfa3eccfb189469f11ec4901c47dc"
 dependencies = [
  "base16ct",
- "der 0.7.10",
+ "der",
  "generic-array",
  "subtle",
  "zeroize",
@@ -5334,7 +5313,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d"
 dependencies = [
  "base64ct",
- "der 0.7.10",
+ "der",
 ]
 
 [[package]]
