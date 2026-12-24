@@ -64,6 +64,8 @@ pub(crate) enum MqttEvent<'a> {
     #[cfg(feature = "embedded-tls")]
     TlsHandshakeFailed { error: embedded_tls::TlsError },
     #[cfg(feature = "embedded-tls")]
+    TlsCertificateRefused { error: webpki::Error },
+    #[cfg(feature = "embedded-tls")]
     TlsEstablished,
     #[cfg(feature = "embedded-tls")]
     TlsSessionFailed {
@@ -119,7 +121,7 @@ pub(crate) fn report(event: MqttEvent<'_>) {
         MqttEvent::TlsIpLiteral => {
             aimdb_core::log_warn!(
                 target: target::EMBEDDED,
-                "MQTT-TLS: broker host is an IP literal; the certificate must carry it in CN — prefer a hostname"
+                "MQTT-TLS: broker host is an IP literal; the certificate must carry it as an IP SAN — prefer a hostname"
             );
         }
         #[cfg(feature = "embedded-tls")]
@@ -204,6 +206,14 @@ pub(crate) fn report(event: MqttEvent<'_>) {
             aimdb_core::log_warn!(
                 target: target::TLS,
                 "MQTT-TLS: handshake failed, will retry: {:?}",
+                LogDebug(&error)
+            );
+        }
+        #[cfg(feature = "embedded-tls")]
+        MqttEvent::TlsCertificateRefused { error } => {
+            aimdb_core::log_warn!(
+                target: target::TLS,
+                "MQTT-TLS: certificate refused: {:?}",
                 LogDebug(&error)
             );
         }
