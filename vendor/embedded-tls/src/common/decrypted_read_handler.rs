@@ -56,9 +56,7 @@ impl DecryptedReadHandler<'_> {
                 // by the user.
                 Ok(())
             }
-            ServerRecord::Handshake(_) => {
-                unimplemented!()
-            }
+            ServerRecord::Handshake(_) => Err(TlsError::InvalidHandshake),
         }
     }
 }

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## aimdb-embedded-tls 0.19.1
+
+A fork of embedded-tls 0.19.0 for AimDB. Use embedded-tls once it releases these fixes.
+
+- The client requires a verified `Certificate` and `CertificateVerify`, or a pre-shared key it offered, before it accepts the server's `Finished`. Backport of upstream 999157a (#215).
+- An encrypted record without a content type fails with `TlsError::InvalidRecord` rather than panicking.
+- A handshake message after the handshake fails with `TlsError::InvalidHandshake` rather than panicking. Backport of upstream d23c2c4.
+- `CertificateRef`, `CertificateEntryRef` and `CertificateVerifyRef` are public, so that a `TlsVerifier` can be written outside the crate.
+
 ## 0.19.0
 
 - Added post-quantum hybrid named groups.

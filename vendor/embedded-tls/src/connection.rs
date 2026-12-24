@@ -58,8 +58,12 @@ where
             app_data.truncate(index + 1);
         };
 
-        let content_type =
-            ContentType::of(*app_data.as_slice().last().unwrap()).ok_or(TlsError::InvalidRecord)?;
+        // A peer can send a record with nothing in it, not even a content type.
+        let content_type = app_data
+            .as_slice()
+            .last()
+            .and_then(|byte| ContentType::of(*byte))
+            .ok_or(TlsError::InvalidRecord)?;
 
         trace!("Decrypting: content type = {:?}", content_type);
 
@@ -135,6 +139,9 @@ where
     traffic_hash: Option<CipherSuite::Hash>,
     secret: Option<EphemeralSecret>,
     certificate_request: Option<CertificateRequest>,
+    /// The number of pre-shared key identities the `ClientHello` offered.
+    psk_identities: usize,
+    server_auth: ServerAuth,
 }
 
 impl<CipherSuite> Handshake<CipherSuite>
@@ -146,8 +153,25 @@ where
             traffic_hash: None,
             secret: None,
             certificate_request: None,
+            psk_identities: 0,
+            server_auth: ServerAuth::None,
         }
     }
+}
+
+/// How far the server has proven its identity. A valid `Finished` only proves that the peer
+/// knows the handshake secret. A peer that chose its own key share always knows it
+/// (RFC 8446, Section 4.4).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ServerAuth {
+    /// The server has proven nothing yet.
+    None,
+    /// The verifier accepted the `Certificate`, and its `CertificateVerify` has not arrived.
+    Certificate,
+    /// The verifier accepted the `CertificateVerify` signature.
+    Signed,
+    /// The server selected the pre-shared key the client offered.
+    Psk,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -395,6 +419,7 @@ where
     Provider: CryptoProvider,
 {
     key_schedule.initialize_early_secret(config.psk.as_ref().map(|p| p.0))?;
+    handshake.psk_identities = config.psk.as_ref().map_or(0, |p| p.1.len());
     let (write_key_schedule, read_key_schedule) = key_schedule.as_split();
     let client_hello = ClientRecord::client_hello(config, crypto_provider);
     let slice = tx_buf.write_record(&client_hello, write_key_schedule, Some(read_key_schedule))?;
@@ -423,6 +448,15 @@ where
                 let shared = server_hello
                     .calculate_shared_secret(&secret)
                     .ok_or(TlsError::InvalidKeyShare)?;
+                if let Some(selected) = server_hello.selected_psk_identity() {
+                    // (RFC 8446, Section 4.2.11)
+                    //
+                    // The selected identity must be one the client offered.
+                    if usize::from(selected) >= handshake.psk_identities {
+                        return Err(TlsError::InvalidHandshake);
+                    }
+                    handshake.server_auth = ServerAuth::Psk;
+                }
                 key_schedule.initialize_handshake_secret(shared.raw_secret_bytes())?;
                 Ok(State::ServerVerify)
             }
@@ -451,6 +485,9 @@ where
                 match server_handshake {
                     ServerHandshake::EncryptedExtensions(_) => {}
                     ServerHandshake::Certificate(certificate) => {
+                        if handshake.server_auth != ServerAuth::None {
+                            return Err(TlsError::InvalidHandshake);
+                        }
                         let transcript = key_schedule.transcript_hash();
                         if let Ok(verifier) = crypto_provider.verifier() {
                             verifier.verify_certificate(transcript, certificate)?;
@@ -458,19 +495,28 @@ where
                         } else {
                             debug!("Certificate verification skipped due to no verifier!");
                         }
+                        handshake.server_auth = ServerAuth::Certificate;
                     }
                     ServerHandshake::CertificateVerify(verify) => {
+                        if handshake.server_auth != ServerAuth::Certificate {
+                            return Err(TlsError::InvalidHandshake);
+                        }
                         if let Ok(verifier) = crypto_provider.verifier() {
                             verifier.verify_signature(verify)?;
                             debug!("Signature verified!");
                         } else {
                             debug!("Signature verification skipped due to no verifier!");
                         }
+                        handshake.server_auth = ServerAuth::Signed;
                     }
                     ServerHandshake::CertificateRequest(request) => {
                         handshake.certificate_request.replace(request.try_into()?);
                     }
                     ServerHandshake::Finished(finished) => {
+                        if !matches!(handshake.server_auth, ServerAuth::Signed | ServerAuth::Psk) {
+                            warn!("Finished before the server authenticated");
+                            return Err(TlsError::InvalidHandshake);
+                        }
                         if !key_schedule.verify_server_finished(&finished)? {
                             warn!("Server signature verification failed");
                             return Err(TlsError::InvalidSignature);
@@ -633,4 +679,45 @@ where
     key_schedule.initialize_master_secret()?;
 
     Ok(State::ApplicationData)
+}
+
+#[cfg(all(test, feature = "std"))]
+mod tests {
+    use super::*;
+    use crate::handshake::finished::Finished;
+    use crate::{Aes128GcmSha256, UnsecureProvider};
+
+    /// What the client makes of a `Finished` with a wrong MAC, when the server
+    /// has authenticated as far as `server_auth`. A client that gets as far as
+    /// checking the MAC answers `InvalidSignature`.
+    fn finished_after(server_auth: ServerAuth) -> TlsError {
+        let mut key_schedule = KeySchedule::<Aes128GcmSha256>::new();
+        key_schedule.initialize_early_secret(None).unwrap();
+        key_schedule.initialize_handshake_secret(&[7; 32]).unwrap();
+        let mut handshake = Handshake::new();
+        handshake.server_auth = server_auth;
+        let finished = Finished {
+            verify: Default::default(),
+            hash: Some(Default::default()),
+        };
+        process_server_verify(
+            &mut handshake,
+            &mut key_schedule,
+            &mut UnsecureProvider::new::<Aes128GcmSha256>(rand::rngs::OsRng),
+            ServerRecord::Handshake(ServerHandshake::Finished(finished)),
+        )
+        .unwrap_err()
+    }
+
+    #[test]
+    fn finished_needs_an_authenticated_server() {
+        for unproven in [ServerAuth::None, ServerAuth::Certificate] {
+            let error = finished_after(unproven);
+            assert!(matches!(error, TlsError::InvalidHandshake), "{error:?}");
+        }
+        for proven in [ServerAuth::Signed, ServerAuth::Psk] {
+            let error = finished_after(proven);
+            assert!(matches!(error, TlsError::InvalidSignature), "{error:?}");
+        }
+    }
 }
