@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-24
+
 ### Security
 
 - The embedded client's `mqtts://` accepted servers that had not proven their identity. A server that never sent a certificate completed the handshake and received the `CONNECT`, with its username and password. Any certificate under the trusted root could issue one for the broker's name. An empty encrypted record panicked the client. All releases with `embedded-tls` or `embassy-tls` are affected; plain `mqtt://` and the native client are not. The connector now verifies certificates with rustls-webpki, over a patched `embedded-tls` 0.19 (`aimdb-embedded-tls`).
