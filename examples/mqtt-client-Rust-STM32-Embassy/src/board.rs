@@ -3,7 +3,7 @@
 use defmt::{info, unwrap};
 use embassy_executor::Spawner;
 use embassy_net::{Runner, Stack, StackResources};
-use embassy_stm32::adc::{Adc, SampleTime, Temperature};
+use embassy_stm32::adc::{Adc, AdcConfig, Averaging, SampleTime, Temperature};
 use embassy_stm32::eth::{self, Ethernet, GenericPhy, PacketQueue, Sma};
 use embassy_stm32::gpio::{Level, Output, Speed};
 use embassy_stm32::peripherals::{ADC1, ETH, ETH_SMA, RNG};
@@ -86,10 +86,17 @@ pub async fn init(spawner: Spawner) -> Board {
     #[cfg(feature = "tls")]
     static RNG_CELL: StaticCell<Rng<'static, RNG>> = StaticCell::new();
 
+    // A single reading jumps by about 1 °C, so let the ADC average 64 of them.
+    let averaging = AdcConfig {
+        averaging: Some(Averaging::Samples64),
+        ..Default::default()
+    };
+    let adc = Adc::new_with_config(p.ADC1, averaging);
+
     Board {
         id,
         stack,
-        thermometer: Thermometer::new(Adc::new(p.ADC1)).await,
+        thermometer: Thermometer::new(adc).await,
         led: Output::new(p.PB0, Level::Low, Speed::Low),
         #[cfg(feature = "tls")]
         rng: RNG_CELL.init(rng),
