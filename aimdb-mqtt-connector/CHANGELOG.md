@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The embedded client's `mqtts://` accepted servers that had not proven their identity. A server that never sent a certificate completed the handshake and received the `CONNECT`, with its username and password. Any certificate under the trusted root could issue one for the broker's name. An empty encrypted record panicked the client. All releases with `embedded-tls` or `embassy-tls` are affected; plain `mqtt://` and the native client are not. The connector now verifies certificates with rustls-webpki, over a patched `embedded-tls` 0.19 (`aimdb-embedded-tls`).
+
+### Fixed
+
+- `mqtts://` on the embedded client connects to servers that append a cross-signed root to their chain, such as `broker.emqx.io`.
+
+### Changed
+
+- **Visible behavior:** the embedded client matches the broker's host against the certificate's subject alternative names only, not its common name. An IPv4 broker address needs an IP SAN, not a DNS SAN that spells the address. A CA certificate is refused as the broker's own certificate.
+
 ## [0.9.0] - 2026-12-22
 
 ### Changed
