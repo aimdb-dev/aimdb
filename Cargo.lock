@@ -225,7 +225,8 @@ dependencies = [
 [[package]]
 name = "aimdb-embedded-tls"
 version = "0.20.0"
-source = "git+https://github.com/aimdb-dev/embedded-tls?rev=56fac9387db8092a72c55b252d4ce9d49edb509c#56fac9387db8092a72c55b252d4ce9d49edb509c"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e465471f1f6649aa77deaad3b308838693bd6e1ce8898430c28bf04c6ae1c06e"
 dependencies = [
  "aes-gcm",
  "crypto-bigint",

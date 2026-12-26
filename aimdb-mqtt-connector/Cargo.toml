@@ -184,7 +184,7 @@ mountain-mqtt = { package = "aimdb-mountain-mqtt", version = "0.6.0", default-fe
 # server that never sends a certificate, and panics on an empty record. The fixed
 # upstream depends on the unreleased `embassy-crypto`. Retire the fork when
 # upstream releases it.
-embedded-tls = { package = "aimdb-embedded-tls", version = "0.20.0", git = "https://github.com/aimdb-dev/embedded-tls", rev = "56fac9387db8092a72c55b252d4ce9d49edb509c", default-features = false, optional = true, features = [
+embedded-tls = { package = "aimdb-embedded-tls", version = "0.20.0", default-features = false, optional = true, features = [
     # Offers RSA signatures to the server.
     "alloc",
 ] }
