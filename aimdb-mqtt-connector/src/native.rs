@@ -20,6 +20,12 @@ use crate::subscribe_qos::Subscription;
 
 type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
+/// The largest MQTT packet accepted or sent, in bytes. `rumqttc` defaults to
+/// 10 KiB and ends the session on anything larger, and a retained message
+/// over the limit ends every session it is replayed into. MQTT 3.1.1 cannot
+/// tell the broker about the limit, so it leaves ample room instead.
+const MAX_PACKET_SIZE: usize = 1024 * 1024;
+
 /// Connect, subscribe, and collect the data-plane futures for the `rumqttc`
 /// backend.
 pub(crate) fn build<'a>(
@@ -128,6 +134,7 @@ impl MqttConnectorImpl {
         // the two backends used to disagree here (30 s against 60 s) for one
         // route URL.
         mqtt_opts.set_keep_alive(Duration::from_secs(keep_alive_secs.into()));
+        mqtt_opts.set_max_packet_size(MAX_PACKET_SIZE, MAX_PACKET_SIZE);
 
         // `with_credentials` wins over anything in the URL's authority, which
         // is the only way to name a password that is not URL-safe.

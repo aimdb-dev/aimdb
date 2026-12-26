@@ -62,6 +62,15 @@ fn build_db(
     connector: impl aimdb_core::ConnectorBuilder + 'static,
     value: u64,
 ) -> impl std::future::Future<Output = (aimdb_core::AimDb, aimdb_core::builder::AimDbRunner)> {
+    build_db_padded(connector, value, 0)
+}
+
+/// As [`build_db`], with outbound payloads space-padded to `width` bytes.
+fn build_db_padded(
+    connector: impl aimdb_core::ConnectorBuilder + 'static,
+    value: u64,
+    width: usize,
+) -> impl std::future::Future<Output = (aimdb_core::AimDb, aimdb_core::builder::AimDbRunner)> {
     let key_inbound_1 = aimdb_core::Name::<u64>::new("inbound");
     let key_outbound_2 = aimdb_core::Name::<u64>::new("outbound");
     let mut builder = AimDbBuilder::new()
@@ -89,7 +98,7 @@ fn build_db(
                 }
             })
             .link_to(OUTBOUND)
-            .with_serializer(|_ctx, v: &u64| Ok(v.to_string().into_bytes()))
+            .with_serializer(move |_ctx, v: &u64| Ok(format!("{v:<width$}").into_bytes()))
             .finish();
     });
 
@@ -127,6 +136,52 @@ async fn the_native_backend_reconnects_and_resubscribes() {
         seen.subscribed_topics(),
         ["parity/inbound", "parity/inbound"]
     );
+}
+
+/// Messages over `rumqttc`'s default 10 KiB packet limit pass both ways within
+/// one session. At the default, either direction ends the session, and the
+/// push after each SUBSCRIBE (as a broker replays a retained message) ends
+/// every later one.
+#[tokio::test]
+async fn the_native_backend_carries_large_messages_in_one_session() {
+    const WIDTH: usize = 20_000;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let connector = MqttConnector::new(format!("mqtt://{}", listener.local_addr().unwrap()))
+        .with_client_id("large-native");
+    let (db, runner) = build_db_padded(connector, 1, WIDTH).await;
+    let mut inbound = db
+        .consumer(aimdb_core::Name::<u64>::new("inbound"))
+        .unwrap()
+        .subscribe();
+
+    let push = format!("{:<WIDTH$}", 7);
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let broker = common::fake_broker(
+        listener,
+        seen.clone(),
+        0,
+        Some(("parity/inbound", push.as_bytes())),
+    );
+    let both_ways = async {
+        assert_eq!(inbound.recv().await.unwrap().value, 7);
+        while seen.lock().unwrap().published.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        _ = runner.run() => panic!("the native runner returned"),
+        _ = broker => panic!("the broker returned"),
+        _ = both_ways => {}
+        _ = tokio::time::sleep(Duration::from_secs(4)) => {
+            let seen = seen.lock().unwrap();
+            panic!("watchdog: {} connects, {} published", seen.connects, seen.published.len());
+        }
+    }
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.connects, 1);
+    assert_eq!(seen.published[0].1.len(), WIDTH);
 }
 
 /// Both backends complete a session against the same broker at the same time,
