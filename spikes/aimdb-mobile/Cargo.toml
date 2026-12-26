@@ -1,0 +1,9 @@
+# Own workspace on purpose: the spike adds files only and never touches the
+# main workspace's members or Cargo.lock.
+[workspace]
+members = ["contract", "sdk", "testhub"]
+resolver = "2"
+
+[profile.release]
+strip = true
+lto = "thin"

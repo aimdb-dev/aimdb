@@ -1,0 +1,23 @@
+[package]
+name = "testhub"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "testhub"
+path = "src/main.rs"
+
+[[bin]]
+name = "testbroker"
+path = "src/broker.rs"
+
+[dependencies]
+phone-contract = { path = "../contract" }
+aimdb-core = { path = "../../../aimdb-core", features = ["std"] }
+aimdb-data-contracts = { path = "../../../aimdb-data-contracts", features = ["linkable-json"] }
+aimdb-tokio-adapter = { path = "../../../aimdb-tokio-adapter", features = ["tokio-runtime"] }
+aimdb-mqtt-connector = { path = "../../../aimdb-mqtt-connector", features = ["std"] }
+rumqttd = { version = "0.20", default-features = false }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }

@@ -1,0 +1,76 @@
+# Temporary: builds the AimDB Mobile spike. Delete together with the branch.
+name: Spike Android build
+
+on:
+  push:
+    branches: [spike/aimdb-mobile]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-android
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: spikes/aimdb-mobile
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Rust targets
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          rustc --version
+      - name: cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Native libraries and bindings
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          echo "NDK $ANDROID_NDK_HOME"
+          android/build-native.sh
+          find android/aimdb-mobile/build/jniLibs -name '*.so' -exec ls -l {} +
+      - name: Test hub
+        run: cargo build -p testhub
+      - name: AAR and sample app
+        working-directory: spikes/aimdb-mobile/android
+        run: |
+          gradle --version
+          gradle --no-daemon :aimdb-mobile:assembleRelease :sample:assembleDebug
+          ls -l aimdb-mobile/build/outputs/aar sample/build/outputs/apk/debug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: |
+            spikes/aimdb-mobile/android/aimdb-mobile/build/outputs/aar/*.aar
+            spikes/aimdb-mobile/android/sample/build/outputs/apk/debug/*.apk
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Acceptance test on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OUT: /tmp/emulator-test
+        with:
+          api-level: 34
+          arch: x86_64
+          disable-animations: true
+          working-directory: spikes/aimdb-mobile
+          script: adb install android/sample/build/outputs/apk/debug/sample-debug.apk && android/emulator-test.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: emulator-logs
+          path: /tmp/emulator-test
+          if-no-files-found: ignore

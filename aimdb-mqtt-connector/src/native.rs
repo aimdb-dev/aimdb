@@ -11,9 +11,12 @@ use aimdb_core::connector::ConnectorUrl;
 use aimdb_core::{log_debug, log_info};
 use aimdb_core::{InboundDispatch, OutboundRoutes};
 use rumqttc::{AsyncClient, Event, EventLoop, MqttOptions, Packet};
-use std::future::Future;
-use std::pin::Pin;
+use std::future::{poll_fn, Future};
+use std::pin::{pin, Pin};
+use std::sync::Arc;
 use std::time::Duration;
+
+use tokio::sync::Notify;
 
 use crate::publish_opts::PublishOpts;
 use crate::subscribe_qos::Subscription;
@@ -64,8 +67,17 @@ pub(crate) fn build<'a>(
             aimdb_core::DbError::runtime_error(format!("Failed to build MQTT connector: {}", e))
         })?;
 
+        let new_session = Arc::new(Notify::new());
         let futures: Vec<BoxFuture> = vec![
-            Box::pin(run_event_loop(event_loop, inbound, redacted(broker_url))),
+            Box::pin(run_session(
+                run_event_loop(
+                    event_loop,
+                    inbound,
+                    redacted(broker_url),
+                    new_session.clone(),
+                ),
+                run_resubscribe_loop(client.clone(), subscriptions, new_session),
+            )),
             Box::pin(run_publish_loop(client, outbound, opts)),
         ];
         Ok(futures)
@@ -202,9 +214,24 @@ impl MqttConnectorImpl {
 ///
 /// `_broker_key` only names the broker in an error line; the logging facade
 /// decides whether that line exists.
-async fn run_event_loop(mut event_loop: EventLoop, inbound: InboundDispatch, _broker_key: String) {
+///
+/// Each session the broker did not resume is reported on `new_session`, except
+/// the first, whose subscriptions `build_internal` has queued.
+async fn run_event_loop(
+    mut event_loop: EventLoop,
+    inbound: InboundDispatch,
+    _broker_key: String,
+    new_session: Arc<Notify>,
+) {
+    let mut connected_before = false;
     loop {
         match event_loop.poll().await {
+            Ok(Event::Incoming(Packet::ConnAck(ack))) => {
+                if connected_before && !ack.session_present {
+                    new_session.notify_one();
+                }
+                connected_before = true;
+            }
             Ok(Event::Incoming(Packet::Publish(publish))) => {
                 log_debug!(
                     "Received MQTT message on topic '{}' ({} bytes)",
@@ -220,6 +247,42 @@ async fn run_event_loop(mut event_loop: EventLoop, inbound: InboundDispatch, _br
                     error: &_e,
                 });
                 tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        }
+    }
+}
+
+/// Poll the event loop and the resubscribe loop as one task.
+async fn run_session(event_loop: impl Future<Output = ()>, resubscribe: impl Future<Output = ()>) {
+    let mut event_loop = pin!(event_loop);
+    let mut resubscribe = pin!(resubscribe);
+    let mut resubscribing = true;
+    poll_fn(|cx| {
+        if resubscribing && resubscribe.as_mut().poll(cx).is_ready() {
+            resubscribing = false;
+        }
+        event_loop.as_mut().poll(cx)
+    })
+    .await
+}
+
+/// Subscribe every filter again in each new session: `rumqttc` connects with
+/// a clean session and does not restore subscriptions itself. A future of its
+/// own because `subscribe` waits for room that only the event loop makes.
+async fn run_resubscribe_loop(
+    client: AsyncClient,
+    subscriptions: Vec<Subscription>,
+    new_session: Arc<Notify>,
+) {
+    loop {
+        new_session.notified().await;
+        for Subscription { filter, qos } in &subscriptions {
+            if client
+                .subscribe(filter.as_str(), rumqtt_qos(*qos))
+                .await
+                .is_err()
+            {
+                return; // The event loop is gone.
             }
         }
     }

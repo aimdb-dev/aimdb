@@ -1,0 +1,10 @@
+[package]
+name = "phone-contract"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+aimdb-core = { path = "../../../aimdb-core", features = ["std"] }
+aimdb-data-contracts = { path = "../../../aimdb-data-contracts", features = ["linkable-json"] }
+serde = { version = "1", features = ["derive"] }
