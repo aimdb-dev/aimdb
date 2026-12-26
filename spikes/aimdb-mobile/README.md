@@ -17,7 +17,7 @@ whether an event survives offline periods with its ID and time.
 export JNA_JAR=jna-5.17.0.jar COROUTINES_JAR=kotlinx-coroutines-core-jvm-1.10.2.jar
 ./acceptance.sh                          # JVM, needs cargo and kotlinc
 android/build-native.sh                  # NDK and cargo-ndk
-cd android && gradle :sample:installDebug
+cd android && gradle :sample:installDebug # Gradle 8.14, not 9.6 or newer
 ```
 
 Run a broker on port 1883 and `testhub` on the host for the sample.

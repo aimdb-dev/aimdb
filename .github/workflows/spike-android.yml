@@ -41,6 +41,10 @@ jobs:
           find android/aimdb-mobile/build/jniLibs -name '*.so' -exec ls -l {} +
       - name: Test hub
         run: cargo build -p testhub
+      # The Android Gradle plugin 8.13 does not run on Gradle 9.6 or newer.
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: "8.14.3"
       - name: AAR and sample app
         working-directory: spikes/aimdb-mobile/android
         run: |
