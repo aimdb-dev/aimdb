@@ -280,13 +280,13 @@ reg.link("mqtt://sensors/{sensor_id}/temperature")
 
 ### Standard Library (Tokio)
 - **rumqttc**: Async MQTT client with robust reconnection
-- Supports MQTT 3.1.1 and 5.0
+- Uses MQTT 3.1.1
 - TLS support available
 
 ### Embedded (Embassy)
 - **mountain-mqtt**: no_std MQTT client
 - Optimized for resource-constrained devices
-- Supports MQTT 3.1.1
+- Uses MQTT 5
 
 ## QoS Levels
 
