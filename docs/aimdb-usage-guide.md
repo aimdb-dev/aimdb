@@ -618,7 +618,7 @@ side.
 
 **Add to Cargo.toml:**
 ```toml
-aimdb-zenoh-connector = { version = "0.2", features = ["std"] }
+aimdb-zenoh-connector = { version = "0.3", features = ["std"] }
 aimdb-data-contracts = { version = "0.4", features = ["ros2"] }   # #[derive(RosMessage)]
 ```
 
@@ -1229,7 +1229,7 @@ For maximum stability, you can pin to specific versions on crates.io:
 [dependencies]
 aimdb-core = "=4.0.0"
 aimdb-tokio-adapter = "=0.9.0"
-aimdb-mqtt-connector = "=0.9.1"
+aimdb-mqtt-connector = "=0.9.2"
 aimdb-knx-connector = "=0.7.0"
 ```
 
