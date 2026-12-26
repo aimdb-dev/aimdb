@@ -12,30 +12,14 @@
 #   crates behind non-default features. cargo-deny runs twice in
 #   .github/workflows/security.yml: `cargo deny check` with default features,
 #   and once more with the Zenoh connector's std features. Neither run reaches
-#   the `embedded-tls` (rsa, crypto-bigint) or rumqttc TLS (rustls-webpki
-#   0.102.8) graphs of aimdb-mqtt-connector. Those entries are only here.
+#   the rumqttc TLS graph of aimdb-mqtt-connector, so the rustls-webpki
+#   0.102.8 exception is only here.
 # - `cargo audit` only warns on unmaintained crates, so none is listed here.
 #   Their ignore entries are in ../deny.toml.
 #
 # A vulnerability advisory that applies to both tools must be added to, and
 # removed from, BOTH files.
 ignore = [
-    "RUSTSEC-2023-0071", # rsa timing sidechannel via embedded-tls; no fixed upgrade available
-
-    # crypto-bigint 0.5.5, via embedded-tls 0.19.0 (latest) -> p256/p384 0.13
-    # -> elliptic-curve 0.13. Only 0.7.6+ is patched, which needs
-    # elliptic-curve 0.14; embedded-tls has no release on it (its main branch
-    # moved to embassy-crypto, unreleased).
-    #
-    # Reachable, unlike the entries below: embedded-tls runs the TLS ECDHE
-    # with a secret ephemeral P-256 scalar (and signs with a client key when
-    # one is configured), so the non-constant-time arithmetic touches secrets.
-    # Exposure is limited to aimdb-mqtt-connector's `embedded-tls` feature
-    # (off by default; embedded `mqtts://`) and needs an attacker who can time
-    # the device. Drop this as soon as an embedded-tls release moves off
-    # elliptic-curve 0.13.
-    "RUSTSEC-2026-0387", # crypto-bigint: timing variability in constant-time ops
-
     # rustls-webpki 0.102.8, pulled by rumqttc 0.25.1 (latest) when the
     # `tokio-rustls` backend is selected. rumqttc pins `rustls-webpki =
     # "0.102.8"`, so there is no in-range upgrade and no feature-level escape

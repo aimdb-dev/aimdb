@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["vendor/embedded-tls"]
 members = [
     "aimdb-derive",
     "aimdb-build-info",
