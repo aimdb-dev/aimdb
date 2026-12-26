@@ -1,19 +1,24 @@
 //! The `rumqttc` backend: one broker connection, QoS 0–2, platform trust roots.
 //!
 //! `rumqttc` owns its socket, TLS and reconnect, so this module contributes
-//! the connect-and-subscribe step and two tasks: the event loop, which
-//! dispatches inbound publishes into their records, and the publish loop,
-//! which pulls outbound messages and hands them to `rumqttc`.
+//! the client's configuration and two tasks: the event loop, which subscribes
+//! in every fresh session and dispatches inbound publishes into their records,
+//! and the publish loop, which pulls outbound messages and hands them to
+//! `rumqttc`.
 
 use crate::events::{report, MqttEvent};
 
 use aimdb_core::connector::ConnectorUrl;
 use aimdb_core::{log_debug, log_info};
 use aimdb_core::{InboundDispatch, OutboundRoutes};
-use rumqttc::{AsyncClient, Event, EventLoop, MqttOptions, Packet, Request, Subscribe};
+use rumqttc::{
+    AsyncClient, ClientError, Event, EventLoop, MqttOptions, Outgoing, Packet, PublishOptions,
+    Request,
+};
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
+use tokio::sync::watch;
 
 use crate::publish_opts::PublishOpts;
 use crate::subscribe_qos::Subscription;
@@ -26,7 +31,7 @@ type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 /// tell the broker about the limit, so it leaves ample room instead.
 const MAX_PACKET_SIZE: usize = 1024 * 1024;
 
-/// Connect, subscribe, and collect the data-plane futures for the `rumqttc`
+/// Configure the client and collect the data-plane futures for the `rumqttc`
 /// backend.
 pub(crate) fn build<'a>(
     db: &'a aimdb_core::builder::AimDb,
@@ -57,7 +62,7 @@ pub(crate) fn build<'a>(
 
         log_info!("MQTT subscribing to {} topics", subscriptions.len());
 
-        // Connect, subscribe, and hand back the raw event loop.
+        // The connection itself opens once the event loop is polled.
         let (client, event_loop) = MqttConnectorImpl::build_internal(
             broker_url,
             client_id,
@@ -70,14 +75,17 @@ pub(crate) fn build<'a>(
             aimdb_core::DbError::runtime_error(format!("Failed to build MQTT connector: {}", e))
         })?;
 
+        let (subscribed, may_publish) = watch::channel(false);
         let futures: Vec<BoxFuture> = vec![
             Box::pin(run_event_loop(
                 event_loop,
+                client.clone(),
                 inbound,
                 subscriptions,
+                subscribed,
                 redacted(broker_url),
             )),
-            Box::pin(run_publish_loop(client, outbound, opts)),
+            Box::pin(run_publish_loop(client, outbound, opts, may_publish)),
         ];
         Ok(futures)
     })
@@ -87,8 +95,8 @@ pub(crate) fn build<'a>(
 pub struct MqttConnectorImpl;
 
 impl MqttConnectorImpl {
-    /// Connect to the broker and subscribe each of `subscriptions` at its
-    /// QoS, sizing the send channel from their count.
+    /// Configure a client for the broker, sizing its queues so that every one
+    /// of `subscriptions` fits at once.
     ///
     /// Returns the client (for the publish loop) plus the raw event loop.
     /// A `None` `client_id` generates a UUID-based one.
@@ -128,12 +136,12 @@ impl MqttConnectorImpl {
             .map(ToString::to_string)
             .unwrap_or_else(|| format!("aimdb-{}", uuid::Uuid::new_v4()));
 
-        let mut mqtt_opts = MqttOptions::new(client_id, host, port);
+        let mut mqtt_opts = MqttOptions::new(client_id, (host, port));
 
         // The same promise the embedded backend makes, from the same setter:
         // the two backends used to disagree here (30 s against 60 s) for one
         // route URL.
-        mqtt_opts.set_keep_alive(Duration::from_secs(keep_alive_secs.into()));
+        mqtt_opts.set_keep_alive(keep_alive_secs);
         mqtt_opts.set_max_packet_size(MAX_PACKET_SIZE, MAX_PACKET_SIZE);
 
         // `with_credentials` wins over anything in the URL's authority, which
@@ -144,10 +152,10 @@ impl MqttConnectorImpl {
             &connector_url.password,
         ) {
             (Some((username, password)), _, _) => {
-                mqtt_opts.set_credentials(username, password);
+                mqtt_opts.set_credentials(username, password.clone());
             }
             (None, Some(username), Some(password)) => {
-                mqtt_opts.set_credentials(username, password);
+                mqtt_opts.set_credentials(username, password.clone());
             }
             _ => {}
         }
@@ -171,9 +179,9 @@ impl MqttConnectorImpl {
 
         // Dynamic channel capacity: scales with topic count.
         //
-        // With spawn-before-subscribe, the event loop drains continuously, so the
-        // client send buffer only needs a small fixed headroom to absorb short
-        // bursts of publishes and QoS handshake packets (PUBACK/PUBREC/PUBREL/PUBCOMP).
+        // The event loop queues every SUBSCRIBE of a fresh session at once. Beyond
+        // that it drains continuously, so the client send buffer only needs a small
+        // fixed headroom to absorb short bursts of publishes.
         //
         // A value of 10 has been chosen empirically as a conservative upper bound
         // for typical burst sizes in this connector without over-allocating, while
@@ -188,20 +196,10 @@ impl MqttConnectorImpl {
         );
 
         // Create client and event loop with dynamic capacity
-        let (client, event_loop) = AsyncClient::new(mqtt_opts, channel_capacity);
-
-        log_info!("Subscribing to {} MQTT topics...", subscriptions.len());
-
-        for Subscription { filter, qos } in subscriptions {
-            log_debug!("Subscribing to MQTT topic: {} (QoS {})", filter, qos);
-
-            client
-                .subscribe(filter.as_str(), rumqtt_qos(*qos))
-                .await
-                .map_err(|e| format!("Failed to subscribe to topic '{}': {}", filter, e))?;
-        }
-
-        log_info!("MQTT subscriptions complete");
+        let (client, event_loop) = AsyncClient::builder(mqtt_opts)
+            .capacity(channel_capacity)
+            .try_build()
+            .map_err(|e| e.to_string())?;
 
         Ok((client, event_loop))
     }
@@ -212,40 +210,63 @@ impl MqttConnectorImpl {
 /// a connection error backs off 5 s before `rumqttc` reconnects. Never
 /// returns: the loop runs for the lifetime of the connector.
 ///
+/// Subscribes every filter in each fresh session, the first included, and
+/// opens `subscribed` once those SUBSCRIBEs are sent. `rumqttc` queues
+/// subscribes apart from publishes and may send a publish first, whose echo or
+/// reply the session would then miss.
+///
 /// `_broker_key` only names the broker in an error line; the logging facade
 /// decides whether that line exists.
 async fn run_event_loop(
     mut event_loop: EventLoop,
+    client: AsyncClient,
     inbound: InboundDispatch,
     subscriptions: Vec<Subscription>,
+    subscribed: watch::Sender<bool>,
     _broker_key: String,
 ) {
-    let mut connected_before = false;
+    // SUBSCRIBEs of this session not sent yet.
+    let mut unsent = 0;
     loop {
         match event_loop.poll().await {
             Ok(Event::Incoming(Packet::ConnAck(ack))) => {
-                // build_internal already queued the first session's subscriptions.
-                if connected_before && !ack.session_present {
-                    // rumqttc clears pending before reporting a fresh session.
-                    // Queue the validated filters there directly: awaiting client
-                    // channel space here would block the only task that frees it.
+                unsent = 0;
+                if !ack.session_present {
                     for Subscription { filter, qos } in &subscriptions {
-                        let subscribe = Subscribe::new(filter.as_str(), rumqtt_qos(*qos));
-                        event_loop.pending.push_back(Request::Subscribe(subscribe));
+                        // Never full: a fresh session starts with an empty
+                        // queue, which has room for every filter.
+                        match client.try_subscribe(filter.as_str(), rumqtt_qos(*qos)) {
+                            Ok(()) => unsent += 1,
+                            Err(error) => report(MqttEvent::NativeSubscribeFailed {
+                                filter,
+                                error: &error,
+                            }),
+                        }
                     }
                 }
-                connected_before = true;
+                subscribed.send_replace(unsent == 0);
+            }
+            Ok(Event::Outgoing(Outgoing::Subscribe(_))) => {
+                unsent = usize::saturating_sub(unsent, 1);
+                if unsent == 0 {
+                    subscribed.send_replace(true);
+                }
             }
             Ok(Event::Incoming(Packet::Publish(publish))) => {
+                // MQTT topics are UTF-8, but `rumqttc` hands over raw bytes.
+                let Ok(topic) = std::str::from_utf8(&publish.topic) else {
+                    continue;
+                };
                 log_debug!(
                     "Received MQTT message on topic '{}' ({} bytes)",
-                    publish.topic,
+                    topic,
                     publish.payload.len()
                 );
-                inbound.dispatch(&publish.topic, &publish.payload);
+                inbound.dispatch(topic, &publish.payload);
             }
             Ok(_) => {}
             Err(_e) => {
+                subscribed.send_replace(false);
                 report(MqttEvent::NativeEventLoopFailed {
                     broker: &_broker_key,
                     error: &_e,
@@ -275,6 +296,7 @@ async fn run_publish_loop(
     client: AsyncClient,
     mut outbound: OutboundRoutes,
     opts: Vec<PublishOpts>,
+    mut may_publish: watch::Receiver<bool>,
 ) {
     while let Some(msg) = outbound.next().await {
         let id = msg.route.id;
@@ -287,7 +309,8 @@ async fn run_publish_loop(
         let payload = msg.payload.into_vec();
 
         log_debug!("Publishing to topic: {}", topic);
-        if let Err(_e) = client.publish(topic, qos, opt.retain, payload).await {
+        let options = PublishOptions::new(qos).retain(opt.retain);
+        if let Err(_e) = publish(&client, topic, payload, options, &mut may_publish).await {
             // The topic moved into `publish`; the route's default names it.
             report(MqttEvent::NativePublishFailed {
                 route: &outbound.routes()[id].default_topic,
@@ -297,6 +320,40 @@ async fn run_publish_loop(
         }
     }
     report(MqttEvent::OutboundClosed);
+}
+
+/// Queue one publish once `may_publish` is open, waiting for room if need be.
+///
+/// `rumqttc` empties its queue when a session ends but leaves a publish that
+/// is still waiting for room, which would then lead the next session, ahead
+/// of its SUBSCRIBEs. So the wait is given up when `may_publish` closes, and
+/// starts over when it opens.
+async fn publish(
+    client: &AsyncClient,
+    topic: String,
+    payload: Vec<u8>,
+    options: PublishOptions,
+    may_publish: &mut watch::Receiver<bool>,
+) -> Result<(), ClientError> {
+    // A closed `watch` means the event loop is gone, which the client reports.
+    let _ = may_publish.wait_for(|open| *open).await;
+    let request = match client.try_publish(topic, payload, options) {
+        Err(ClientError::RequestChannelFull(request)) => request,
+        done => return done,
+    };
+    let Request::Publish(full) = *request else {
+        return Err(ClientError::RequestChannelFull(request));
+    };
+    let topic = String::from_utf8_lossy(&full.topic);
+    loop {
+        tokio::select! {
+            // First, so that a publish already queued is never sent twice.
+            biased;
+            done = client.publish(topic.as_ref(), full.payload.clone(), options) => return done,
+            Ok(_) = may_publish.wait_for(|open| !*open) => {}
+        }
+        let _ = may_publish.wait_for(|open| *open).await;
+    }
 }
 
 /// `url` with the password in its authority masked, as `ConnectorUrl`'s

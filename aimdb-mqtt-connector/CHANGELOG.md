@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The native MQTT backend uses `rumqttc-v4-next` 0.35, a maintained fork of `rumqttc`, in place of `rumqttc` 0.25. It still speaks MQTT 3.1.1, and the connector's API is unchanged. The `tokio-rustls` feature no longer pulls in `rustls-webpki` 0.102.8 and its advisories.
+- The native MQTT backend publishes only while a session is up and its filters are subscribed. Messages produced during an outage wait in their record's buffer, under that buffer's overflow policy, instead of in the client's queue.
+
 ## [0.9.2] - 2026-12-26
 
 ### Security

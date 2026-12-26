@@ -279,7 +279,7 @@ reg.link("mqtt://sensors/{sensor_id}/temperature")
 ## MQTT Libraries Used
 
 ### Standard Library (Tokio)
-- **rumqttc**: Async MQTT client with robust reconnection
+- **rumqttc**: Async MQTT client with robust reconnection, from the maintained fork [`rumqttc-v4-next`](https://crates.io/crates/rumqttc-v4-next)
 - Uses MQTT 3.1.1
 - TLS support available
 

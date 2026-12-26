@@ -41,7 +41,7 @@ at `build()`.[^readme] Inbound links accept MQTT topic filters and
 
 | Feature | What it enables |
 | --- | --- |
-| `std` | The `rumqttc` backend |
+| `std` | The `rumqttc` backend, from the `rumqttc-v4-next` fork |
 | `tokio-native-tls`, `tokio-rustls` | TLS for `mqtts://`; pick one or neither |
 | `embedded` | The `mountain-mqtt` backend over a caller-supplied transport |
 

@@ -77,6 +77,11 @@ pub(crate) enum MqttEvent<'a> {
         error: &'a rumqttc::ConnectionError,
     },
     #[cfg(feature = "std")]
+    NativeSubscribeFailed {
+        filter: &'a str,
+        error: &'a rumqttc::ClientError,
+    },
+    #[cfg(feature = "std")]
     NativePublishFailed {
         route: &'a str,
         error: &'a rumqttc::ClientError,
@@ -232,6 +237,15 @@ pub(crate) fn report(event: MqttEvent<'_>) {
                 "MQTT event loop error for {}: {:?}",
                 broker,
                 LogDebug(error)
+            );
+        }
+        #[cfg(feature = "std")]
+        MqttEvent::NativeSubscribeFailed { filter, error } => {
+            aimdb_core::log_error!(
+                target: target::NATIVE,
+                "MQTT subscribe to '{}' failed: {}",
+                filter,
+                LogDisplay(error)
             );
         }
         #[cfg(feature = "std")]
