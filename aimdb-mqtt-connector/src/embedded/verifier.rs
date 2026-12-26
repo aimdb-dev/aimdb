@@ -19,6 +19,7 @@ use pki_types::{
     SignatureVerificationAlgorithm, UnixTime,
 };
 use sha2::{Digest, Sha256, Sha384, Sha512};
+use sha2_tls::Digest as _;
 
 /// Room for the server's own certificate (DER). The rest of the chain is not
 /// kept, so this covers an RSA-4096 leaf with headroom.
@@ -62,7 +63,7 @@ impl<Clock: TlsClock> TlsVerifier<Aes128GcmSha256> for Verifier<'_, Clock> {
 
     fn verify_certificate(
         &mut self,
-        transcript: &Sha256,
+        transcript: &sha2_tls::Sha256,
         certificate: CertificateRef<'_>,
     ) -> Result<(), TlsError> {
         // Without the time an expired certificate would pass. `run_tls` waits
@@ -245,10 +246,10 @@ fn p384(key: &[u8], digest: &[u8], signature: &[u8]) -> Result<(), InvalidSignat
 }
 
 /// Decodes an RSA public key of 2048 to 4096 bits.
-fn rsa_key(key: &[u8]) -> Result<rsa::RsaPublicKey, InvalidSignature> {
+fn rsa_key(key: &[u8]) -> Result<rsa::PublicKey, InvalidSignature> {
     use rsa::{pkcs1::DecodeRsaPublicKey as _, traits::PublicKeyParts as _};
-    let key = rsa::RsaPublicKey::from_pkcs1_der(key).map_err(|_| InvalidSignature)?;
-    if !(2048..=4096).contains(&key.n().bits()) {
+    let key = rsa::PublicKey::from_pkcs1_der(key).map_err(|_| InvalidSignature)?;
+    if !(2048..=4096).contains(&key.n().bit_width()) {
         return Err(InvalidSignature);
     }
     Ok(key)

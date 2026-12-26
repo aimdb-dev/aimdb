@@ -79,6 +79,7 @@ embedded-tls = [
     "dep:p384",
     "dep:rsa",
     "dep:sha2",
+    "dep:sha2-tls",
 ]
 
 # `embedded-tls` plus the SNTP time source, for a board with no RTC. Needs a
@@ -183,17 +184,19 @@ mountain-mqtt = { package = "aimdb-mountain-mqtt", version = "0.6.0", default-fe
 # server that never sends a certificate, and panics on an empty record. The fixed
 # upstream depends on the unreleased `embassy-crypto`. Retire the fork when
 # upstream releases it.
-embedded-tls = { package = "aimdb-embedded-tls", version = "0.19.1", default-features = false, optional = true, features = [
+embedded-tls = { package = "aimdb-embedded-tls", version = "0.20.0", default-features = false, optional = true, features = [
     # Offers RSA signatures to the server.
     "alloc",
 ] }
-# Certificate verification, with the versions `embedded-tls` 0.19 links.
+# Certificate verification, using the same curves as the TLS fork.
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, optional = true }
 pki-types = { package = "rustls-pki-types", version = "1", default-features = false, optional = true }
-p256 = { version = "0.13", default-features = false, features = ["ecdsa"], optional = true }
-p384 = { version = "0.13", default-features = false, features = ["ecdsa"], optional = true }
-rsa = { version = "0.9", default-features = false, features = ["sha2"], optional = true }
-sha2 = { version = "0.10", default-features = false, features = ["oid"], optional = true }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"], optional = true }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa"], optional = true }
+rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"], optional = true }
+sha2 = { version = "0.11", default-features = false, features = ["oid"], optional = true }
+# The TLS transcript still uses digest 0.10.
+sha2-tls = { package = "sha2", version = "0.10", default-features = false, optional = true }
 embedded-io-async = { workspace = true, optional = true }
 
 # Optional observability
@@ -205,7 +208,7 @@ critical-section = { version = "1.1", optional = true }
 [dev-dependencies]
 embedded-io-async = { workspace = true }
 # The `mqtts://` host smoke: a self-signed certificate and a real TLS server.
-# embedded-tls 0.19 requires RNGs implementing rand_core 0.6, which is rand 0.8:
+# The TLS fork retains the rand_core 0.6 board RNG interface (rand 0.8):
 # keep this at 0.8 until embedded-tls moves on, whatever dependabot proposes.
 rand = "0.8"
 rcgen = "0.14"

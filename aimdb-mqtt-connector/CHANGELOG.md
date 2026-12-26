@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Update the embedded MQTT TLS transport and certificate verifier to use patched crypto-bigint and RSA dependencies (#340). Existing board RNGs remain compatible.
+
 ### Fixed
 
 - The native MQTT backend restores every inbound filter at its configured QoS when the broker starts a fresh session after reconnect. Previously, inbound records stopped updating after a broker restart even though publishing continued (#669).

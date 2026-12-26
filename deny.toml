@@ -33,8 +33,8 @@ yanked = "warn"
 #   resolves: the defaults for `cargo deny check`, plus a second run for the
 #   Zenoh connector's std graph (see .github/workflows/security.yml).
 #   `cargo audit` scans all of Cargo.lock. So aimdb-mqtt-connector's
-#   `embedded-tls` (rsa, crypto-bigint) and rumqttc TLS (rustls-webpki 0.102.8)
-#   advisories are listed only in .cargo/audit.toml.
+#   rumqttc TLS advisory (rustls-webpki 0.102.8) is listed only in
+#   .cargo/audit.toml.
 # - `cargo audit` only warns on unmaintained crates, so their entries are only
 #   here. `cargo deny` fails on them according to `unmaintained`, which is not
 #   set and so defaults to "workspace": only a direct dependency of a workspace
