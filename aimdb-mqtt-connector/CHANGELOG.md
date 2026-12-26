@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The native MQTT backend restores every inbound filter at its configured QoS when the broker starts a fresh session after reconnect. Previously, inbound records stopped updating after a broker restart even though publishing continued (#669).
+
 ## [0.9.1] - 2026-12-24
 
 ### Security

@@ -96,6 +96,39 @@ fn build_db(
     async move { builder.build().await.expect("build db") }
 }
 
+/// The first connection ends at SUBACK. Only a subscription on the new
+/// connection can trigger the broker's PUBLISH and update the record.
+#[tokio::test]
+async fn the_native_backend_reconnects_and_resubscribes() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let connector = MqttConnector::new(format!("mqtt://{}", listener.local_addr().unwrap()))
+        .with_client_id("reconnect-native");
+    let (db, runner) = build_db(connector, 1).await;
+    let mut inbound = db
+        .consumer(aimdb_core::Name::<u64>::new("inbound"))
+        .unwrap()
+        .subscribe();
+
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let broker = common::fake_broker(listener, seen.clone(), 1, Some(("parity/inbound", b"7")));
+    tokio::select! {
+        _ = runner.run() => panic!("the native runner returned"),
+        _ = broker => panic!("the broker returned"),
+        msg = inbound.recv() => assert_eq!(msg.unwrap().value, 7),
+        _ = tokio::time::sleep(Duration::from_secs(15)) => {
+            let seen = seen.lock().unwrap();
+            panic!("watchdog: {} connects, {:?} subscribed", seen.connects, seen.subscribes);
+        }
+    }
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.connects, 2);
+    assert_eq!(
+        seen.subscribed_topics(),
+        ["parity/inbound", "parity/inbound"]
+    );
+}
+
 /// Both backends complete a session against the same broker at the same time,
 /// and a record round-trips through each.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
