@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-26
+
 ### Security
 
 - Update the embedded MQTT TLS transport and certificate verifier to use patched crypto-bigint and RSA dependencies (#340). Existing board RNGs remain compatible.
