@@ -52,11 +52,15 @@ mod ros2;
 #[cfg(feature = "std")]
 pub use ros2::{Ros2Connector, Ros2Node};
 
-// ROS 2 QoS overrides over core's link builders.
+// The contract version of a `zenoh://` payload, in its Zenoh encoding.
+#[cfg(feature = "std")]
+mod wire_version;
+
+// `zenoh://` options and ROS 2 QoS overrides over core's link builders.
 #[cfg(feature = "std")]
 mod link_ext;
 #[cfg(feature = "std")]
-pub use link_ext::Ros2LinkExt;
+pub use link_ext::{Ros2LinkExt, ZenohInboundExt, ZenohLinkExt};
 
 // Zenoh key expressions for inbound links (works on every feature leg).
 pub mod grammar;

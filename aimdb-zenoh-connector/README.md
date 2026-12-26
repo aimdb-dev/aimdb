@@ -111,6 +111,32 @@ builder.configure(record_4, |reg| {
 - `with_zenoh_config(zenoh::Config)` starts from your own Zenoh configuration:
   peer mode, TLS, QUIC, access control.
 
+### Versions and stored values
+
+Two options, both experimental:
+
+```rust,ignore
+use aimdb_zenoh_connector::{ZenohInboundExt, ZenohLinkExt};
+
+InboundLink::<Power>::new("zenoh://plant/alpha/power")
+    .with_link_codec(Json)
+    .with_version_in_encoding()   // application/json;power@1
+    .accepts_from::<1>()          // older versions are converted
+    .with_stored_value()          // query the key once at startup
+```
+
+- `with_version_in_encoding` puts the contract's name and version into the
+  Zenoh encoding, in both directions, and leaves the payload to the value.
+  Any Zenoh peer can do the same. Zenoh's storages keep the encoding; they
+  drop attachments. Without it, `EnvelopeCarrier::Inline` puts a header in
+  front of the payload, which only AimDB reads.
+- `with_stored_value` starts the record with what a Zenoh storage holds. A
+  live value that arrives first wins. AimDB stamps a stored value on arrival,
+  so it looks newer than it is. Do not use the option for commands: the last
+  one would run again on every start.
+- Links that can receive the same sample must agree on both options, or
+  `build()` fails.
+
 ## Both on one session
 
 A gateway bridges devices on plain Zenoh to ROS 2. Derive the ROS view from
@@ -168,6 +194,7 @@ make ros2-interop DISTRO=lyrical                      # against real ROS 2, in D
 | `ros2_talker`, `ros2_listener` | A ROS publisher and a ROS subscription |
 | [`ros2_gateway`](examples/ros2_gateway.rs) | `geometry_msgs/Twist` from `/cmd_vel` kept as a record, republished as JSON on plain Zenoh on the same session, watched with `aimdb watch` |
 | [`turtlesim_mcp`](examples/turtlesim_mcp.rs) | turtlesim driven by goals written over AimX, for example by Claude through `aimdb-mcp`; an AimDB controller turns goal and pose into `cmd_vel` |
+| [`stored_versions`](examples/stored_versions.rs) | A hub that starts with stored values, written in several versions by plain Zenoh stations |
 | [`zenoh_sub`](examples/zenoh_sub.rs) | Prints the samples on a key expression, a stand-in for `z_sub` |
 
 [The ROS 2 walkthrough](https://github.com/aimdb-dev/aimdb/blob/main/docs/ros2-walkthrough.md)

@@ -447,7 +447,7 @@ the envelope without changing the header format.
 | Stamp and trace context in the header | Bits 1 and 2 and extension tag 1 are reserved (§5). 058 and 060 keep their own carriers until then. |
 | AimX carrier (a `c` field on values) | AimX links stay statically bound. |
 | MQTT 5 user-property carrier | Needs MQTT 5 on the `rumqttc` backend, which speaks 3.1.1 today. Inline covers MQTT. |
-| Zenoh attachment carrier | 060's attachment format is not changed by this design. |
+| Zenoh carrier | Not the attachment: Zenoh's storages drop it, and 060 uses it. The Zenoh connector's experimental `with_version_in_encoding` moves the inline header into the encoding instead. |
 | Persistence columns for contract and version | History stays as it is. |
 | Tool views (versions seen per route, `aimdb decode`) | The counters of §7 are available through the existing metrics. |
 | Origin instance and build revision extensions | Tags stay reserved. |

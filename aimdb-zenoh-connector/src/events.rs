@@ -41,6 +41,18 @@ pub(crate) enum ZenohEvent<'a> {
     SubscriberDeclarationFailed {
         error: &'a zenoh::Error,
     },
+    UnversionedSample {
+        key: &'a str,
+        encoding: &'a zenoh::bytes::Encoding,
+    },
+    VersionUnreadable {
+        route: &'a str,
+        reason: &'a str,
+    },
+    StoredValueQueryFailed {
+        filter: &'a str,
+        reason: &'a str,
+    },
     Ros2CodecUnchecked {
         topic: &'a str,
     },
@@ -130,6 +142,30 @@ pub(crate) fn report(event: ZenohEvent<'_>) {
                 target: target::NATIVE,
                 "Zenoh: cannot declare a subscriber: {}",
                 LogDisplay(error)
+            )
+        }
+        ZenohEvent::UnversionedSample { key, encoding } => {
+            aimdb_core::log_warn!(
+                target: target::NATIVE,
+                "Zenoh: samples name no contract version in their encoding, first '{}' with '{}'",
+                key,
+                LogDisplay(encoding)
+            )
+        }
+        ZenohEvent::VersionUnreadable { route, reason } => {
+            aimdb_core::log_error!(
+                target: target::NATIVE,
+                "Zenoh: no contract version to send on route '{}': {}",
+                route,
+                reason
+            )
+        }
+        ZenohEvent::StoredValueQueryFailed { filter, reason } => {
+            aimdb_core::log_warn!(
+                target: target::NATIVE,
+                "Zenoh: cannot fetch the stored value of '{}': {}",
+                filter,
+                reason
             )
         }
         ZenohEvent::Ros2CodecUnchecked { topic } => {

@@ -47,9 +47,11 @@ zenoh = { version = "1.10.1", default-features = false, features = [
 ], optional = true }
 # The session task's retry wait; zenoh itself runs on tokio.
 tokio = { workspace = true, features = ["time"], optional = true }
-# `RosMessage` and the recorded wire format, for `ros2://` links.
+# `RosMessage` and the recorded wire format, for `ros2://` links; versioned
+# contracts, for `with_version_in_encoding`.
 aimdb-data-contracts = { version = "0.4.0", path = "../aimdb-data-contracts", default-features = false, features = [
     "ros2",
+    "migratable",
 ], optional = true }
 # XXH3-128 for rmw_zenoh GIDs; no_std.
 twox-hash = { version = "2", default-features = false, features = ["xxhash3_128"] }
@@ -87,4 +89,8 @@ required-features = ["std"]
 
 [[example]]
 name = "turtlesim_mcp"
+required-features = ["std"]
+
+[[example]]
+name = "stored_versions"
 required-features = ["std"]

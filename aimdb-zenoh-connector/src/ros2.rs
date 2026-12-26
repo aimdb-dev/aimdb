@@ -314,7 +314,7 @@ fn codec_is_unchecked(resource: &str, options: &[(String, String)]) -> Result<bo
 
 /// A ROS peer reads the payload as bare CDR of the topic's one type: an
 /// inline envelope header, or another contract version under the current
-/// type hash, would not decode.
+/// type hash, would not decode. The stored value is a `zenoh://` option.
 fn framing_is_plain(resource: &str, options: &[(String, String)]) -> Result<(), String> {
     use aimdb_core::connector::{WIRE_ENVELOPE_KEY, WIRE_VERSION_KEY};
     let recorded = |wanted: &str| {
@@ -324,6 +324,11 @@ fn framing_is_plain(resource: &str, options: &[(String, String)]) -> Result<(), 
             .find(|(key, _)| key == wanted)
             .map(|(_, value)| value.as_str())
     };
+    if recorded(crate::native::STORED_KEY).is_some() {
+        return Err(format!(
+            "ros2://{resource} asks for a stored value; only `zenoh://` links fetch one"
+        ));
+    }
     if let Some(carrier) = recorded(WIRE_ENVELOPE_KEY) {
         return Err(format!(
             "ros2://{resource} frames payloads in an {carrier} envelope; a ROS topic carries bare CDR"
@@ -659,6 +664,9 @@ mod tests {
         let older = [cdr, opt(WIRE_VERSION_KEY, "1")];
         let error = framing_is_plain("t", &older).unwrap_err();
         assert!(error.contains("contract version 1"), "{error}");
+        let stored = [opt(crate::native::STORED_KEY, "true")];
+        let error = framing_is_plain("t", &stored).unwrap_err();
+        assert!(error.contains("stored value"), "{error}");
     }
 
     #[test]

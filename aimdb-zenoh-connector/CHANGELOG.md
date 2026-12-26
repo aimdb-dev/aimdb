@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`with_version_in_encoding`** (experimental) on `zenoh://` links carries
+  the contract's name and version in the Zenoh encoding, for example
+  `application/postcard;power@2`, and the bare value as payload. Plain Zenoh
+  peers can read and write it, and Zenoh storages keep it, unlike an
+  attachment.
+- **`with_stored_value`** (experimental) on inbound `zenoh://` links queries
+  the link's key once at startup, so a record starts with the value a Zenoh
+  storage holds. It never replaces a live value that arrived first.
+- The `stored_versions` example shows both.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added
