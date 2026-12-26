@@ -10,7 +10,7 @@ use crate::events::{report, MqttEvent};
 use aimdb_core::connector::ConnectorUrl;
 use aimdb_core::{log_debug, log_info};
 use aimdb_core::{InboundDispatch, OutboundRoutes};
-use rumqttc::{AsyncClient, Event, EventLoop, MqttOptions, Packet};
+use rumqttc::{AsyncClient, Event, EventLoop, MqttOptions, Packet, Request, Subscribe};
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
@@ -19,6 +19,12 @@ use crate::publish_opts::PublishOpts;
 use crate::subscribe_qos::Subscription;
 
 type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
+
+/// The largest MQTT packet accepted or sent, in bytes. `rumqttc` defaults to
+/// 10 KiB and ends the session on anything larger, and a retained message
+/// over the limit ends every session it is replayed into. MQTT 3.1.1 cannot
+/// tell the broker about the limit, so it leaves ample room instead.
+const MAX_PACKET_SIZE: usize = 1024 * 1024;
 
 /// Connect, subscribe, and collect the data-plane futures for the `rumqttc`
 /// backend.
@@ -65,7 +71,12 @@ pub(crate) fn build<'a>(
         })?;
 
         let futures: Vec<BoxFuture> = vec![
-            Box::pin(run_event_loop(event_loop, inbound, redacted(broker_url))),
+            Box::pin(run_event_loop(
+                event_loop,
+                inbound,
+                subscriptions,
+                redacted(broker_url),
+            )),
             Box::pin(run_publish_loop(client, outbound, opts)),
         ];
         Ok(futures)
@@ -123,6 +134,7 @@ impl MqttConnectorImpl {
         // the two backends used to disagree here (30 s against 60 s) for one
         // route URL.
         mqtt_opts.set_keep_alive(Duration::from_secs(keep_alive_secs.into()));
+        mqtt_opts.set_max_packet_size(MAX_PACKET_SIZE, MAX_PACKET_SIZE);
 
         // `with_credentials` wins over anything in the URL's authority, which
         // is the only way to name a password that is not URL-safe.
@@ -202,9 +214,28 @@ impl MqttConnectorImpl {
 ///
 /// `_broker_key` only names the broker in an error line; the logging facade
 /// decides whether that line exists.
-async fn run_event_loop(mut event_loop: EventLoop, inbound: InboundDispatch, _broker_key: String) {
+async fn run_event_loop(
+    mut event_loop: EventLoop,
+    inbound: InboundDispatch,
+    subscriptions: Vec<Subscription>,
+    _broker_key: String,
+) {
+    let mut connected_before = false;
     loop {
         match event_loop.poll().await {
+            Ok(Event::Incoming(Packet::ConnAck(ack))) => {
+                // build_internal already queued the first session's subscriptions.
+                if connected_before && !ack.session_present {
+                    // rumqttc clears pending before reporting a fresh session.
+                    // Queue the validated filters there directly: awaiting client
+                    // channel space here would block the only task that frees it.
+                    for Subscription { filter, qos } in &subscriptions {
+                        let subscribe = Subscribe::new(filter.as_str(), rumqtt_qos(*qos));
+                        event_loop.pending.push_back(Request::Subscribe(subscribe));
+                    }
+                }
+                connected_before = true;
+            }
             Ok(Event::Incoming(Packet::Publish(publish))) => {
                 log_debug!(
                     "Received MQTT message on topic '{}' ({} bytes)",

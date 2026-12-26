@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The native MQTT backend restores every inbound filter at its configured QoS when the broker starts a fresh session after reconnect. Previously, inbound records stopped updating after a broker restart even though publishing continued (#669).
+- The native MQTT backend carries packets up to 1 MiB in both directions, up from `rumqttc`'s default of 10 KiB. A larger packet ends the session, and a retained one over the limit does so on every reconnect, which also interrupts publishing.
+
 ## [0.9.1] - 2026-12-24
 
 ### Security
