@@ -94,7 +94,7 @@ embassy-net = { workspace = true, features = [
     "proto-ipv4",
     "udp",
 ] }
-embassy-net-driver-channel = "0.4.0"
+embassy-net-driver-channel = "0.5.0"
 
 # For testing on embedded targets
 heapless = { workspace = true }
