@@ -73,6 +73,8 @@ recommendations:
   `aimdb-mcp` with `--allow-writes` only where an agent should be able to change
   a running instance; use `--public` for untrusted, internet-facing endpoints.
 - **WebSocket connector**: Always run behind a TLS-terminating reverse proxy in
-  production.
+  production, and list the address of your page with `with_allowed_origins`.
+  The default accepts every client that is not a page from another website, so
+  set an `AuthHandler` unless everyone who can reach the server may use it.
 - Keep AimDB and its dependencies up to date. Run `cargo audit` regularly to
   check for known advisories in the dependency tree.

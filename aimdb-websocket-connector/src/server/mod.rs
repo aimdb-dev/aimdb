@@ -13,4 +13,5 @@ pub mod builder;
 pub mod client_manager;
 pub(crate) mod dispatch;
 pub(crate) mod http;
+pub(crate) mod origin;
 pub(crate) mod registry;

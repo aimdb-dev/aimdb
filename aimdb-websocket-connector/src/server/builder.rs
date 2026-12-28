@@ -33,6 +33,7 @@ use super::{
     client_manager::ClientManager,
     dispatch::WsDispatch,
     http::{build_server_future, ServerState},
+    origin::{normalize, OriginPolicy},
     registry::StreamableRegistry,
 };
 
@@ -66,6 +67,7 @@ pub struct WebSocketConnectorBuilder {
     bind_addr: SocketAddr,
     ws_path: String,
     auth: DynAuthHandler,
+    origins: OriginPolicy,
     late_join: bool,
     max_clients: usize,
     max_subs_per_connection: usize,
@@ -87,6 +89,7 @@ impl Default for WebSocketConnectorBuilder {
             bind_addr: "0.0.0.0:8080".parse().unwrap(),
             ws_path: "/ws".to_string(),
             auth: Arc::new(NoAuth),
+            origins: OriginPolicy::default(),
             late_join: true,
             max_clients: 1024,
             max_subs_per_connection: 1024,
@@ -105,6 +108,7 @@ impl WebSocketConnectorBuilder {
     /// - bind address: `0.0.0.0:8080`
     /// - WebSocket path: `/ws`
     /// - auth: allow all
+    /// - websites: only pages from this server
     /// - late-join snapshots: enabled
     /// - max clients: 1 024
     /// - max subscriptions per connection: 1 024
@@ -138,6 +142,63 @@ impl WebSocketConnectorBuilder {
     /// Plug in a custom authentication / authorization handler.
     pub fn with_auth(mut self, handler: impl AuthHandler + 'static) -> Self {
         self.auth = Arc::new(handler);
+        self
+    }
+
+    /// Let pages from these websites connect, besides pages from this server.
+    ///
+    /// A browser lets any website connect to any server it can reach, also to
+    /// one on `localhost`. The upgrade is therefore refused with
+    /// `403 Forbidden` if the `Origin` header names another website. Clients
+    /// that are not browsers send no `Origin` and are not affected.
+    ///
+    /// List the address in the browser's address bar, such as
+    /// `https://app.example`, if
+    ///
+    /// - the page is served from elsewhere, for example by a development server
+    /// - the server is behind a reverse proxy and bound to a loopback address,
+    ///   or the proxy does not pass on the original `Host`
+    ///
+    /// Repeated calls add to the list. This is not authentication: see
+    /// [`with_auth`](Self::with_auth).
+    ///
+    /// # Panics
+    ///
+    /// Panics if an entry is not of the form `scheme://host[:port]`. Wildcards
+    /// are not supported.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// # use aimdb_websocket_connector::WebSocketConnector;
+    /// WebSocketConnector::new()
+    ///     .with_allowed_origins(["https://app.example", "http://localhost:3000"]);
+    /// ```
+    pub fn with_allowed_origins(
+        mut self,
+        origins: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Self {
+        let added = origins.into_iter().map(|origin| {
+            let origin = origin.as_ref();
+            normalize(origin).unwrap_or_else(|| {
+                panic!("invalid origin {origin:?}, expected scheme://host[:port]")
+            })
+        });
+        match &mut self.origins {
+            OriginPolicy::Listed(listed) => listed.extend(added),
+            OriginPolicy::Any => added.for_each(drop),
+        }
+        self
+    }
+
+    /// Let pages from any website connect.
+    ///
+    /// Only for data that is public anyway. Every website that a user visits
+    /// can then use this server with the user's network access, and with the
+    /// user's cookies if the [`AuthHandler`] relies on them. Prefer
+    /// [`with_allowed_origins`](Self::with_allowed_origins).
+    pub fn with_any_origin(mut self) -> Self {
+        self.origins = OriginPolicy::Any;
         self
     }
 
@@ -328,6 +389,8 @@ impl ConnectorBuilder for WebSocketConnectorBuilder {
             let state = ServerState {
                 dispatch,
                 auth: self.auth.clone(),
+                origins: self.origins.clone(),
+                loopback: self.bind_addr.ip().is_loopback(),
                 client_mgr,
                 auto_subscribe: Arc::new(self.auto_subscribe_topics.clone()),
                 max_clients: self.max_clients.max(1),

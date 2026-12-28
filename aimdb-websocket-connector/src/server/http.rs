@@ -7,7 +7,7 @@
 //! # Upgrade gates
 //!
 //! [`ws_upgrade_handler`] refuses a connection before the socket opens, with the
-//! status saying why: `426` for an incompatible AimX version, `503` once
+//! status saying why: `403` for a page from another website, `426` for an incompatible AimX version, `503` once
 //! `with_max_clients` connections are live, `401` when the [`AuthHandler`]
 //! rejects. A slot for the cap is claimed at admission and released when the
 //! session ends, so `/health`'s count is exact from the moment the 101 goes out.
@@ -60,6 +60,7 @@ use crate::transport::WsServerConnection;
 use super::{
     auth::{AuthError, AuthRequest, ClientInfo, DynAuthHandler, RecordsBits},
     client_manager::ClientManager,
+    origin::OriginPolicy,
 };
 
 // ════════════════════════════════════════════════════════════════════
@@ -75,6 +76,10 @@ pub(crate) struct ServerState {
     pub dispatch: Arc<dyn Dispatch>,
     /// HTTP-upgrade authenticator (resolves identity before the engine runs).
     pub auth: DynAuthHandler,
+    /// Websites whose pages may connect.
+    pub origins: OriginPolicy,
+    /// Whether the server is bound to a loopback address.
+    pub loopback: bool,
     /// Bus + connection counter (for client-id allocation and `/health`).
     pub client_mgr: ClientManager,
     /// Patterns to auto-subscribe each client to on connect.
@@ -154,8 +159,8 @@ pub(crate) fn build_server_future(
 
 /// WebSocket upgrade handler.
 ///
-/// Performs authentication before agreeing to upgrade; rejects unauthenticated
-/// connections with HTTP 401.
+/// Refuses pages from other websites with HTTP 403. Performs authentication
+/// before agreeing to upgrade; rejects unauthenticated connections with HTTP 401.
 async fn ws_upgrade_handler(
     ws: WebSocketUpgrade,
     ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
@@ -163,6 +168,20 @@ async fn ws_upgrade_handler(
     Query(query_params): Query<HashMap<String, String>>,
     State(state): State<ServerState>,
 ) -> impl IntoResponse {
+    // First, and also without authentication: a browser connects on behalf of
+    // any website, with the network access and cookies of its user.
+    if !state.origins.allows(&headers, state.loopback) {
+        let origin = headers
+            .get(axum::http::header::ORIGIN)
+            .map(|origin| String::from_utf8_lossy(origin.as_bytes()))
+            .unwrap_or_default();
+        report(WebSocketEvent::OriginRejected {
+            peer: remote_addr,
+            origin: &origin,
+        });
+        return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
+    }
+
     let auth_req = AuthRequest {
         headers,
         query_params,
@@ -344,6 +363,8 @@ mod event_tests {
         let state = ServerState {
             dispatch: Arc::new(UnusedDispatch),
             auth: Arc::new(super::super::auth::NoAuth),
+            origins: OriginPolicy::default(),
+            loopback: true,
             client_mgr: ClientManager::new(8),
             auto_subscribe: Arc::new(Vec::new()),
             max_clients: 1,

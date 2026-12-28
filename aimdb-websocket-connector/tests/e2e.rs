@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
-use tokio_tungstenite::tungstenite::{http::StatusCode, Error, Message};
+use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::StatusCode, Error, Message};
 
 // ── Injector record ──────────────────────────────────────────────────
 // Producing one pushes `payload` out on `topic` via the real outbound path.
@@ -722,6 +722,60 @@ async fn server_rejects_incompatible_protocol_version() {
     )))
     .await;
     assert!(ok.is_ok(), "current version must upgrade");
+}
+
+/// Dials like a browser that shows a page from `origin`.
+async fn dial_from(addr: SocketAddr, host: &str, origin: &str) -> Result<WsClient, Error> {
+    let url = aimdb_core::remote::ws_url_with_version(&format!("ws://{addr}/ws"));
+    let mut request = url.into_client_request().unwrap();
+    let headers = request.headers_mut();
+    headers.insert("host", host.parse().unwrap());
+    headers.insert("origin", origin.parse().unwrap());
+    let stream = tokio_tungstenite::connect_async(request).await?;
+    Ok(stream.0)
+}
+
+fn is_forbidden(result: &Result<WsClient, Error>) -> bool {
+    matches!(result, Err(Error::Http(r)) if r.status() == StatusCode::FORBIDDEN)
+}
+
+/// Browsers let any website dial any server they can reach, so the server has
+/// to refuse pages from elsewhere, also without authentication.
+#[tokio::test]
+async fn server_rejects_pages_from_other_websites() {
+    let (addr, _db) = spawn_default().await;
+    let host = addr.to_string();
+
+    let foreign = dial_from(addr, &host, "https://attacker.example").await;
+    assert!(is_forbidden(&foreign), "a foreign page must not upgrade");
+    // DNS rebinding: the attacker's own name points at this loopback server.
+    let rebound = dial_from(addr, "attacker.example", "http://attacker.example").await;
+    assert!(is_forbidden(&rebound), "a rebound name must not upgrade");
+
+    let own = dial_from(addr, &host, &format!("http://{host}")).await;
+    assert!(own.is_ok(), "a page from this server must upgrade");
+    // Clients that are not browsers send no `Origin`.
+    ws_connect(addr).await;
+}
+
+#[tokio::test]
+async fn server_accepts_listed_origins_only() {
+    let ws = WebSocketConnector::new().with_allowed_origins(["https://App.example/"]);
+    let (addr, _db) = spawn(ws).await;
+    let host = addr.to_string();
+    assert!(dial_from(addr, &host, "https://app.example").await.is_ok());
+    let other = dial_from(addr, &host, "https://attacker.example").await;
+    assert!(is_forbidden(&other), "only the listed origin is allowed");
+
+    let (addr, _db) = spawn(WebSocketConnector::new().with_any_origin()).await;
+    let any = dial_from(addr, "hub.example", "https://elsewhere.example").await;
+    assert!(any.is_ok(), "any origin was asked for");
+}
+
+#[test]
+#[should_panic(expected = "invalid origin \"app.example\"")]
+fn an_origin_without_a_scheme_is_a_mistake() {
+    let _ = WebSocketConnector::new().with_allowed_origins(["app.example"]);
 }
 
 /// The connection cap is enforced at the upgrade: once `with_max_clients` are

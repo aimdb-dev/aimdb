@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The server refuses pages from other websites.** Browsers let any website
+  connect to any server they can reach, including one on `localhost`, and leave
+  the check to the server, which did not make it. With the default `NoAuth`,
+  any website that a user had open could read the records and write to those
+  with an inbound `ws://` link. The upgrade is now refused with
+  `403 Forbidden` unless the `Origin` header is absent (not a browser), names
+  the address the request went to, or is listed.
+
+  **This can affect existing setups.** List the page's address with the new
+  `with_allowed_origins(["https://app.example"])` if the page is served from
+  elsewhere, or if a reverse proxy forwards to a loopback address or does not
+  pass on the original `Host`. For public data, `with_any_origin()` restores
+  the previous behaviour. A refused upgrade is logged with its origin.
+
 ## [0.5.0] - 2026-12-22
 
 ### Changed
