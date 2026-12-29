@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The `Simulatable` docs recommend looking for the `simulatable` feature to check that a production build is sim-free. The `rand` lookup they gave before also reports applications without simulation code, such as those that use `aimdb-websocket-connector` (#680).
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

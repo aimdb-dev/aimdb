@@ -8,8 +8,8 @@ publish = false
 
 [features]
 default = []
-# The dev-tier simulation build. `rand` is the tracer `make check-no-sim` uses:
-# the default graph must not contain it, and this one must.
+# The dev-tier simulation build. `make check-no-sim` looks for `simulatable`:
+# the default graph must not enable it, and this one must.
 sim = ["aimdb-data-contracts/simulatable", "dep:rand"]
 
 [dependencies]
