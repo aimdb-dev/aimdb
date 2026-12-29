@@ -1069,7 +1069,7 @@ The last command logs `spindle: 1200 rpm, enabled=true` in the gateway.
   it is wire-compatible with the 1.8.0 router in Lyrical and Rolling and with
   a 1.10.1 router. The interop test (§9) keeps proving it.
 - Cost: a large dependency tree, kept behind the `std` feature and never reachable
-  from `embedded`. The same CI guard pattern as design 041's `rand` tracer applies.
+  from `embedded`. The same CI guard pattern as design 041's `simulatable` check applies.
 
 ### 5.2 Embedded (`no_std + alloc`): `zenoh-nostd`
 

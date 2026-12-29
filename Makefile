@@ -879,10 +879,11 @@ readme-check:
 # reaches a production binary: the resolved graph must not enable that feature
 # of aimdb-data-contracts. Looking for `rand` instead would blame other crates
 # that use it, such as axum behind aimdb-websocket-connector (#680).
-# The guard must not fail open: if `cargo tree` fails or prints nothing (typo'd
-# package name, registry trouble, aimdb-data-contracts not in the graph) the
-# check aborts instead of passing vacuously. A positive control per crate asserts the sim
-# build DOES enable the feature, proving the lookup still finds it. Also asserts
+# The guard must not fail open: if `cargo tree` fails or prints nothing (registry
+# trouble, aimdb-data-contracts not in the graph) the check aborts instead of
+# passing vacuously. A positive control per crate asserts the sim build DOES
+# enable the feature, proving the lookup still finds it. It also catches a typo'd
+# package name, which `cargo tree -i` alone accepts. Also asserts
 # `simulatable` is not a default feature of the contracts crate. `-e normal`
 # leaves out dev-dependencies, which never ship. `--target all` keeps
 # target-specific dependencies, such as the fixture's MCU-only Embassy wiring,

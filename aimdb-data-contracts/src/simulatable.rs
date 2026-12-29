@@ -10,10 +10,12 @@
 //! feature in its dependency graph:
 //!
 //! ```text
-//! cargo tree -e normal,features -i aimdb-data-contracts | grep simulatable
+//! cargo tree --target all -e normal,features -i aimdb-data-contracts | grep simulatable
 //! ```
 //!
-//! It prints nothing for a production build. `rand` alone is no sign of
+//! Pass the same `-p`, `--features` and `--no-default-features` flags as the
+//! production build. The command then prints nothing if that build is sim-free.
+//! It needs Cargo's feature resolver 2 or newer. `rand` alone is no sign of
 //! simulation: other dependencies use it too, such as the server of
 //! `aimdb-websocket-connector`. `make check-no-sim` does this check in CI.
 

@@ -419,7 +419,7 @@ aimdb-core
 
 ## 5. Decisions
 
-1. **Simulation is compile-time.** No runtime `enabled` flag and no selector API (a `source_or_simulate(mode, …)` wrapper was considered and rejected — both arms compile into the binary); the `#[cfg]` branch is the canonical sim-to-real pattern, enforced by the CI guard (`rand` tracer + never-a-default-feature assert). `Simulatable` **stays in `aimdb-data-contracts`** behind `simulatable` — a separate `aimdb-simulation` crate was rejected to keep the monorepo lean; the guarantee rests on §3.1.1's three properties, not on a crate boundary.
+1. **Simulation is compile-time.** No runtime `enabled` flag and no selector API (a `source_or_simulate(mode, …)` wrapper was considered and rejected — both arms compile into the binary); the `#[cfg]` branch is the canonical sim-to-real pattern, enforced by the CI guard (`simulatable` check + never-a-default-feature assert). `Simulatable` **stays in `aimdb-data-contracts`** behind `simulatable` — a separate `aimdb-simulation` crate was rejected to keep the monorepo lean; the guarantee rests on §3.1.1's three properties, not on a crate boundary.
 2. **The RNG is caller-supplied**; `rand` loses `std_rng` everywhere.
 3. **`Simulatable::Params` is an associated type**; `RandomWalkParams` ships as the migration path for existing scalar walks.
 4. **`Observable` claims metrics because it delivers metrics**: kernel-only trait, `.observe()` → core signal gauges surfaced via `record.list`/`record.get`/profiling.
