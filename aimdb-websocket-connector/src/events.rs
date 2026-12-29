@@ -37,6 +37,10 @@ pub(crate) enum WebSocketEvent<'a> {
         peer: core::net::SocketAddr,
         reason: &'a str,
     },
+    OriginRejected {
+        peer: core::net::SocketAddr,
+        origin: &'a str,
+    },
 }
 
 pub(crate) fn report(event: WebSocketEvent<'_>) {
@@ -95,6 +99,14 @@ pub(crate) fn report(event: WebSocketEvent<'_>) {
                 "WebSocket auth rejected from {}: {}",
                 peer,
                 reason
+            );
+        }
+        WebSocketEvent::OriginRejected { peer, origin } => {
+            aimdb_core::log_warn!(
+                target: target::HTTP,
+                "WebSocket upgrade from {} refused: origin {:?} is not allowed, see with_allowed_origins",
+                peer,
+                origin
             );
         }
     }

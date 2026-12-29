@@ -93,7 +93,16 @@
 //!
 //! ## Authentication (server only)
 //!
-//! See [`server::auth`] for the [`AuthHandler`] trait.
+//! See [`server::auth`] for the [`AuthHandler`] trait. The default accepts every
+//! client.
+//!
+//! ## Browsers and other websites (server only)
+//!
+//! Only pages from the server itself may connect. Others are refused, because a
+//! browser would let any website connect with the network access of its user.
+//! If your page is served from elsewhere, or the server is behind a reverse
+//! proxy, list the address of the page with
+//! [`with_allowed_origins`](WebSocketConnector::with_allowed_origins).
 
 // ════════════════════════════════════════════════════════════════════
 // Server modules (feature = "server")

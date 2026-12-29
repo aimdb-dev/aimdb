@@ -35,6 +35,10 @@ Since 3.0, read grants are record-key patterns resolved at the upgrade,
 and `record.list` and `record.query` return only what the client may
 read.[^v3]
 
+The server refuses pages from other websites. List the page's address with
+`with_allowed_origins` if it is served from elsewhere or through a reverse
+proxy.[^lib]
+
 # Version
 
 Workspace manifest version: 0.5.0.[^manifest] Latest on crates.io as of 2026-12-18: 0.4.0.[^crates-io]
