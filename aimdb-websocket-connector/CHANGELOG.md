@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-29
+
 ### Security
+
+[GHSA-j6fp-9g63-qwvp](https://github.com/aimdb-dev/aimdb/security/advisories/GHSA-j6fp-9g63-qwvp) affects versions through 0.5.0.
 
 - **The server refuses pages from other websites.** Browsers let any website
   connect to any server they can reach, including one on `localhost`, and leave
