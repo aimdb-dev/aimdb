@@ -45,7 +45,7 @@ The tier column is the second half of the fix: *wire* contracts ship in producti
 
 1. **`simulatable` is not (and never becomes) a default feature** ([`Cargo.toml`](../../aimdb-data-contracts/Cargo.toml)); CI asserts it stays that way (§3.1.5).
 2. **Production binaries resolve features per-package.** The workspace uses `resolver = "2"` ([`Cargo.toml:45`](../../Cargo.toml)), so `cargo build -p <prod-bin> --release` unifies features only over that binary's own graph — a sim-enabled example elsewhere in the workspace cannot leak the feature into the release artifact. Corollary, worth one sentence in CONTRIBUTING: release artifacts are built per-package, never lifted out of a `--workspace` build (where unification does cross targets).
-3. **`rand` is the tracer.** `Simulatable::simulate<R: rand::Rng>` makes `rand` reachable iff the feature is on, so an inverse-dependency check on `rand` proves sim absence from a production graph (§3.1.5).
+3. **The feature is the tracer.** `Simulatable` and `.simulate()` exist iff `simulatable` is on, so a production graph that leaves the feature off proves sim absence (§3.1.5). `rand` was the tracer at first, but other dependencies bring it too, such as `axum` behind `aimdb-websocket-connector` (#680).
 
 Feature wiring: `simulatable = ["rand", "aimdb-core"]` — the ext trait needs `RecordRegistrar`/`Producer`/`RuntimeContext`, the same core coupling `observable` has and `linkable` gains in §3.3. `rand` is `default-features = false` without `std_rng`: the RNG is always caller-supplied (§5.2). The feature is `no_std`-compatible: the "develop against sim, flash against silicon" story is embedded-first.
 
@@ -161,11 +161,11 @@ builder.configure::<Temperature>(KEY, |reg| {
 });
 ```
 
-The app's contracts crate gates its impls the same way (`#[cfg(feature = "sim")] impl Simulatable for Temperature { … }`). With `sim` off there is nothing to audit: no impls, no `SimProfile`, no `rand` anywhere in the binary's graph. Exactly one producer is installed on either path, so single-writer-per-key holds by construction, with the selection resolved by the compiler instead of a value.
+The app's contracts crate gates its impls the same way (`#[cfg(feature = "sim")] impl Simulatable for Temperature { … }`). With `sim` off there is nothing to audit: no impls, no `SimProfile`, no `simulatable` anywhere in the binary's graph. Exactly one producer is installed on either path, so single-writer-per-key holds by construction, with the selection resolved by the compiler instead of a value.
 
 #### 3.1.5 CI guard: prove production is sim-free
 
-A CI step (Makefile target `check-no-sim`) builds the production configuration of each example that has a `sim` feature and asserts the exclusion from the resolved graph — `cargo tree -p <bin> -e normal -i rand` must report no matching package when `sim` is off (`rand` is the tracer, §3.1.1) — and additionally asserts that `simulatable` never appears in `aimdb-data-contracts`' default features. This turns "never ships in production" from a convention into a gate.
+A CI step (Makefile target `check-no-sim`) builds the production configuration of each example that has a `sim` feature and asserts the exclusion from the resolved graph — `cargo tree -p <bin> -e normal,features -i aimdb-data-contracts` must not list the feature `simulatable` when `sim` is off — and additionally asserts that `simulatable` never appears in `aimdb-data-contracts`' default features. This turns "never ships in production" from a convention into a gate.
 
 ### 3.2 `Observable` → the signal, not the log line
 

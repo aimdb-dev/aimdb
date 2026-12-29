@@ -4,8 +4,18 @@
 //! [`SimulatableRegistrarExt::simulate`] — which installs a source that emits
 //! synthetic samples on a timer. This is the **dev tier**: it must never ship in
 //! a production binary. Sim-to-real selection is a compile-time `#[cfg]` in the
-//! application, never a runtime flag, and `rand` is the tracer CI uses to prove
-//! production dependency graphs are sim-free (see `make check-no-sim`).
+//! application, never a runtime flag.
+//!
+//! To check that an application's production build is sim-free, look for the
+//! feature in its dependency graph:
+//!
+//! ```text
+//! cargo tree -e normal,features -i aimdb-data-contracts | grep simulatable
+//! ```
+//!
+//! It prints nothing for a production build. `rand` alone is no sign of
+//! simulation: other dependencies use it too, such as the server of
+//! `aimdb-websocket-connector`. `make check-no-sim` does this check in CI.
 
 use serde::{Deserialize, Serialize};
 

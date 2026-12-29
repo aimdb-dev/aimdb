@@ -876,41 +876,39 @@ readme-check:
 	@printf "$(GREEN)✓ README quickstart is in sync and compiles$(NC)\n"
 
 # Prove that simulation code (the dev-tier `simulatable` contract) never
-# reaches a production binary. `rand` is the tracer: it is reachable iff
-# `simulatable` is enabled (aimdb-data-contracts/src/simulatable.rs).
-# The guard must not fail open:
-# "rand is absent" is accepted only when `cargo tree -i rand` fails with its
-# specific "did not match any packages" error — any other failure (missing
-# submodule, typo'd package name, registry trouble) aborts the check instead of
-# passing it vacuously. A positive control per crate asserts the sim build
-# DOES find `rand`, proving the tracer still traces. Also asserts `simulatable`
-# is not a default feature of the contracts crate (which would pull `rand` into
-# its own default graph). `--target all` keeps target-specific dependencies,
-# such as the fixture's MCU-only Embassy wiring, in the graph.
+# reaches a production binary: the resolved graph must not enable that feature
+# of aimdb-data-contracts. Looking for `rand` instead would blame other crates
+# that use it, such as axum behind aimdb-websocket-connector (#680).
+# The guard must not fail open: if `cargo tree` fails or prints nothing (typo'd
+# package name, registry trouble, aimdb-data-contracts not in the graph) the
+# check aborts instead of passing vacuously. A positive control per crate asserts the sim
+# build DOES enable the feature, proving the lookup still finds it. Also asserts
+# `simulatable` is not a default feature of the contracts crate. `-e normal`
+# leaves out dev-dependencies, which never ship. `--target all` keeps
+# target-specific dependencies, such as the fixture's MCU-only Embassy wiring,
+# in the graph.
 SIM_CRATES := embedded-check-fixture
 check-no-sim:
 	@printf "$(GREEN)Proving production graphs are simulation-free...$(NC)\n"
-	@tree_rand() { cargo tree -p "$$1" $$2 --target all -e normal -i rand 2>&1; }; \
-	assert_rand_free() { \
-		if out=$$(tree_rand "$$1" "$$2"); then \
-			printf "$(RED)✗ $$3$(NC)\n"; \
+	@assert_simulatable() { \
+		if ! out=$$(cargo tree -p "$$2" $$3 --target all -e normal,features -i aimdb-data-contracts) || [ -z "$$out" ]; then \
+			printf "$(RED)✗ cargo tree for '$$2' failed or found no aimdb-data-contracts — refusing to pass vacuously$(NC)\n"; \
 			exit 1; \
-		elif ! printf '%s\n' "$$out" | grep -q 'did not match any packages'; then \
-			printf "$(RED)✗ cargo tree for '$$1' failed for a reason other than 'rand is absent' — refusing to pass vacuously:$(NC)\n"; \
-			printf '%s\n' "$$out"; \
+		fi; \
+		found=off; \
+		if printf '%s\n' "$$out" | grep -q 'aimdb-data-contracts feature "simulatable"'; then found=on; fi; \
+		if [ "$$found" != "$$1" ]; then \
+			printf "$(RED)✗ $$4$(NC)\n"; \
 			exit 1; \
 		fi; \
 	}; \
 	for bin in $(SIM_CRATES); do \
-		assert_rand_free "$$bin" "" "'$$bin' (default/production, no sim) pulls in 'rand' — simulation code leaked into production"; \
-		printf "$(BLUE)✓ $$bin production graph is rand-free$(NC)\n"; \
-		if ! tree_rand "$$bin" "--features sim" >/dev/null; then \
-			printf "$(RED)✗ positive control failed: '$$bin --features sim' does not pull 'rand' — the tracer no longer traces, so the rand-free results above prove nothing$(NC)\n"; \
-			exit 1; \
-		fi; \
-		printf "$(BLUE)✓ $$bin sim graph finds rand (tracer positive control)$(NC)\n"; \
+		assert_simulatable off "$$bin" "" "'$$bin' (default/production, no sim) enables 'simulatable' — simulation code leaked into production"; \
+		printf "$(BLUE)✓ $$bin production graph has 'simulatable' off$(NC)\n"; \
+		assert_simulatable on "$$bin" "--features sim" "positive control failed: '$$bin --features sim' does not enable 'simulatable' — the lookup no longer finds it, so the results above prove nothing"; \
+		printf "$(BLUE)✓ $$bin sim graph has 'simulatable' on (positive control)$(NC)\n"; \
 	done; \
-	assert_rand_free "aimdb-data-contracts" "" "aimdb-data-contracts pulls 'rand' with default features — 'simulatable' must never be a default feature"; \
+	assert_simulatable off "aimdb-data-contracts" "" "'simulatable' must never be a default feature of aimdb-data-contracts"; \
 	printf "$(BLUE)✓ 'simulatable' is not a default feature of aimdb-data-contracts$(NC)\n"; \
 	printf "$(GREEN)✓ Production is simulation-free$(NC)\n"
 

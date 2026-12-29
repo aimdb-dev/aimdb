@@ -12,8 +12,8 @@
 //! The wiring is built for `target_os = "none"` only; on the host, where
 //! `cargo test` runs the lock check, the crate is just its contracts.
 //!
-//! `make check-no-sim` uses it to prove that the default graph has no `rand`
-//! and the `sim` graph has. `cargo test` checks the contracts against
+//! `make check-no-sim` uses it to prove that the default graph leaves
+//! `simulatable` off and the `sim` graph turns it on. `cargo test` checks the contracts against
 //! `aimdb.lock`. The wiring is compiled, never run.
 
 #![no_std]
