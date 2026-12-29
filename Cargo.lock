@@ -474,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "aimdb-websocket-connector"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "aimdb-core",
  "aimdb-data-contracts",
