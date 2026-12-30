@@ -136,6 +136,64 @@ async fn the_native_backend_reconnects_and_resubscribes() {
         seen.subscribed_topics(),
         ["parity/inbound", "parity/inbound"]
     );
+    // Neither session let a publish overtake its SUBSCRIBE.
+    assert_eq!(seen.early_publishes, 0);
+}
+
+/// A publish already waiting for room in `rumqttc`'s queue when the session
+/// ends must not reach the next session before its SUBSCRIBE. The first
+/// connection acknowledges no PUBLISH, so the send window and then the queue
+/// fill up before it closes.
+#[tokio::test]
+async fn a_publish_blocked_across_a_reconnect_waits_for_the_subscribe() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// `rumqttc`'s default window of unacknowledged publishes.
+    const WINDOW: usize = 100;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let connector = MqttConnector::new(format!("mqtt://{}", listener.local_addr().unwrap()))
+        .with_client_id("blocked-native");
+    let (_db, runner) = build_db(connector, 1).await;
+
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let broker = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        // Every packet here is shorter than 128 bytes: one length byte.
+        let mut publishes = 0;
+        while publishes < WINDOW {
+            let first = socket.read_u8().await.unwrap();
+            let mut body = vec![0; socket.read_u8().await.unwrap().into()];
+            socket.read_exact(&mut body).await.unwrap();
+            match first >> 4 {
+                1 => socket.write_all(&[0x20, 2, 0, 0]).await.unwrap(),
+                8 => socket
+                    .write_all(&[0x90, 3, body[0], body[1], 1])
+                    .await
+                    .unwrap(),
+                3 => publishes += 1,
+                _ => {}
+            }
+        }
+        // Time for the queue behind the full window to fill as well.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        drop(socket);
+
+        let (mut socket, _) = listener.accept().await.unwrap();
+        common::serve_stream(&mut socket, &seen, Default::default()).await;
+    };
+    let resumed = async {
+        while seen.lock().unwrap().published.len() < 5 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        _ = runner.run() => panic!("the native runner returned"),
+        _ = broker => panic!("the broker returned"),
+        _ = resumed => {}
+        _ = tokio::time::sleep(Duration::from_secs(15)) => panic!("publishing did not resume"),
+    }
+    assert_eq!(seen.lock().unwrap().early_publishes, 0);
 }
 
 /// Messages over `rumqttc`'s default 10 KiB packet limit pass both ways within

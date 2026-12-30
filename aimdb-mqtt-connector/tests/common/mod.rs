@@ -28,6 +28,8 @@ pub struct Seen {
     /// Every (topic, requested QoS) subscribed on any connection.
     pub subscribed_qos: Vec<(String, u8)>,
     pub published: Vec<(String, Vec<u8>)>,
+    /// Client publishes that arrived before their connection's SUBSCRIBE.
+    pub early_publishes: usize,
     /// The Maximum Packet Size each MQTT 5 CONNECT advertised, when it did.
     pub max_packet_sizes: Vec<u32>,
     /// Pushes withheld because they exceeded the client's Maximum Packet Size.
@@ -298,6 +300,7 @@ where
     // The client's Maximum Packet Size: a broker must not send it anything
     // larger, so a push over it is withheld.
     let mut client_max: Option<u32> = None;
+    let mut subscribed = false;
 
     loop {
         let Some((first, body)) = read_packet(socket, &mut buf).await else {
@@ -344,6 +347,7 @@ where
                     seen.subscribes
                         .push(topics.iter().map(|(t, _)| t.clone()).collect());
                     seen.subscribed_qos.extend(topics);
+                    subscribed = true;
                 }
                 if socket.write_all(&ack).await.is_err() || after.hang_up {
                     return;
@@ -362,7 +366,11 @@ where
                 let Some((topic, payload, packet_id)) = parse_publish(first, &body, v5) else {
                     return;
                 };
-                seen.lock().unwrap().published.push((topic, payload));
+                {
+                    let mut seen = seen.lock().unwrap();
+                    seen.published.push((topic, payload));
+                    seen.early_publishes += usize::from(!subscribed);
+                }
                 if let Some(id) = packet_id {
                     if socket.write_all(&[0x40, 0x02, id[0], id[1]]).await.is_err() {
                         return;
